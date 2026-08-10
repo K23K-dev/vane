@@ -29,7 +29,7 @@ class Settings:
             cache_dir=cache_dir,
             sec_user_agent=os.environ.get(
                 "SEC_USER_AGENT",
-                "QuantDesk/0.1 local-research "
+                "Disclosed/0.1 local-research "
                 "(set SEC_USER_AGENT with contact details)",
             ).strip(),
             sec_requests_per_second=min(

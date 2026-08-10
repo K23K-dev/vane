@@ -1,4 +1,4 @@
-# Form 4 Tape
+# Disclosed
 
 A focused local research tool for viewing a stock's adjusted daily price history alongside SEC Form 4 purchases (`P`) and sales (`S`).
 
@@ -9,8 +9,9 @@ This checkpoint contains one complete workflow:
 1. Search for a U.S. ticker.
 2. Load its candlestick history.
 3. Display insider purchases and sales on the first market session when the filing was public.
-4. Filter the chart to purchases, sales, or both.
-5. Inspect the underlying SEC filing and transaction details.
+4. Count clustered chart markers by reporting insider while retaining the underlying Form 4 rows.
+5. Filter the chart to purchases, sales, or both.
+6. Inspect the underlying SEC filing and transaction details.
 
 The interface does not score insiders or recommend trades. A marker records a public disclosure, not an investment conclusion.
 
@@ -41,14 +42,14 @@ SEC requests are cached and rate-limited. Before sustained use, set `SEC_USER_AG
 For the current PowerShell window:
 
 ```powershell
-$env:SEC_USER_AGENT = "Form4Tape/0.1 YourName your@email.com"
+$env:SEC_USER_AGENT = "Disclosed/0.1 YourName your@email.com"
 uv run quantdesk
 ```
 
 To save it for future terminal windows, run this once and then open a new terminal:
 
 ```powershell
-setx SEC_USER_AGENT "Form4Tape/0.1 YourName your@email.com"
+setx SEC_USER_AGENT "Disclosed/0.1 YourName your@email.com"
 ```
 
 ## Data sources
@@ -90,7 +91,7 @@ npm --prefix web run build
 
 ## Troubleshooting
 
-- `Port 8765 is already used`: close the other local program or the older Form 4 Tape window, then relaunch.
+- `Port 8765 is already used`: close the other local program or the older Disclosed window, then relaunch.
 - SEC requests return `403`: confirm `SEC_USER_AGENT` contains a real contact address, wait briefly if the SEC has throttled the connection, and try again.
 - The interface cannot build: confirm `node --version` is 20.19+ or 22.12+ and `npm --version` works.
 - The Python environment is damaged or too old: remove only the `.venv` folder inside this project, then repeat the setup commands above.

@@ -66,7 +66,7 @@ def create_app(
                 managed_client.close()
 
     application = FastAPI(
-        title="QuantDesk API",
+        title="Disclosed API",
         version=__version__,
         description="Price history with SEC Form 4 purchase and sale overlays.",
         lifespan=lifespan,
@@ -120,7 +120,7 @@ def create_app(
         @application.get("/", include_in_schema=False)
         def backend_only() -> dict[str, str]:
             return {
-                "service": "QuantDesk API",
+                "service": "Disclosed API",
                 "status": "ok",
                 "ui": "Build web/dist to serve the chart interface.",
             }

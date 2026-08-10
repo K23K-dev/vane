@@ -45,6 +45,7 @@ class InsiderEvent(BaseModel):
     accepted_at: datetime | None = None
     marker_date: date
     insider_name: str
+    owner_keys: list[str] = Field(default_factory=list)
     role: str
     security_title: str
     shares: float | None = None
@@ -68,10 +69,12 @@ class ChartResponse(BaseModel):
     warnings: list[str]
     prices: list[PriceBar]
     events: list[InsiderEvent]
+    total_event_count: int = Field(default=0, ge=0)
+    events_truncated: bool = False
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    service: str = "quantdesk-api"
+    service: str = "disclosed-api"
     version: str
     time: datetime

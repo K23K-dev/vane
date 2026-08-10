@@ -16,6 +16,7 @@ from quantdesk.sec.repository import InsiderRepository, RawInsiderEvent
 
 EASTERN = ZoneInfo("America/New_York")
 FILING_BOUNDARY_LOOKBACK_DAYS = 10
+MAX_CHART_EVENTS = 250
 
 
 class ChartService:
@@ -102,6 +103,10 @@ class ChartService:
                 event.id,
             )
         )
+        total_event_count = len(events)
+        events_truncated = total_event_count > MAX_CHART_EVENTS
+        if events_truncated:
+            events = events[-MAX_CHART_EVENTS:]
 
         if not events and not overlay_suppressed:
             warnings.append(
@@ -131,6 +136,8 @@ class ChartService:
             warnings=list(dict.fromkeys(warnings)),
             prices=list(price_result.bars),
             events=events,
+            total_event_count=total_event_count,
+            events_truncated=events_truncated,
         )
 
     @staticmethod
@@ -182,6 +189,7 @@ class ChartService:
             accepted_at=event.accepted_at,
             marker_date=marker_date,
             insider_name=event.insider_name,
+            owner_keys=list(event.owner_key),
             role=event.role,
             security_title=event.security_title,
             shares=ChartService._float(event.shares),

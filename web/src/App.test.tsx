@@ -10,11 +10,13 @@ vi.mock("./components/PriceChart", () => ({
     events,
     focusDate,
     focusRequestId,
+    selectedEventIds,
     onInspect,
   }: {
     events: InsiderEvent[];
     focusDate?: string;
     focusRequestId?: number;
+    selectedEventIds?: string[];
     onInspect: (events: InsiderEvent[]) => void;
   }) => (
     <div
@@ -22,6 +24,7 @@ vi.mock("./components/PriceChart", () => ({
       data-event-count={events.length}
       data-focus-date={focusDate ?? ""}
       data-focus-request-id={focusRequestId ?? 0}
+      data-selected-event-ids={(selectedEventIds ?? []).join(",")}
     >
       <button type="button" onClick={() => onInspect(events)}>Inspect chart marker</button>
     </div>
@@ -58,7 +61,7 @@ async function searchAndLoad() {
   return user;
 }
 
-describe("Form 4 Tape", () => {
+describe("Disclosed", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
@@ -69,6 +72,28 @@ describe("Form 4 Tape", () => {
     vi.restoreAllMocks();
   });
 
+  it("presents one search-led hero with the public disclosure path", () => {
+    render(<App />);
+
+    expect(screen.getByRole("link", { name: "Disclosed home" })).toHaveTextContent("Disclosed");
+    expect(screen.getByRole("heading", { name: "See when insider trades became public." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How a trade reaches the chart" })).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox", { name: "Search ticker or company" })).toHaveLength(1);
+    expect(document.querySelectorAll("#ticker-search-input")).toHaveLength(1);
+  });
+
+  it("loads a five-year chart from a hero ticker example", async () => {
+    const fetchMock = installFetch();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("button", { name: "AAPL" }));
+
+    expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=5y", expect.any(Object));
+    expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("AAPL");
+  });
+
   it("searches for an issuer and loads its five-year tape", async () => {
     const fetchMock = installFetch();
     await searchAndLoad();
@@ -76,53 +101,96 @@ describe("Form 4 Tape", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/search?q=aap", expect.objectContaining({ headers: { Accept: "application/json" } }));
     expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=5y", expect.objectContaining({ headers: { Accept: "application/json" } }));
     expect(screen.queryByRole("button", { name: "1Y" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "5-year insider activity" })).toBeInTheDocument();
-    expect(screen.getByText("Yahoo Finance")).toBeInTheDocument();
-    expect(screen.getAllByText("SEC EDGAR").length).toBeGreaterThan(0);
+    expect(screen.queryByText("Five years of insider activity")).not.toBeInTheDocument();
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
   });
 
-  it("applies the exact Purchases, Sales, and Both filters to chart and ledger", async () => {
+  it("applies the exact Purchases, Sales, and Both filters to chart and disclosure index", async () => {
     installFetch();
     const user = await searchAndLoad();
-    const table = screen.getByRole("table");
     const purchases = screen.getByRole("button", { name: "Purchases" });
     const sales = screen.getByRole("button", { name: "Sales" });
     const both = screen.getByRole("button", { name: "Both" });
 
     expect(both).toHaveAttribute("aria-pressed", "true");
-    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
-    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Purchase by Alex Morgan/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Sale by Jordan Lee/i })).toBeInTheDocument();
 
     await user.click(purchases);
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "1");
-    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
-    expect(within(table).queryByText("Jordan Lee")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Purchase by Alex Morgan/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Sale by Jordan Lee/i })).not.toBeInTheDocument();
 
     await user.click(sales);
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "1");
-    expect(within(table).queryByText("Alex Morgan")).not.toBeInTheDocument();
-    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Purchase by Alex Morgan/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Sale by Jordan Lee/i })).toBeInTheDocument();
 
     await user.click(both);
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
-    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
-    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Purchase by Alex Morgan/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Sale by Jordan Lee/i })).toBeInTheDocument();
   });
 
-  it("opens complete event details from the synchronized filing ledger", async () => {
+  it("opens complete event details from the disclosure index", async () => {
     installFetch();
     const user = await searchAndLoad();
-    const table = screen.getByRole("table");
-    await user.click(within(table).getByRole("button", { name: /Alex Morgan/i }));
+    await user.click(screen.getByRole("button", { name: /^Purchase by Alex Morgan/i }));
 
     const detail = screen.getByRole("complementary");
     expect(within(detail).getByRole("heading", { name: "Alex Morgan" })).toBeInTheDocument();
     expect(within(detail).getByText("$425,000")).toBeInTheDocument();
     expect(within(detail).getByText("2 calendar days")).toBeInTheDocument();
-    expect(within(detail).getByRole("link", { name: "Open SEC filing" })).toHaveAttribute("href", expect.stringContaining("sec.gov"));
+    expect(within(detail).queryByText("Accession no.")).not.toBeInTheDocument();
+    expect(within(detail).queryByText(/^Filing$/)).not.toBeInTheDocument();
+    expect(within(detail).getByRole("link", { name: /Open SEC filing/i })).toHaveAttribute("href", expect.stringContaining("sec.gov"));
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-date", "2026-08-07");
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-request-id", "1");
+  });
+
+  it("keeps disclosure index, chart focus, and dossier on one selected event", async () => {
+    installFetch();
+    const user = await searchAndLoad();
+    const sale = screen.getByRole("button", { name: /^Sale by Jordan Lee/i });
+
+    await user.click(sale);
+
+    expect(sale).toHaveAttribute("aria-current", "true");
+    expect(within(screen.getByRole("complementary")).getByRole("heading", { name: "Jordan Lee" })).toBeInTheDocument();
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-date", "2026-08-06");
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-selected-event-ids", "sale-1");
+  });
+
+  it("pages chart clusters by insider and summarizes that insider's shown rows", async () => {
+    const sale = chartPayload.events[1];
+    installFetch({
+      ...chartPayload,
+      total_event_count: 3,
+      events: [
+        { ...sale, id: "jordan-1", owner_keys: ["0001"], shares: 10, price: 100, value: 1_000 },
+        { ...sale, id: "jordan-2", owner_keys: ["0001"], shares: 20, price: 100, value: 2_000 },
+        { ...sale, id: "casey-1", owner_keys: ["0002"], insider_name: "Casey Doe", shares: 5, price: 120, value: 600 },
+      ],
+    });
+    const user = await searchAndLoad();
+
+    await user.click(screen.getByRole("button", { name: "Inspect chart marker" }));
+
+    const detail = screen.getByRole("complementary");
+    expect(within(detail).getByText("1 of 2")).toBeInTheDocument();
+    expect(within(detail).getByText("Cluster sale \u00b7 2 insiders")).toBeInTheDocument();
+    expect(within(detail).getByRole("heading", { name: "Jordan Lee" })).toBeInTheDocument();
+    expect(within(detail).getByText("$3,000")).toBeInTheDocument();
+    expect(within(detail).getByText("30")).toBeInTheDocument();
+    expect(within(detail).getByText("2")).toBeInTheDocument();
+    expect(
+      screen.getByTestId("price-chart").getAttribute("data-selected-event-ids")?.split(",").sort(),
+    ).toEqual(["jordan-1", "jordan-2"]);
+
+    await user.click(within(detail).getByRole("button", { name: "Next insider" }));
+    expect(within(detail).getByRole("heading", { name: "Casey Doe" })).toBeInTheDocument();
+    expect(within(detail).getByText("Cluster sale \u00b7 2 insiders")).toBeInTheDocument();
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-selected-event-ids", "casey-1");
   });
 
   it("keeps the price chart useful when no qualifying insider events exist", async () => {
@@ -134,7 +202,7 @@ describe("Form 4 Tape", () => {
     expect(screen.getByText("No chartable purchase or sale disclosures match this view.")).toBeInTheDocument();
   });
 
-  it("shows a clear loading state while five-year history is being assembled", async () => {
+  it("shows a clear loading state while price and insider activity are assembled", async () => {
     let finishChart!: (value: Response) => void;
     const pendingChart = new Promise<Response>((resolve) => {
       finishChart = resolve;
@@ -149,8 +217,8 @@ describe("Form 4 Tape", () => {
     render(<App />);
     const loading = await screen.findByRole("status");
     expect(loading).toHaveTextContent("AAPL");
-    expect(loading).toHaveTextContent("Loading five-year history");
-    expect(loading).toHaveTextContent("Joining price bars with public Form 4 purchases and sales.");
+    expect(loading).toHaveTextContent("Loading insider activity");
+    expect(loading).toHaveTextContent("Matching price history with recent public Form 4 purchases and sales.");
 
     finishChart(await response(chartPayload));
     expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
@@ -166,9 +234,9 @@ describe("Form 4 Tape", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.type(screen.getByRole("combobox", { name: "Search ticker or company" }), "AAPL");
-    await user.click(screen.getByRole("button", { name: "Draw tape" }));
+    await user.click(screen.getByRole("button", { name: "View chart" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("AAPL could not be drawn.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This research desk could not be loaded.");
     expect(screen.getByText("Price history provider timed out")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });

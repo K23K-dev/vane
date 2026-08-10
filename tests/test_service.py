@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from quantdesk.models import PriceBar, SecurityMatch
 from quantdesk.prices.base import PriceHistoryResult
 from quantdesk.sec.repository import FilingEventsResult, RawInsiderEvent
-from quantdesk.service import FILING_BOUNDARY_LOOKBACK_DAYS, ChartService
+from quantdesk.service import (
+    FILING_BOUNDARY_LOOKBACK_DAYS,
+    MAX_CHART_EVENTS,
+    ChartService,
+)
 
 
 def event(*, accepted_at: datetime | None, filing_date: date = date(2026, 7, 10)):
@@ -177,6 +182,33 @@ def test_chart_looks_back_and_keeps_after_close_boundary_marker() -> None:
     assert [item.marker_date for item in chart.events] == [first_visible]
 
 
+def test_chart_serializes_reporting_owner_keys() -> None:
+    security = SecurityMatch(
+        ticker="EXMP", company_name="Example", cik="0000000001", exchange="Nasdaq"
+    )
+    session = date(2026, 7, 10)
+    prices = PriceHistoryResult(
+        bars=(price_bar(session),),
+        source="fixture",
+        currency="USD",
+    )
+    reporting_owner_event = replace(
+        event(accepted_at=datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc)),
+        owner_key=("0000000007", "0000000008"),
+    )
+    service, _ = build_service(
+        securities=(security,), prices=prices, events=(reporting_owner_event,)
+    )
+
+    chart = service.chart("EXMP", "1y")
+
+    assert chart.events[0].owner_keys == ["0000000007", "0000000008"]
+    assert chart.model_dump(mode="json")["events"][0]["owner_keys"] == [
+        "0000000007",
+        "0000000008",
+    ]
+
+
 def test_chart_excludes_pre_boundary_marker_using_context_session() -> None:
     security = SecurityMatch(
         ticker="EXMP", company_name="Example", cik="0000000001", exchange="Nasdaq"
@@ -248,3 +280,34 @@ def test_multi_class_cik_suppresses_ambiguous_overlays() -> None:
         "share classes" in warning and "GOOG, GOOGL" in warning
         for warning in chart.warnings
     )
+
+
+def test_chart_keeps_only_the_250_most_recent_public_transactions() -> None:
+    security = SecurityMatch(
+        ticker="EXMP", company_name="Example", cik="0000000001", exchange="Nasdaq"
+    )
+    session = date(2026, 7, 10)
+    prices = PriceHistoryResult(
+        bars=(price_bar(session),),
+        source="fixture",
+        currency="USD",
+    )
+    accepted_at = datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc)
+    raw_events = tuple(
+        replace(
+            event(accepted_at=accepted_at + timedelta(seconds=index)),
+            id=f"event-{index:04d}",
+        )
+        for index in range(MAX_CHART_EVENTS + 2)
+    )
+    service, _ = build_service(
+        securities=(security,), prices=prices, events=raw_events
+    )
+
+    chart = service.chart("EXMP", "1y")
+
+    assert chart.total_event_count == MAX_CHART_EVENTS + 2
+    assert chart.events_truncated is True
+    assert len(chart.events) == MAX_CHART_EVENTS
+    assert chart.events[0].id == "event-0002"
+    assert chart.events[-1].id == f"event-{MAX_CHART_EVENTS + 1:04d}"

@@ -30,6 +30,7 @@ export interface InsiderEvent {
   acceptedAt?: string;
   markerDate: string;
   insiderName: string;
+  ownerKeys?: string[];
   role: string;
   securityTitle: string;
   shares?: number;
@@ -56,11 +57,14 @@ export interface ChartData {
   warnings: string[];
   prices: PricePoint[];
   events: InsiderEvent[];
+  totalEventCount: number;
+  eventsTruncated: boolean;
 }
 
 type UnknownRecord = Record<string, unknown>;
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
+export const CHART_EVENT_LIMIT = 250;
 
 function record(value: unknown): UnknownRecord {
   return value !== null && typeof value === "object" ? (value as UnknownRecord) : {};
@@ -78,6 +82,14 @@ function stringValue(value: unknown, fallback = ""): string {
   if (typeof value === "string") return value.trim();
   if (typeof value === "number") return String(value);
   return fallback;
+}
+
+function stringListValue(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map((item) => stringValue(item)).filter(Boolean);
+  }
+  const single = stringValue(value);
+  return single ? [single] : [];
 }
 
 function numberValue(value: unknown): number | undefined {
@@ -194,6 +206,7 @@ function normalizeEvent(value: unknown, index: number): InsiderEvent | null {
     acceptedAt,
     markerDate,
     insiderName: stringValue(first(raw, ["insider_name", "insiderName", "reporting_owner", "reportingOwner"]), "Unknown insider"),
+    ownerKeys: stringListValue(first(raw, ["owner_keys", "ownerKeys", "owner_key", "ownerKey"])),
     role: stringValue(first(raw, ["role", "officer_title", "officerTitle", "relationship"]), "Role not reported"),
     securityTitle: stringValue(first(raw, ["security_title", "securityTitle"]), "Common stock"),
     shares,
@@ -230,10 +243,23 @@ export async function getChartData(
     .map(normalizePrice)
     .filter((item): item is PricePoint => item !== null)
     .sort((a, b) => a.date.localeCompare(b.date));
-  const events = (Array.isArray(eventValues) ? eventValues : [])
+  const normalizedEvents = (Array.isArray(eventValues) ? eventValues : [])
     .map(normalizeEvent)
     .filter((item): item is InsiderEvent => item !== null)
-    .sort((a, b) => b.markerDate.localeCompare(a.markerDate));
+    .sort((a, b) => (
+      b.markerDate.localeCompare(a.markerDate)
+      || (b.acceptedAt ?? "").localeCompare(a.acceptedAt ?? "")
+      || b.id.localeCompare(a.id)
+    ));
+  const reportedEventCount = numberValue(first(payload, ["total_event_count", "totalEventCount"]));
+  const totalEventCount = Math.max(
+    normalizedEvents.length,
+    Math.floor(reportedEventCount ?? normalizedEvents.length),
+  );
+  const events = normalizedEvents.slice(0, CHART_EVENT_LIMIT);
+  const eventsTruncated = booleanValue(first(payload, ["events_truncated", "eventsTruncated"]))
+    || totalEventCount > events.length
+    || normalizedEvents.length > events.length;
 
   return {
     ticker: stringValue(first(payload, ["ticker", "symbol"]), ticker).toUpperCase(),
@@ -250,5 +276,7 @@ export async function getChartData(
     warnings: (Array.isArray(payload.warnings) ? payload.warnings : []).map((item) => stringValue(item)).filter(Boolean),
     prices,
     events,
+    totalEventCount,
+    eventsTruncated,
   };
 }

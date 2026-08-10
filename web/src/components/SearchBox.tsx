@@ -5,9 +5,17 @@ interface SearchBoxProps {
   onSelect: (ticker: string) => void;
   currentTicker?: string;
   disabled?: boolean;
+  placeholder?: string;
+  submitLabel?: string;
 }
 
-export default function SearchBox({ onSelect, currentTicker, disabled }: SearchBoxProps) {
+export default function SearchBox({
+  onSelect,
+  currentTicker,
+  disabled,
+  placeholder = "Search ticker or company",
+  submitLabel = "View",
+}: SearchBoxProps) {
   const [query, setQuery] = useState(currentTicker ?? "");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [open, setOpen] = useState(false);
@@ -23,28 +31,36 @@ export default function SearchBox({ onSelect, currentTicker, disabled }: SearchB
 
   useEffect(() => {
     const trimmed = query.trim();
+    const version = ++requestVersion.current;
     if (trimmed.length < 1 || trimmed.toUpperCase() === currentTicker) {
       setResults([]);
       setOpen(false);
+      setActiveIndex(-1);
+      setSearchError("");
       setSearching(false);
       return;
     }
 
     const controller = new AbortController();
-    const version = ++requestVersion.current;
     const timeout = window.setTimeout(async () => {
+      if (version !== requestVersion.current || controller.signal.aborted) return;
       setSearching(true);
       setSearchError("");
       try {
         const nextResults = await searchTickers(trimmed, controller.signal);
-        if (version !== requestVersion.current) return;
+        if (version !== requestVersion.current || controller.signal.aborted) return;
         setResults(nextResults);
         setActiveIndex(nextResults.length ? 0 : -1);
         setOpen(true);
       } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (
+          version !== requestVersion.current
+          || controller.signal.aborted
+          || (error instanceof DOMException && error.name === "AbortError")
+        ) return;
         setSearchError(error instanceof Error ? error.message : "Ticker search is unavailable");
         setResults([]);
+        setActiveIndex(-1);
         setOpen(true);
       } finally {
         if (version === requestVersion.current) setSearching(false);
@@ -101,8 +117,16 @@ export default function SearchBox({ onSelect, currentTicker, disabled }: SearchB
           aria-expanded={open}
           aria-activedescendant={open && activeIndex >= 0 ? `${listId}-${activeIndex}` : undefined}
           autoComplete="off"
-          placeholder="Search ticker or company"
-          onChange={(event) => setQuery(event.target.value)}
+          placeholder={placeholder}
+          onChange={(event) => {
+            requestVersion.current += 1;
+            setQuery(event.target.value);
+            setResults([]);
+            setActiveIndex(-1);
+            setOpen(false);
+            setSearchError("");
+            setSearching(false);
+          }}
           onFocus={() => results.length && setOpen(true)}
           onKeyDown={(event) => {
             if (event.key === "ArrowDown") {
@@ -124,7 +148,7 @@ export default function SearchBox({ onSelect, currentTicker, disabled }: SearchB
           {searching ? "Searching" : ""}
         </span>
         <button type="button" className="ticker-search__submit" disabled={disabled || !query.trim()} onClick={submit}>
-          Draw tape
+          {submitLabel}
         </button>
       </div>
 

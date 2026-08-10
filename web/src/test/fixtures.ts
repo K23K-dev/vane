@@ -17,6 +17,8 @@ export const chartPayload = {
   fetched_at: "2026-08-09T18:10:00-04:00",
   sources: { prices: "Yahoo Finance", insiders: "SEC EDGAR" },
   warnings: [],
+  total_event_count: 2,
+  events_truncated: false,
   prices: [
     { date: "2026-08-04", open: 210, high: 214, low: 209, close: 213, volume: 43_200_000 },
     { date: "2026-08-05", open: 213, high: 216, low: 212, close: 215, volume: 40_100_000 },
@@ -82,6 +84,8 @@ export function normalizedFixture(overrides: Partial<ChartData> = {}): ChartData
     sources: { prices: "Yahoo Finance", insiders: "SEC EDGAR" },
     warnings: [],
     prices: chartPayload.prices,
+    totalEventCount: 2,
+    eventsTruncated: false,
     events: [
       {
         id: "buy-1",
