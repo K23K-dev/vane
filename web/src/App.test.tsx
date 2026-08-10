@@ -1,0 +1,155 @@
+import { cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import type { InsiderEvent } from "./lib/api";
+import { chartPayload, searchPayload } from "./test/fixtures";
+
+vi.mock("./components/PriceChart", () => ({
+  default: ({ events, onInspect }: { events: InsiderEvent[]; onInspect: (events: InsiderEvent[]) => void }) => (
+    <div data-testid="price-chart" data-event-count={events.length}>
+      <button type="button" onClick={() => onInspect(events)}>Inspect chart marker</button>
+    </div>
+  ),
+}));
+
+function response(payload: unknown, status = 200) {
+  return Promise.resolve({
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(payload),
+  } as Response);
+}
+
+function installFetch(chart: unknown = chartPayload) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith("/api/search")) return response(searchPayload);
+    if (url.startsWith("/api/chart/AAPL")) return response(chart);
+    return response({ detail: "Not found" }, 404);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+async function searchAndLoad() {
+  const user = userEvent.setup();
+  render(<App />);
+  const search = screen.getByRole("combobox", { name: "Search ticker or company" });
+  await user.type(search, "aap");
+  const option = await screen.findByRole("option", { name: /AAPL.*Apple Inc/i });
+  await user.click(option);
+  await screen.findByRole("heading", { name: "Apple Inc." });
+  return user;
+}
+
+describe("Form 4 Tape", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  beforeEach(() => {
+    window.history.replaceState({}, "", "/");
+    vi.restoreAllMocks();
+  });
+
+  it("searches for an issuer and loads its one-year tape", async () => {
+    const fetchMock = installFetch();
+    await searchAndLoad();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/search?q=aap", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=1y", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(screen.getByText("Yahoo Finance")).toBeInTheDocument();
+    expect(screen.getAllByText("SEC EDGAR").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
+  });
+
+  it("applies the exact Purchases, Sales, and Both filters to chart and ledger", async () => {
+    installFetch();
+    const user = await searchAndLoad();
+    const table = screen.getByRole("table");
+    const purchases = screen.getByRole("button", { name: "Purchases" });
+    const sales = screen.getByRole("button", { name: "Sales" });
+    const both = screen.getByRole("button", { name: "Both" });
+
+    expect(both).toHaveAttribute("aria-pressed", "true");
+    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
+    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+
+    await user.click(purchases);
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "1");
+    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
+    expect(within(table).queryByText("Jordan Lee")).not.toBeInTheDocument();
+
+    await user.click(sales);
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "1");
+    expect(within(table).queryByText("Alex Morgan")).not.toBeInTheDocument();
+    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+
+    await user.click(both);
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
+    expect(within(table).getByText("Alex Morgan")).toBeInTheDocument();
+    expect(within(table).getByText("Jordan Lee")).toBeInTheDocument();
+  });
+
+  it("opens complete event details from the synchronized filing ledger", async () => {
+    installFetch();
+    const user = await searchAndLoad();
+    const table = screen.getByRole("table");
+    await user.click(within(table).getByRole("button", { name: /Alex Morgan/i }));
+
+    const detail = screen.getByRole("complementary");
+    expect(within(detail).getByRole("heading", { name: "Alex Morgan" })).toBeInTheDocument();
+    expect(within(detail).getByText("$425,000")).toBeInTheDocument();
+    expect(within(detail).getByText("2 calendar days")).toBeInTheDocument();
+    expect(within(detail).getByRole("link", { name: "Open SEC filing" })).toHaveAttribute("href", expect.stringContaining("sec.gov"));
+  });
+
+  it("keeps the price chart useful when no qualifying insider events exist", async () => {
+    installFetch({ ...chartPayload, events: [] });
+    await searchAndLoad();
+
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "0");
+    expect(screen.getByText("No chartable Form 4 purchases or sales in this range.")).toBeInTheDocument();
+    expect(screen.getByText("No chartable purchase or sale disclosures match this view.")).toBeInTheDocument();
+  });
+
+  it("shows an explicit loading state while changing the chart range", async () => {
+    let finishRange!: (value: Response) => void;
+    const pendingRange = new Promise<Response>((resolve) => {
+      finishRange = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/search")) return response(searchPayload);
+      if (url.includes("range=3y")) return pendingRange;
+      if (url.startsWith("/api/chart/AAPL")) return response(chartPayload);
+      return response({ detail: "Not found" }, 404);
+    }));
+
+    const user = await searchAndLoad();
+    await user.click(screen.getByRole("button", { name: "3Y" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("AAPL");
+
+    finishRange(await response(chartPayload));
+    expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
+  });
+
+  it("shows a directed recovery state when chart data fails", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith("/api/search")) return response(searchPayload);
+      return response({ detail: "Price history provider timed out" }, 503);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(<App />);
+    await user.type(screen.getByRole("combobox", { name: "Search ticker or company" }), "AAPL");
+    await user.click(screen.getByRole("button", { name: "Draw tape" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("AAPL could not be drawn.");
+    expect(screen.getByText("Price history provider timed out")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+});
