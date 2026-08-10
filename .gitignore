@@ -8,6 +8,29 @@ htmlcov/
 web/node_modules/
 web/coverage/
 web/.vite/
+web/dist/
 data/cache/*
 !data/cache/.gitkeep
 *.log
+
+# Local secrets
+.env
+.env.*
+!.env.example
+
+# Python build output
+build/
+dist/
+*.egg-info/
+
+# Local design-agent tooling
+.agents/
+.browser-qa/
+.codex/
+.impeccable/
+
+# Editor and operating-system clutter
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
