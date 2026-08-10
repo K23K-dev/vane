@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Disclosed</title>
+  <g fill="#2457ff">
+    <rect x="3" y="8" width="4" height="17" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
+    <rect x="10" y="3" width="4" height="26" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
+    <rect x="17" y="5" width="4" height="22" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
+    <rect x="24" y="2" width="4" height="28" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
+  </g>
+</svg>
