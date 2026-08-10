@@ -4,7 +4,6 @@ import SearchBox from "./components/SearchBox";
 import {
   getChartData,
   type ChartData,
-  type ChartRange,
   type InsiderEvent,
   type SideFilter,
 } from "./lib/api";
@@ -14,13 +13,6 @@ const FILTERS: { label: string; value: SideFilter }[] = [
   { label: "Purchases", value: "purchase" },
   { label: "Sales", value: "sale" },
   { label: "Both", value: "both" },
-];
-
-const RANGES: { label: string; value: ChartRange }[] = [
-  { label: "1Y", value: "1y" },
-  { label: "3Y", value: "3y" },
-  { label: "5Y", value: "5y" },
-  { label: "Max", value: "max" },
 ];
 
 type LoadStatus = "idle" | "loading" | "ready" | "error";
@@ -156,7 +148,7 @@ function FilingLedger({
       ) : (
         <div className="ledger__empty">
           <p>No chartable {filter === "both" ? "purchase or sale" : filter} disclosures match this view.</p>
-          <span>Try another range or filter, and check any data note for a source limitation.</span>
+          <span>Try another stock or filter, and check any data note for a source limitation.</span>
         </div>
       )}
     </section>
@@ -165,13 +157,29 @@ function FilingLedger({
 
 function LoadingState({ ticker }: { ticker: string }) {
   return (
-    <div className="loading-state" role="status">
-      <div className="loading-state__line"><span /></div>
-      <span className="eyebrow">Building disclosure tape</span>
-      <h2>{ticker}</h2>
-      <p>Joining adjusted daily prices with public Form 4 purchases and sales.</p>
-      <div className="loading-state__chart" aria-hidden="true">
-        {Array.from({ length: 28 }, (_, index) => <i key={index} style={{ height: `${24 + ((index * 17) % 68)}%` }} />)}
+    <div className="loading-state" role="status" aria-live="polite">
+      <div className="loading-state__heading">
+        <span className="loading-state__ticker">{ticker}</span>
+        <div>
+          <h2>Loading five-year history</h2>
+          <p>Joining price bars with public Form 4 purchases and sales.</p>
+        </div>
+      </div>
+      <div className="loading-chart" aria-hidden="true">
+        <div className="loading-chart__grid">
+          {Array.from({ length: 4 }, (_, index) => <i key={`row-${index}`} />)}
+        </div>
+        <svg className="loading-chart__path" viewBox="0 0 900 270" preserveAspectRatio="none">
+          <path pathLength="1" d="M0 220 C45 205 68 228 110 193 S175 172 210 187 S270 155 315 167 S365 126 410 144 S468 112 510 128 S570 91 615 110 S680 64 730 91 S800 54 845 69 S880 40 900 47" />
+        </svg>
+        <span className="loading-chart__scan" />
+        <span className="loading-chart__marker loading-chart__marker--purchase">P</span>
+        <span className="loading-chart__marker loading-chart__marker--sale">S</span>
+        <div className="loading-chart__volume">
+          {Array.from({ length: 32 }, (_, index) => (
+            <i key={index} style={{ height: `${16 + ((index * 23) % 72)}%` }} />
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -206,7 +214,6 @@ function EmptyState({ onExample }: { onExample: (ticker: string) => void }) {
 export default function App() {
   const initialTicker = new URLSearchParams(window.location.search).get("ticker")?.toUpperCase() ?? "";
   const [ticker, setTicker] = useState(initialTicker);
-  const [range, setRange] = useState<ChartRange>("1y");
   const [filter, setFilter] = useState<SideFilter>("both");
   const [status, setStatus] = useState<LoadStatus>(initialTicker ? "loading" : "idle");
   const [data, setData] = useState<ChartData | null>(null);
@@ -214,13 +221,14 @@ export default function App() {
   const [retryVersion, setRetryVersion] = useState(0);
   const [inspectedEvents, setInspectedEvents] = useState<InsiderEvent[]>([]);
   const [inspectedIndex, setInspectedIndex] = useState(0);
+  const [chartFocus, setChartFocus] = useState<{ date?: string; requestId: number }>({ requestId: 0 });
 
   useEffect(() => {
     if (!ticker) return;
     const controller = new AbortController();
     setStatus("loading");
     setError("");
-    getChartData(ticker, range, controller.signal)
+    getChartData(ticker, "5y", controller.signal)
       .then((nextData) => {
         setData(nextData);
         setStatus("ready");
@@ -234,7 +242,7 @@ export default function App() {
         setError(reason instanceof Error ? reason.message : "This filing tape could not be loaded");
       });
     return () => controller.abort();
-  }, [ticker, range, retryVersion]);
+  }, [ticker, retryVersion]);
 
   const filteredEvents = useMemo(() => {
     if (!data) return [];
@@ -251,16 +259,25 @@ export default function App() {
     setInspectedIndex(0);
   }
 
+  function inspectFromLedger(events: InsiderEvent[]) {
+    inspect(events);
+    const markerDate = events[0]?.markerDate;
+    if (markerDate) {
+      setChartFocus((current) => ({ date: markerDate, requestId: current.requestId + 1 }));
+    }
+  }
+
   function selectTicker(nextTicker: string) {
     const normalized = nextTicker.trim().toUpperCase();
     if (!normalized) return;
+    if (normalized !== ticker) {
+      setChartFocus((current) => ({ requestId: current.requestId }));
+    }
     setTicker(normalized);
     if (normalized === ticker) setRetryVersion((version) => version + 1);
   }
 
   const latestPrice = data?.prices.at(-1);
-  const firstPrice = data?.prices[0];
-  const rangeChange = latestPrice && firstPrice ? ((latestPrice.close / firstPrice.close) - 1) * 100 : undefined;
   const userWarnings = data?.warnings.filter((warning) => !warning.startsWith("Set SEC_USER_AGENT")) ?? [];
   const showLoading = status === "loading";
 
@@ -303,23 +320,12 @@ export default function App() {
               title={`Adjusted close${data.asOf ? ` as of ${formatDate(data.asOf)}` : ""}`}
             >
               <strong>{formatPrice(latestPrice?.close, data.currency)}</strong>
-              {rangeChange !== undefined && <em className={rangeChange >= 0 ? "positive" : "negative"}>{rangeChange >= 0 ? "+" : ""}{rangeChange.toFixed(1)}% / {RANGES.find((item) => item.value === range)?.label}</em>}
-            </div>
-            <div className="instrument-head__ranges" aria-label="Chart range">
-              {RANGES.map((item) => (
-                <button
-                  key={item.value}
-                  type="button"
-                  aria-pressed={range === item.value}
-                  onClick={() => setRange(item.value)}
-                >{item.label}</button>
-              ))}
             </div>
           </section>
 
           <section className="workbench" aria-label={`${data.ticker} price and insider activity`}>
             <div className="workbench__toolbar">
-              <h2>Insider activity</h2>
+              <h2>5-year insider activity</h2>
               <div className="side-filter" aria-label="Transaction type">
                 {FILTERS.map((item) => (
                   <button
@@ -338,11 +344,18 @@ export default function App() {
             <div className="workbench__body">
               <div className="workbench__chart">
                 {data.prices.length ? (
-                  <PriceChart prices={data.prices} events={filteredEvents} currency={data.currency} onInspect={inspect} />
+                  <PriceChart
+                    prices={data.prices}
+                    events={filteredEvents}
+                    currency={data.currency}
+                    focusDate={chartFocus.date}
+                    focusRequestId={chartFocus.requestId}
+                    onInspect={inspect}
+                  />
                 ) : (
                   <div className="price-empty">
                     <h2>The price provider returned no daily bars.</h2>
-                    <p>Try another range or reload this ticker after the source recovers.</p>
+                    <p>Reload this ticker after the source recovers.</p>
                   </div>
                 )}
               </div>
@@ -353,7 +366,7 @@ export default function App() {
               <div className="no-insiders" role="status">
                 <span>0</span>
                 <div>
-                  <strong>No chartable Form 4 purchases or sales in this range.</strong>
+                  <strong>No chartable Form 4 purchases or sales in the past five years.</strong>
                   <p>The price chart remains available. A data note will say if an ambiguous filing overlay was withheld.</p>
                 </div>
               </div>
@@ -367,7 +380,7 @@ export default function App() {
             </section>
           )}
 
-          <FilingLedger events={filteredEvents} currency={data.currency} filter={filter} onInspect={inspect} />
+          <FilingLedger events={filteredEvents} currency={data.currency} filter={filter} onInspect={inspectFromLedger} />
 
           <footer className="data-footer">
             <p>Adjusted price history from <strong>Yahoo Finance</strong>. Insider filings from <strong>SEC EDGAR</strong>.</p>

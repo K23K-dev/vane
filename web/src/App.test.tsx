@@ -6,8 +6,23 @@ import type { InsiderEvent } from "./lib/api";
 import { chartPayload, searchPayload } from "./test/fixtures";
 
 vi.mock("./components/PriceChart", () => ({
-  default: ({ events, onInspect }: { events: InsiderEvent[]; onInspect: (events: InsiderEvent[]) => void }) => (
-    <div data-testid="price-chart" data-event-count={events.length}>
+  default: ({
+    events,
+    focusDate,
+    focusRequestId,
+    onInspect,
+  }: {
+    events: InsiderEvent[];
+    focusDate?: string;
+    focusRequestId?: number;
+    onInspect: (events: InsiderEvent[]) => void;
+  }) => (
+    <div
+      data-testid="price-chart"
+      data-event-count={events.length}
+      data-focus-date={focusDate ?? ""}
+      data-focus-request-id={focusRequestId ?? 0}
+    >
       <button type="button" onClick={() => onInspect(events)}>Inspect chart marker</button>
     </div>
   ),
@@ -54,12 +69,14 @@ describe("Form 4 Tape", () => {
     vi.restoreAllMocks();
   });
 
-  it("searches for an issuer and loads its one-year tape", async () => {
+  it("searches for an issuer and loads its five-year tape", async () => {
     const fetchMock = installFetch();
     await searchAndLoad();
 
     expect(fetchMock).toHaveBeenCalledWith("/api/search?q=aap", expect.objectContaining({ headers: { Accept: "application/json" } }));
-    expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=1y", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=5y", expect.objectContaining({ headers: { Accept: "application/json" } }));
+    expect(screen.queryByRole("button", { name: "1Y" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "5-year insider activity" })).toBeInTheDocument();
     expect(screen.getByText("Yahoo Finance")).toBeInTheDocument();
     expect(screen.getAllByText("SEC EDGAR").length).toBeGreaterThan(0);
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
@@ -104,6 +121,8 @@ describe("Form 4 Tape", () => {
     expect(within(detail).getByText("$425,000")).toBeInTheDocument();
     expect(within(detail).getByText("2 calendar days")).toBeInTheDocument();
     expect(within(detail).getByRole("link", { name: "Open SEC filing" })).toHaveAttribute("href", expect.stringContaining("sec.gov"));
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-date", "2026-08-07");
+    expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-request-id", "1");
   });
 
   it("keeps the price chart useful when no qualifying insider events exist", async () => {
@@ -111,28 +130,29 @@ describe("Form 4 Tape", () => {
     await searchAndLoad();
 
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "0");
-    expect(screen.getByText("No chartable Form 4 purchases or sales in this range.")).toBeInTheDocument();
+    expect(screen.getByText("No chartable Form 4 purchases or sales in the past five years.")).toBeInTheDocument();
     expect(screen.getByText("No chartable purchase or sale disclosures match this view.")).toBeInTheDocument();
   });
 
-  it("shows an explicit loading state while changing the chart range", async () => {
-    let finishRange!: (value: Response) => void;
-    const pendingRange = new Promise<Response>((resolve) => {
-      finishRange = resolve;
+  it("shows a clear loading state while five-year history is being assembled", async () => {
+    let finishChart!: (value: Response) => void;
+    const pendingChart = new Promise<Response>((resolve) => {
+      finishChart = resolve;
     });
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.startsWith("/api/search")) return response(searchPayload);
-      if (url.includes("range=3y")) return pendingRange;
-      if (url.startsWith("/api/chart/AAPL")) return response(chartPayload);
+      if (url === "/api/chart/AAPL?range=5y") return pendingChart;
       return response({ detail: "Not found" }, 404);
     }));
 
-    const user = await searchAndLoad();
-    await user.click(screen.getByRole("button", { name: "3Y" }));
-    expect(await screen.findByRole("status")).toHaveTextContent("AAPL");
+    window.history.replaceState({}, "", "/?ticker=AAPL");
+    render(<App />);
+    const loading = await screen.findByRole("status");
+    expect(loading).toHaveTextContent("AAPL");
+    expect(loading).toHaveTextContent("Loading five-year history");
+    expect(loading).toHaveTextContent("Joining price bars with public Form 4 purchases and sales.");
 
-    finishRange(await response(chartPayload));
+    finishChart(await response(chartPayload));
     expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
   });
 

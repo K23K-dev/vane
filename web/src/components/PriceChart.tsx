@@ -9,6 +9,10 @@ import {
   createSeriesMarkers,
   type CandlestickData,
   type HistogramData,
+  type IChartApi,
+  type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type MouseEventParams,
   type SeriesMarker,
   type Time,
 } from "lightweight-charts";
@@ -19,6 +23,8 @@ interface PriceChartProps {
   events: InsiderEvent[];
   currency: string;
   onInspect: (events: InsiderEvent[]) => void;
+  focusDate?: string;
+  focusRequestId?: number;
 }
 
 const PURCHASE_MARKER_COLOR = "#007A52";
@@ -45,7 +51,7 @@ export function buildDisclosureMarkers(
         position: purchase ? "belowBar" as const : "aboveBar" as const,
         shape: purchase ? "arrowUp" as const : "arrowDown" as const,
         color: purchase ? PURCHASE_MARKER_COLOR : SALE_MARKER_COLOR,
-        text: `${purchase ? "P" : "S"}${group.length > 1 ? ` ×${group.length}` : ""}`,
+        text: `${purchase ? "P" : "S"}${group.length > 1 ? ` \u00d7${group.length}` : ""}`,
         size: 1.75,
       };
     })
@@ -71,14 +77,57 @@ export function anchorDate(markerDate: string, tradingDates: string[]): string |
   return tradingDates[low] ?? null;
 }
 
-export default function PriceChart({ prices, events, currency, onInspect }: PriceChartProps) {
+export interface LogicalFocusRange {
+  from: number;
+  to: number;
+}
+
+export function focusLogicalRange(
+  markerDate: string,
+  tradingDates: string[],
+  windowSessions = 120,
+): LogicalFocusRange | null {
+  const anchor = anchorDate(markerDate, tradingDates);
+  if (!anchor) return null;
+
+  const anchorIndex = tradingDates.indexOf(anchor);
+  if (anchorIndex < 0) return null;
+
+  const sessionCount = Math.min(
+    tradingDates.length,
+    Math.max(1, Math.floor(windowSessions)),
+  );
+  const preferredStart = anchorIndex - Math.floor(sessionCount / 2);
+  const from = Math.max(
+    0,
+    Math.min(preferredStart, tradingDates.length - sessionCount),
+  );
+
+  return { from, to: from + sessionCount - 1 };
+}
+
+export default function PriceChart({
+  prices,
+  events,
+  currency,
+  onInspect,
+  focusDate,
+  focusRequestId,
+}: PriceChartProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const candleSeriesRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const eventsByAnchorRef = useRef<ReadonlyMap<string, InsiderEvent[]>>(new Map());
+  const tradingDatesRef = useRef<string[]>([]);
+  const lastHoverDateRef = useRef("");
   const inspectRef = useRef(onInspect);
   inspectRef.current = onInspect;
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !prices.length) return;
+    if (!container) return;
 
     const chart = createChart(container, {
       width: container.clientWidth,
@@ -108,8 +157,9 @@ export default function PriceChart({ prices, events, currency, onInspect }: Pric
         timeVisible: false,
         rightOffset: 8,
         barSpacing: 5,
-        minBarSpacing: 0.55,
+        minBarSpacing: 0.02,
         fixLeftEdge: true,
+        lockVisibleTimeRangeOnResize: true,
       },
       handleScroll: { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false },
       handleScale: { axisPressedMouseMove: true, mouseWheel: true, pinch: true },
@@ -143,6 +193,72 @@ export default function PriceChart({ prices, events, currency, onInspect }: Pric
       borderVisible: false,
     });
 
+    const markers = createSeriesMarkers(candleSeries, [], { zOrder: "top" });
+    chartRef.current = chart;
+    candleSeriesRef.current = candleSeries;
+    volumeSeriesRef.current = volumeSeries;
+    markersRef.current = markers;
+
+    const handleCrosshairMove = (parameter: MouseEventParams<Time>) => {
+      if (!parameter.time) {
+        lastHoverDateRef.current = "";
+        return;
+      }
+      const date = timeKey(parameter.time);
+      const group = eventsByAnchorRef.current.get(date);
+      if (!group?.length) {
+        lastHoverDateRef.current = "";
+        return;
+      }
+      if (date === lastHoverDateRef.current) return;
+      lastHoverDateRef.current = date;
+      inspectRef.current(group);
+    };
+    const handleClick = (parameter: MouseEventParams<Time>) => {
+      if (!parameter.time) return;
+      const group = eventsByAnchorRef.current.get(timeKey(parameter.time));
+      if (group?.length) inspectRef.current(group);
+    };
+    chart.subscribeCrosshairMove(handleCrosshairMove);
+    chart.subscribeClick(handleClick);
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      const bounds = entries[0]?.contentRect;
+      if (bounds?.width && bounds.height) chart.resize(bounds.width, bounds.height);
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      resizeObserver.disconnect();
+      chart.unsubscribeCrosshairMove(handleCrosshairMove);
+      chart.unsubscribeClick(handleClick);
+      chart.remove();
+      chartRef.current = null;
+      candleSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+      markersRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    chartRef.current?.applyOptions({
+      localization: {
+        priceFormatter: (price: number) => new Intl.NumberFormat("en-US", {
+          style: "currency",
+          currency,
+          minimumFractionDigits: price < 10 ? 2 : 0,
+          maximumFractionDigits: 2,
+        }).format(price),
+      },
+    });
+  }, [currency]);
+
+  useEffect(() => {
+    const chart = chartRef.current;
+    const candleSeries = candleSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart || !candleSeries || !volumeSeries) return;
+
     const candleData: CandlestickData<Time>[] = prices.map((price) => ({
       time: price.date,
       open: price.open,
@@ -157,8 +273,12 @@ export default function PriceChart({ prices, events, currency, onInspect }: Pric
     }));
     candleSeries.setData(candleData);
     volumeSeries.setData(volumeData);
+    tradingDatesRef.current = prices.map((price) => price.date);
+    if (prices.length) chart.timeScale().fitContent();
+  }, [prices]);
 
-    const tradingDates = prices.map((price) => price.date);
+  useEffect(() => {
+    const tradingDates = tradingDatesRef.current;
     const eventsByAnchor = new Map<string, InsiderEvent[]>();
     for (const event of events) {
       const anchor = anchorDate(event.markerDate, tradingDates);
@@ -167,40 +287,22 @@ export default function PriceChart({ prices, events, currency, onInspect }: Pric
       group.push(event);
       eventsByAnchor.set(anchor, group);
     }
+    eventsByAnchorRef.current = eventsByAnchor;
+    lastHoverDateRef.current = "";
+    markersRef.current?.setMarkers(buildDisclosureMarkers(eventsByAnchor));
+  }, [prices, events]);
 
-    const markers = buildDisclosureMarkers(eventsByAnchor);
-    createSeriesMarkers(candleSeries, markers, { zOrder: "top" });
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !focusDate) return;
 
-    let lastHoverDate = "";
-    chart.subscribeCrosshairMove((parameter) => {
-      if (!parameter.time) return;
-      const date = timeKey(parameter.time);
-      if (date === lastHoverDate) return;
-      const group = eventsByAnchor.get(date);
-      if (group?.length) {
-        lastHoverDate = date;
-        inspectRef.current(group);
-      }
-    });
-    chart.subscribeClick((parameter) => {
-      if (!parameter.time) return;
-      const group = eventsByAnchor.get(timeKey(parameter.time));
-      if (group?.length) inspectRef.current(group);
-    });
+    const range = focusLogicalRange(focusDate, tradingDatesRef.current);
+    if (!range) return;
 
-    chart.timeScale().fitContent();
+    chart.timeScale().setVisibleLogicalRange(range);
+  }, [focusDate, focusRequestId, prices]);
 
-    const resizeObserver = new ResizeObserver((entries) => {
-      const bounds = entries[0]?.contentRect;
-      if (bounds?.width && bounds.height) chart.resize(bounds.width, bounds.height);
-    });
-    resizeObserver.observe(container);
-
-    return () => {
-      resizeObserver.disconnect();
-      chart.remove();
-    };
-  }, [prices, events, currency]);
-
-  return <div className="price-chart" ref={containerRef} aria-label="Adjusted daily price and insider disclosures chart" />;
+  return (
+    <div className="price-chart" ref={containerRef} aria-label="Adjusted daily price and insider disclosures chart" />
+  );
 }

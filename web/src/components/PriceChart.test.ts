@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { InsiderEvent } from "../lib/api";
-import { anchorDate, buildDisclosureMarkers } from "./PriceChart";
+import { anchorDate, buildDisclosureMarkers, focusLogicalRange } from "./PriceChart";
 
 function event(id: string, side: InsiderEvent["side"]): InsiderEvent {
   return {
@@ -45,7 +45,7 @@ describe("buildDisclosureMarkers", () => {
       time: "2026-08-10",
       position: "belowBar",
       shape: "arrowUp",
-      text: "P ×2",
+      text: "P \u00d72",
       size: 1.75,
     });
     expect(markers[1]).toMatchObject({
@@ -67,5 +67,30 @@ describe("buildDisclosureMarkers", () => {
       "2026-08-10:purchase",
       "2026-08-10:sale",
     ]);
+  });
+});
+
+describe("focusLogicalRange", () => {
+  const sessions = Array.from({ length: 240 }, (_, index) => (
+    `2026-${String(Math.floor(index / 28) + 1).padStart(2, "0")}-${String((index % 28) + 1).padStart(2, "0")}`
+  ));
+
+  it("centers a filing in a 120-session window", () => {
+    expect(focusLogicalRange(sessions[120], sessions)).toEqual({ from: 60, to: 179 });
+  });
+
+  it("keeps the full window inside the available history near either edge", () => {
+    expect(focusLogicalRange(sessions[5], sessions)).toEqual({ from: 0, to: 119 });
+    expect(focusLogicalRange(sessions[235], sessions)).toEqual({ from: 120, to: 239 });
+  });
+
+  it("uses the next market session without moving an out-of-range filing", () => {
+    const sparseSessions = ["2026-08-07", "2026-08-10", "2026-08-11"];
+    expect(focusLogicalRange("2026-08-08", sparseSessions)).toEqual({ from: 0, to: 2 });
+    expect(focusLogicalRange("2026-08-12", sparseSessions)).toBeNull();
+  });
+
+  it("clamps a custom window to at least one session", () => {
+    expect(focusLogicalRange(sessions[25], sessions, 0)).toEqual({ from: 25, to: 25 });
   });
 });
