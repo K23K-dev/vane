@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import type { InsiderEvent } from "./lib/api";
-import { chartPayload, searchPayload } from "./test/fixtures";
+import { chartPayload, discoverPayload, searchPayload } from "./test/fixtures";
 
 vi.mock("./components/PriceChart", () => ({
   default: ({
@@ -42,8 +42,23 @@ function response(payload: unknown, status = 200) {
 function installFetch(chart: unknown = chartPayload) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
+    if (url.startsWith("/api/discover")) {
+      const side = new URL(url, "http://localhost").searchParams.get("side");
+      return response({
+        ...discoverPayload,
+        items: side === "both"
+          ? discoverPayload.items
+          : discoverPayload.items.filter((item) => item.side === side),
+      });
+    }
     if (url.startsWith("/api/search")) return response(searchPayload);
     if (url.startsWith("/api/chart/AAPL")) return response(chart);
+    if (url.startsWith("/api/chart/LITE")) return response({
+      ...chartPayload,
+      ticker: "LITE",
+      company_name: "Lumentum Holdings Inc.",
+      cik: "0001633978",
+    });
     return response({ detail: "Not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -72,26 +87,64 @@ describe("Disclosed", () => {
     vi.restoreAllMocks();
   });
 
-  it("presents one search-led hero with the public disclosure path", () => {
+  it("opens a real Discover view with global navigation and grouped disclosures", async () => {
+    installFetch();
     render(<App />);
 
-    expect(screen.getByRole("link", { name: "Disclosed home" })).toHaveTextContent("Disclosed");
-    expect(screen.getByRole("heading", { name: "See when insider trades became public." })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "How a trade reaches the chart" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Disclosed — open Discover" })).toHaveAttribute("href", "/");
+    expect(screen.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("href", "/?view=research");
+    expect(screen.getByRole("heading", { name: "Insider activity, as it becomes public." })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Cluster purchase · 2 insiders by Casey Taylor at LITE/i })).toBeInTheDocument();
+    expect(screen.getByText("3 transactions · 25,000 shares · avg $50.00")).toBeInTheDocument();
+    expect(screen.getByText("Aug 5, 2026 – Aug 7, 2026")).toBeInTheDocument();
     expect(screen.getAllByRole("combobox", { name: "Search ticker or company" })).toHaveLength(1);
     expect(document.querySelectorAll("#ticker-search-input")).toHaveLength(1);
   });
 
-  it("loads the research desk from a hero ticker example", async () => {
+  it("opens the existing research desk from a disclosure row", async () => {
     const fetchMock = installFetch();
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole("button", { name: "AAPL" }));
+    await user.click(await screen.findByRole("button", { name: /^Cluster purchase · 2 insiders by Casey Taylor at LITE/i }));
 
-    expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith("/api/chart/AAPL?range=5y", expect.any(Object));
-    expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("AAPL");
+    expect(await screen.findByRole("heading", { name: "Lumentum Holdings Inc." })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith("/api/chart/LITE?range=5y", expect.any(Object));
+    expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("LITE");
+    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("aria-current", "page");
+    expect(window.location.search).toBe("?ticker=LITE");
+  });
+
+  it("opens the empty Research entry point and keeps one global search", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole("link", { name: "Research" }));
+
+    expect(screen.getByRole("link", { name: "Research" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("heading", { name: "See when insider trades became public." })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "How a trade reaches the chart" })).toBeInTheDocument();
+    expect(screen.getAllByRole("combobox", { name: "Search ticker or company" })).toHaveLength(1);
+    expect(window.location.search).toBe("?view=research");
+  });
+
+  it("requests each chronological side view from the Discover controls", async () => {
+    const fetchMock = installFetch();
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("button", { name: /^Cluster purchase/i });
+
+    await user.click(screen.getByRole("button", { name: "Sales" }));
+
+    expect(await screen.findByRole("button", { name: /^Sale by Jordan Lee at RDDT/i })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Cluster purchase/i })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/discover?side=sale&sort=latest",
+      expect.objectContaining({ headers: { Accept: "application/json" } }),
+    );
+    expect(screen.queryByRole("button", { name: "Largest" })).not.toBeInTheDocument();
   });
 
   it("searches for an issuer and loads its research desk", async () => {
@@ -217,11 +270,12 @@ describe("Disclosed", () => {
     const pendingChart = new Promise<Response>((resolve) => {
       finishChart = resolve;
     });
-    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/chart/AAPL?range=5y") return pendingChart;
       return response({ detail: "Not found" }, 404);
-    }));
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
     window.history.replaceState({}, "", "/?ticker=AAPL");
     render(<App />);
@@ -229,6 +283,7 @@ describe("Disclosed", () => {
     expect(loading).toHaveTextContent("AAPL");
     expect(loading).toHaveTextContent("Loading insider activity");
     expect(loading).toHaveTextContent("Matching price history with recent public Form 4 purchases and sales.");
+    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/discover"), expect.anything());
 
     finishChart(await response(chartPayload));
     expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
@@ -237,6 +292,7 @@ describe("Disclosed", () => {
   it("shows a directed recovery state when chart data fails", async () => {
     const fetchMock = vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
+      if (url.startsWith("/api/discover")) return response(discoverPayload);
       if (url.startsWith("/api/search")) return response(searchPayload);
       return response({ detail: "Price history provider timed out" }, 503);
     });
@@ -244,10 +300,61 @@ describe("Disclosed", () => {
     const user = userEvent.setup();
     render(<App />);
     await user.type(screen.getByRole("combobox", { name: "Search ticker or company" }), "AAPL");
-    await user.click(screen.getByRole("button", { name: "View chart" }));
+    await user.click(screen.getByRole("button", { name: "Research" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("This research desk could not be loaded.");
     expect(screen.getByText("Price history provider timed out")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
+  it("returns to Discover from the brand and clears the global search", async () => {
+    installFetch();
+    window.history.replaceState({}, "", "/?ticker=AAPL");
+    const user = userEvent.setup();
+    render(<App />);
+    await screen.findByRole("heading", { name: "Apple Inc." });
+
+    await user.click(screen.getByRole("link", { name: "Disclosed — open Discover" }));
+
+    expect(await screen.findByRole("heading", { name: "Insider activity, as it becomes public." })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("");
+    expect(window.location.pathname + window.location.search).toBe("/");
+  });
+
+  it("syncs deep links when browser history changes", async () => {
+    installFetch();
+    render(<App />);
+    await screen.findByRole("button", { name: /^Cluster purchase/i });
+
+    window.history.pushState({}, "", "/?view=research");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByRole("heading", { name: "See when insider trades became public." })).toBeInTheDocument();
+
+    window.history.pushState({}, "", "/?ticker=AAPL");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    expect(await screen.findByRole("heading", { name: "Apple Inc." })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("AAPL");
+  });
+
+  it("shows directed Discover loading, empty, and error states", async () => {
+    let finishDiscover!: (value: Response) => void;
+    const pendingDiscover = new Promise<Response>((resolve) => {
+      finishDiscover = resolve;
+    });
+    const fetchMock = vi.fn(() => pendingDiscover);
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = render(<App />);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading market activity");
+    finishDiscover(await response({ ...discoverPayload, items: [] }));
+    expect(await screen.findByRole("heading", { name: "No disclosures match this view." })).toBeInTheDocument();
+
+    unmount();
+    vi.stubGlobal("fetch", vi.fn(() => response({ detail: "SEC feed timed out" }, 503)));
+    render(<App />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Market activity could not be loaded.");
+    expect(screen.getByRole("alert")).toHaveTextContent("SEC feed timed out");
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });

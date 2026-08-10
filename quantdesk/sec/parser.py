@@ -38,6 +38,7 @@ class ParsedForm4:
     document_type: str
     is_amendment: bool
     period_of_report: date | None
+    original_submission_date: date | None
     issuer_cik: str | None
     issuer_name: str | None
     issuer_ticker: str | None
@@ -238,6 +239,7 @@ def parse_form4_xml(
         document_type=document_type,
         is_amendment=document_type.endswith("/A"),
         period_of_report=_date(_text(root, "periodOfReport")),
+        original_submission_date=_date(_text(root, "dateOfOriginalSubmission")),
         issuer_cik=_text(root, "issuer/issuerCik"),
         issuer_name=_text(root, "issuer/issuerName"),
         issuer_ticker=_text(root, "issuer/issuerTradingSymbol"),

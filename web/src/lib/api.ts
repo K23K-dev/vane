@@ -61,6 +61,35 @@ export interface ChartData {
   eventsTruncated: boolean;
 }
 
+export interface DiscoverItem {
+  id: string;
+  ticker: string;
+  companyName: string;
+  exchange?: string;
+  cik: string;
+  side: EventSide;
+  insiderName: string;
+  role: string;
+  transactionDateStart: string;
+  transactionDateEnd: string;
+  filingDate: string;
+  acceptedAt?: string;
+  value?: number;
+  shares?: number;
+  price?: number;
+  ownership?: string;
+  form: string;
+  transactionCount: number;
+  clusterSize: number;
+}
+
+export interface DiscoverData {
+  fetchedAt?: string;
+  asOf?: string;
+  warnings: string[];
+  items: DiscoverItem[];
+}
+
 type UnknownRecord = Record<string, unknown>;
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
@@ -219,6 +248,58 @@ function normalizeEvent(value: unknown, index: number): InsiderEvent | null {
   };
 }
 
+function normalizeDiscoverItem(value: unknown): DiscoverItem | null {
+  const raw = record(value);
+  const id = stringValue(first(raw, ["id"]));
+  const ticker = stringValue(first(raw, ["ticker", "symbol"])).toUpperCase();
+  const companyName = stringValue(first(raw, ["company_name", "companyName", "name"]));
+  const insiderName = stringValue(first(raw, ["insider_name", "insiderName", "reporting_owner", "reportingOwner"]));
+  const rawSide = stringValue(first(raw, ["side", "code", "transaction_code", "transactionCode"])).toLowerCase();
+  const side = rawSide === "purchase" || rawSide === "p"
+    ? "purchase"
+    : rawSide === "sale" || rawSide === "s"
+      ? "sale"
+      : null;
+
+  if (!id || !ticker || !companyName || !insiderName || !side) return null;
+
+  return {
+    id,
+    ticker,
+    companyName,
+    exchange: stringValue(first(raw, ["exchange", "primary_exchange", "primaryExchange"])) || undefined,
+    cik: stringValue(first(raw, ["cik", "issuer_cik", "issuerCik"])),
+    side,
+    insiderName,
+    role: stringValue(first(raw, ["role", "officer_title", "officerTitle", "relationship"]), "Role not reported"),
+    transactionDateStart: dateValue(first(raw, [
+      "transaction_date_start",
+      "transactionDateStart",
+      "transaction_date",
+      "transactionDate",
+      "trade_date",
+      "tradeDate",
+    ])),
+    transactionDateEnd: dateValue(first(raw, [
+      "transaction_date_end",
+      "transactionDateEnd",
+      "transaction_date",
+      "transactionDate",
+      "trade_date",
+      "tradeDate",
+    ])),
+    filingDate: dateValue(first(raw, ["filing_date", "filingDate", "filed_at", "filedAt"])),
+    acceptedAt: stringValue(first(raw, ["accepted_at", "acceptedAt", "acceptance_datetime", "acceptanceDateTime"])) || undefined,
+    value: numberValue(first(raw, ["value", "combined_value", "combinedValue"])),
+    shares: numberValue(first(raw, ["shares", "combined_shares", "combinedShares"])),
+    price: numberValue(first(raw, ["price", "weighted_price", "weightedPrice", "average_price", "averagePrice"])),
+    ownership: normalizeOwnership(first(raw, ["ownership", "ownership_type", "ownershipType", "direct_or_indirect"])),
+    form: stringValue(first(raw, ["form", "form_type", "formType"]), "4"),
+    transactionCount: Math.max(1, Math.floor(numberValue(first(raw, ["transaction_count", "transactionCount"])) ?? 1)),
+    clusterSize: Math.max(1, Math.floor(numberValue(first(raw, ["cluster_size", "clusterSize"])) ?? 1)),
+  };
+}
+
 export async function searchTickers(query: string, signal?: AbortSignal): Promise<SearchResult[]> {
   const trimmed = query.trim();
   if (!trimmed) return [];
@@ -227,6 +308,26 @@ export async function searchTickers(query: string, signal?: AbortSignal): Promis
   return (Array.isArray(results) ? results : [])
     .map(normalizeSearchResult)
     .filter((item): item is SearchResult => item !== null);
+}
+
+export async function getDiscoverData(
+  side: SideFilter,
+  signal?: AbortSignal,
+): Promise<DiscoverData> {
+  const query = new URLSearchParams({ side, sort: "latest" });
+  const payload = record(await fetchJson(`/api/discover?${query.toString()}`, signal));
+  const itemValues = first(payload, ["items", "disclosures", "events"]);
+
+  return {
+    fetchedAt: stringValue(first(payload, ["fetched_at", "fetchedAt"])) || undefined,
+    asOf: stringValue(first(payload, ["as_of", "asOf"])) || undefined,
+    warnings: (Array.isArray(payload.warnings) ? payload.warnings : [])
+      .map((item) => stringValue(item))
+      .filter(Boolean),
+    items: (Array.isArray(itemValues) ? itemValues : [])
+      .map(normalizeDiscoverItem)
+      .filter((item): item is DiscoverItem => item !== null),
+  };
 }
 
 export async function getChartData(

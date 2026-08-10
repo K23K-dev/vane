@@ -53,6 +53,7 @@ class RawInsiderEvent:
     owner_key: tuple[str, ...]
     correction_slot: tuple[Any, ...]
     row_index: int = 0
+    original_submission_date: date | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -673,6 +674,11 @@ class InsiderRepository:
                     owner_key=owner_key,
                     correction_slot=correction_slot,
                     row_index=transaction.row_index,
+                    original_submission_date=(
+                        filing.original_submission_date
+                        if filing.is_amendment
+                        else None
+                    ),
                 )
             )
         return events

@@ -26,7 +26,7 @@ export default function SearchBox({
   const requestVersion = useRef(0);
 
   useEffect(() => {
-    if (currentTicker) setQuery(currentTicker);
+    setQuery(currentTicker ?? "");
   }, [currentTicker]);
 
   useEffect(() => {

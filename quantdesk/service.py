@@ -5,13 +5,16 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
+from quantdesk.errors import UpstreamDataError
 from quantdesk.models import (
     ChartResponse,
+    DiscoverResponse,
     InsiderEvent,
     SearchResponse,
 )
 from quantdesk.prices.base import ChartRange, PriceProvider
 from quantdesk.sec.directory import SecurityDirectory
+from quantdesk.sec.discovery import DiscoverSide, DiscoveryFeed
 from quantdesk.sec.repository import InsiderRepository, RawInsiderEvent
 
 EASTERN = ZoneInfo("America/New_York")
@@ -26,10 +29,12 @@ class ChartService:
         directory: SecurityDirectory,
         insiders: InsiderRepository,
         prices: PriceProvider,
+        discovery: DiscoveryFeed | None = None,
     ) -> None:
         self.directory = directory
         self.insiders = insiders
         self.prices = prices
+        self.discovery_feed = discovery
 
     def search(self, query: str) -> SearchResponse:
         return SearchResponse(
@@ -37,6 +42,13 @@ class ChartService:
             results=self.directory.search(query),
             fetched_at=datetime.now(timezone.utc),
         )
+
+    def discover(
+        self, *, side: DiscoverSide = "both", limit: int = 20
+    ) -> DiscoverResponse:
+        if self.discovery_feed is None:
+            raise UpstreamDataError("The Discover feed is not configured")
+        return self.discovery_feed.discover(side=side, limit=limit)
 
     def chart(self, ticker: str, chart_range: ChartRange) -> ChartResponse:
         security = self.directory.resolve(ticker)

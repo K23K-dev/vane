@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -73,7 +73,7 @@ def test_long_numeric_retry_after_fails_without_sleeping(tmp_path, monkeypatch) 
 
 
 def test_http_date_retry_after_uses_supplied_current_time() -> None:
-    now = datetime(2026, 8, 9, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 9, 12, 0, tzinfo=UTC)
     retry_at = now + timedelta(seconds=12)
     response = response_with_retry_after(retry_at.strftime("%a, %d %b %Y %H:%M:%S GMT"))
 
@@ -81,7 +81,7 @@ def test_http_date_retry_after_uses_supplied_current_time() -> None:
 
 
 def test_long_http_date_retry_after_fails_deterministically() -> None:
-    now = datetime(2026, 8, 9, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 8, 9, 12, 0, tzinfo=UTC)
     retry_at = now + timedelta(minutes=5)
     response = response_with_retry_after(retry_at.strftime("%a, %d %b %Y %H:%M:%S GMT"))
 
@@ -106,3 +106,32 @@ def test_http_403_has_actionable_user_agent_message(tmp_path) -> None:
     assert "HTTP 403" in message
     assert "SEC_USER_AGENT" in message
     assert "fair-access" in message
+
+
+def test_uncached_read_bypasses_and_does_not_replace_disk_cache(tmp_path) -> None:
+    cache = DiskCache(tmp_path)
+    cache.put_bytes("mutable", URL, b"independently-stale-page")
+    request_count = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal request_count
+        request_count += 1
+        return httpx.Response(200, content=b"fresh-page")
+
+    client = SecClient(
+        cache=cache,
+        user_agent="QuantDesk test@example.com",
+        transport=httpx.MockTransport(respond),
+    )
+
+    try:
+        result = client.get_bytes_uncached(URL)
+    finally:
+        client.close()
+
+    assert result == b"fresh-page"
+    assert request_count == 1
+    assert (
+        cache.get_bytes("mutable", URL, max_age_seconds=None)
+        == b"independently-stale-page"
+    )

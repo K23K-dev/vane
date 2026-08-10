@@ -1,10 +1,18 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState, type MouseEvent } from "react";
+import Discover, { type DiscoverStatus } from "./components/Discover";
 import SearchBox from "./components/SearchBox";
-import { getChartData, type ChartData, type SideFilter } from "./lib/api";
+import {
+  getChartData,
+  getDiscoverData,
+  type ChartData,
+  type DiscoverData,
+  type SideFilter,
+} from "./lib/api";
 
 const ResearchDesk = lazy(() => import("./components/ResearchDesk"));
 
 type LoadStatus = "idle" | "loading" | "ready" | "error";
+type AppView = "discover" | "research";
 
 function BrandMark() {
   return (
@@ -98,11 +106,8 @@ function EmptyState({ onSelect }: { onSelect: (ticker: string) => void }) {
         <p className="start-state__eyebrow">Form 4 / Price context</p>
         <h1>See when insider trades <span>became public.</span></h1>
         <p className="start-state__lede">Search a U.S. stock to place five years of Form 4 purchases and sales on its price chart.</p>
-        <div className="start-state__search">
-          <SearchBox onSelect={onSelect} placeholder="Ticker or company" submitLabel="View chart" />
-        </div>
         <div className="start-state__examples">
-          <span>Try</span>
+          <span>Open research</span>
           {(["AAPL", "NVDA", "JPM"] as const).map((ticker) => (
             <button type="button" onClick={() => onSelect(ticker)} key={ticker}>{ticker}</button>
           ))}
@@ -113,17 +118,73 @@ function EmptyState({ onSelect }: { onSelect: (ticker: string) => void }) {
   );
 }
 
+function locationState(): { view: AppView; ticker: string } {
+  const params = new URLSearchParams(window.location.search);
+  const ticker = params.get("ticker")?.trim().toUpperCase() ?? "";
+  return {
+    ticker,
+    view: ticker || params.get("view") === "research" ? "research" : "discover",
+  };
+}
+
+function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
+  if (
+    event.button !== 0
+    || event.metaKey
+    || event.ctrlKey
+    || event.shiftKey
+    || event.altKey
+  ) return;
+  event.preventDefault();
+  action();
+}
+
 export default function App() {
-  const initialTicker = new URLSearchParams(window.location.search).get("ticker")?.toUpperCase() ?? "";
-  const [ticker, setTicker] = useState(initialTicker);
+  const [view, setView] = useState<AppView>(() => locationState().view);
+  const [ticker, setTicker] = useState(() => locationState().ticker);
   const [filter, setFilter] = useState<SideFilter>("both");
-  const [status, setStatus] = useState<LoadStatus>(initialTicker ? "loading" : "idle");
+  const [status, setStatus] = useState<LoadStatus>(() => locationState().ticker ? "loading" : "idle");
   const [data, setData] = useState<ChartData | null>(null);
   const [error, setError] = useState("");
   const [retryVersion, setRetryVersion] = useState(0);
+  const [discoverSide, setDiscoverSide] = useState<SideFilter>("both");
+  const [discoverStatus, setDiscoverStatus] = useState<DiscoverStatus>("loading");
+  const [discoverData, setDiscoverData] = useState<DiscoverData | null>(null);
+  const [discoverError, setDiscoverError] = useState("");
+  const [discoverRetryVersion, setDiscoverRetryVersion] = useState(0);
 
   useEffect(() => {
-    if (!ticker) return;
+    function syncFromLocation() {
+      const next = locationState();
+      setView(next.view);
+      setTicker(next.ticker);
+      setStatus(next.ticker ? "loading" : "idle");
+    }
+    window.addEventListener("popstate", syncFromLocation);
+    return () => window.removeEventListener("popstate", syncFromLocation);
+  }, []);
+
+  useEffect(() => {
+    if (view !== "discover") return;
+    const controller = new AbortController();
+    setDiscoverStatus("loading");
+    setDiscoverData(null);
+    setDiscoverError("");
+    getDiscoverData(discoverSide, controller.signal)
+      .then((nextData) => {
+        setDiscoverData(nextData);
+        setDiscoverStatus("ready");
+      })
+      .catch((reason) => {
+        if (reason instanceof DOMException && reason.name === "AbortError") return;
+        setDiscoverStatus("error");
+        setDiscoverError(reason instanceof Error ? reason.message : "Market activity is unavailable");
+      });
+    return () => controller.abort();
+  }, [view, discoverSide, discoverRetryVersion]);
+
+  useEffect(() => {
+    if (view !== "research" || !ticker) return;
     const controller = new AbortController();
     setStatus("loading");
     setError("");
@@ -132,6 +193,7 @@ export default function App() {
         setData(nextData);
         setStatus("ready");
         const url = new URL(window.location.href);
+        url.searchParams.delete("view");
         url.searchParams.set("ticker", nextData.ticker);
         window.history.replaceState({}, "", url);
       })
@@ -139,31 +201,105 @@ export default function App() {
         if (reason instanceof DOMException && reason.name === "AbortError") return;
         setStatus("error");
         setError(reason instanceof Error ? reason.message : "This filing history could not be loaded");
-      });
+    });
     return () => controller.abort();
-  }, [ticker, retryVersion]);
+  }, [view, ticker, retryVersion]);
+
+  function pushLocation(nextView: AppView, nextTicker = "") {
+    const url = new URL(window.location.href);
+    url.pathname = "/";
+    url.search = "";
+    if (nextView === "research") {
+      if (nextTicker) url.searchParams.set("ticker", nextTicker);
+      else url.searchParams.set("view", "research");
+    }
+    window.history.pushState({}, "", url);
+  }
+
+  function openDiscover() {
+    if (view === "discover") return;
+    setView("discover");
+    pushLocation("discover");
+  }
+
+  function openResearch() {
+    if (view === "research") return;
+    setView("research");
+    setStatus(ticker ? "loading" : "idle");
+    pushLocation("research", ticker);
+  }
 
   function selectTicker(nextTicker: string) {
     const normalized = nextTicker.trim().toUpperCase();
     if (!normalized) return;
+    const sameResearch = view === "research" && normalized === ticker;
+    if (sameResearch) {
+      setStatus("loading");
+      setRetryVersion((version) => version + 1);
+      return;
+    }
+    setView("research");
     setTicker(normalized);
-    if (normalized === ticker) setRetryVersion((version) => version + 1);
+    setStatus("loading");
+    pushLocation("research", normalized);
   }
+
+  const researchHref = ticker ? `/?ticker=${encodeURIComponent(ticker)}` : "/?view=research";
 
   return (
     <div className="app-shell">
-      <header className={`site-header${status === "idle" ? " site-header--idle" : ""}`}>
-        <a className="wordmark" href="/" aria-label="Disclosed home">
+      <header className="site-header">
+        <a
+          className="wordmark"
+          href="/"
+          aria-label="Disclosed — open Discover"
+          onClick={(event) => handleClientNavigation(event, openDiscover)}
+        >
           <BrandMark />
           <strong>Disclosed</strong>
         </a>
-        {status !== "idle" && <SearchBox onSelect={selectTicker} currentTicker={ticker} />}
+
+        <nav className="global-nav" aria-label="Primary navigation">
+          <a
+            href="/"
+            aria-current={view === "discover" ? "page" : undefined}
+            onClick={(event) => handleClientNavigation(event, openDiscover)}
+          >
+            Discover
+          </a>
+          <a
+            href={researchHref}
+            aria-current={view === "research" ? "page" : undefined}
+            onClick={(event) => handleClientNavigation(event, openResearch)}
+          >
+            Research
+          </a>
+        </nav>
+
+        <SearchBox
+          onSelect={selectTicker}
+          currentTicker={view === "research" ? ticker : undefined}
+          placeholder="Ticker or company"
+          submitLabel="Research"
+        />
       </header>
 
-      {status === "idle" && <EmptyState onSelect={selectTicker} />}
-      {status === "loading" && <LoadingState ticker={ticker} />}
+      {view === "discover" && (
+        <Discover
+          data={discoverData}
+          status={discoverStatus}
+          error={discoverError}
+          side={discoverSide}
+          onSideChange={setDiscoverSide}
+          onOpenTicker={selectTicker}
+          onRetry={() => setDiscoverRetryVersion((version) => version + 1)}
+        />
+      )}
 
-      {status === "error" && (
+      {view === "research" && status === "idle" && <EmptyState onSelect={selectTicker} />}
+      {view === "research" && status === "loading" && <LoadingState ticker={ticker} />}
+
+      {view === "research" && status === "error" && (
         <main className="error-state" role="alert">
           <span>{ticker}</span>
           <h1>This research desk could not be loaded.</h1>
@@ -175,7 +311,7 @@ export default function App() {
         </main>
       )}
 
-      {data && status === "ready" && (
+      {view === "research" && data && status === "ready" && (
         <Suspense fallback={<LoadingState ticker={data.ticker} />}>
           <ResearchDesk data={data} filter={filter} onFilterChange={setFilter} />
         </Suspense>

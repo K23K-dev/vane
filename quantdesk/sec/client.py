@@ -5,7 +5,7 @@ import json
 import random
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -75,6 +75,15 @@ class SecClient:
         if cached is not None:
             return cached
 
+        payload = self._get_remote_bytes(url)
+        self.cache.put_bytes(namespace, url, payload)
+        return payload
+
+    def get_bytes_uncached(self, url: str) -> bytes:
+        """Read mutable SEC data without persisting an independently stale page."""
+        return self._get_remote_bytes(url)
+
+    def _get_remote_bytes(self, url: str) -> bytes:
         retryable = {429, 500, 502, 503, 504}
         last_error: Exception | None = None
         for attempt in range(self.max_attempts):
@@ -92,9 +101,7 @@ class SecClient:
                             f"SEC rejected {url} with HTTP "
                             f"{response.status_code}.{hint}"
                         )
-                    payload = response.content
-                    self.cache.put_bytes(namespace, url, payload)
-                    return payload
+                    return response.content
                 last_error = httpx.HTTPStatusError(
                     f"SEC returned {response.status_code}",
                     request=response.request,
@@ -142,8 +149,8 @@ class SecClient:
                 try:
                     retry_at = email.utils.parsedate_to_datetime(retry_after)
                     if retry_at.tzinfo is None:
-                        retry_at = retry_at.replace(tzinfo=timezone.utc)
-                    current_time = now or datetime.now(timezone.utc)
+                        retry_at = retry_at.replace(tzinfo=UTC)
+                    current_time = now or datetime.now(UTC)
                     delay = max(
                         0.0,
                         (retry_at - current_time).total_seconds(),

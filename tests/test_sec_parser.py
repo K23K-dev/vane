@@ -107,6 +107,7 @@ def test_marks_amendments_and_parses_the_corrected_transaction() -> None:
 
     assert amendment.document_type == "4/A"
     assert amendment.is_amendment is True
+    assert amendment.original_submission_date == date(2026, 4, 3)
     assert amendment.transactions[0].shares == Decimal("1250")
 
 

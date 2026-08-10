@@ -13,10 +13,16 @@ from fastapi.staticfiles import StaticFiles
 from quantdesk import __version__
 from quantdesk.cache import DiskCache
 from quantdesk.errors import SecurityNotFoundError, UpstreamDataError
-from quantdesk.models import ChartResponse, HealthResponse, SearchResponse
+from quantdesk.models import (
+    ChartResponse,
+    DiscoverResponse,
+    HealthResponse,
+    SearchResponse,
+)
 from quantdesk.prices.yahoo import YahooPriceProvider
 from quantdesk.sec.client import SecClient
 from quantdesk.sec.directory import SecurityDirectory
+from quantdesk.sec.discovery import DiscoveryFeed
 from quantdesk.sec.repository import InsiderRepository
 from quantdesk.service import ChartService
 from quantdesk.settings import Settings
@@ -40,8 +46,14 @@ def build_service(settings: Settings) -> tuple[ChartService, SecClient]:
         max_filings=settings.max_form4_filings,
     )
     prices = YahooPriceProvider(cache, cache_seconds=settings.price_cache_seconds)
+    discovery = DiscoveryFeed(sec_client, directory)
     return (
-        ChartService(directory=directory, insiders=insiders, prices=prices),
+        ChartService(
+            directory=directory,
+            insiders=insiders,
+            prices=prices,
+            discovery=discovery,
+        ),
         sec_client,
     )
 
@@ -102,6 +114,15 @@ def create_app(
         q: str = Query(min_length=1, max_length=100),
     ) -> SearchResponse:
         return application.state.service.search(q)
+
+    @application.get("/api/discover", response_model=DiscoverResponse)
+    def discover(
+        side: Literal["both", "purchase", "sale"] = Query(default="both"),
+        sort: Literal["latest"] = Query(default="latest"),
+        limit: int = Query(default=20, ge=1, le=50),
+    ) -> DiscoverResponse:
+        del sort  # The current-filings feed has one honest ordering: latest first.
+        return application.state.service.discover(side=side, limit=limit)
 
     @application.get("/api/chart/{ticker}", response_model=ChartResponse)
     def chart(
