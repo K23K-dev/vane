@@ -60,6 +60,7 @@ class FilingEventsResult:
     events: tuple[RawInsiderEvent, ...]
     warnings: tuple[str, ...]
     filings_considered: int
+    event_count_exact: bool = True
 
 
 @dataclass(slots=True)
@@ -86,36 +87,60 @@ class InsiderRepository:
         self.fetch_workers = max(1, min(fetch_workers, 8))
 
     def events_for_cik(
-        self, cik: str, *, start_date: date | None
+        self,
+        cik: str,
+        *,
+        start_date: date | None,
+        event_limit: int | None = None,
     ) -> FilingEventsResult:
+        """Return recent P/S events, scanning newest filings first when limited.
+
+        ``event_limit`` is a stopping target rather than a filing count. The
+        repository reads complete filings until it has proved that more than the
+        requested number of deduplicated events exist, or until eligible history is
+        exhausted. Results can therefore contain a few extra rows from the final
+        atomic batch; the caller owns the final presentation slice.
+        """
+
+        if event_limit is not None and event_limit < 1:
+            raise ValueError("event_limit must be positive")
+
         warnings: list[str] = []
         references = self._filing_references(
             cik, start_date=start_date, warnings=warnings
         )
+        references_limited = False
         if len(references) > self.max_filings:
             references = references[-self.max_filings :]
+            references_limited = True
             warnings.append(
                 "SEC history was limited to the most recent "
                 f"{self.max_filings} Form 4 filings."
             )
 
-        parsed_filings, failure_messages, circuit_reason = self._fetch_references(
-            cik, references
-        )
+        (
+            parsed_filings,
+            candidates,
+            failure_messages,
+            circuit_reason,
+            filings_considered,
+            scan_complete,
+        ) = self._collect_references(cik, references, event_limit=event_limit)
         failed = len(failure_messages)
         if circuit_reason:
             raise UpstreamDataError(
                 "SEC ownership downloads stopped after repeated systemic failures. "
                 f"{circuit_reason}"
             )
-        if references and failed == len(references):
+        if filings_considered and failed == filings_considered:
             reason = failure_messages[0] if failure_messages else "Unknown SEC error"
             raise UpstreamDataError(
                 f"Every requested SEC ownership filing failed. {reason}"
             )
         if failed:
             warnings.append(
-                f"Could not read {failed} of {len(references)} SEC ownership filing(s)."
+                f"Could not read {failed} of {filings_considered} "
+                "SEC ownership filing(s)."
             )
             fair_access_failure = next(
                 (
@@ -129,10 +154,8 @@ class InsiderRepository:
                 warnings.append(fair_access_failure)
 
         parsed_filings.sort(key=self._filing_sort_key)
-        candidates: list[RawInsiderEvent] = []
         for parsed in parsed_filings:
             warnings.extend(parsed.warnings)
-            candidates.extend(self._to_events(parsed))
         events, replaced_count, amendment_warnings = self._deduplicate(candidates)
         warnings.extend(amendment_warnings)
         if replaced_count:
@@ -143,7 +166,182 @@ class InsiderRepository:
         return FilingEventsResult(
             events=tuple(events),
             warnings=tuple(dict.fromkeys(warnings)),
-            filings_considered=len(references),
+            filings_considered=filings_considered,
+            event_count_exact=scan_complete and not references_limited,
+        )
+
+    def _collect_references(
+        self,
+        cik: str,
+        references: list[FilingReference],
+        *,
+        event_limit: int | None,
+    ) -> tuple[
+        list[ParsedForm4],
+        list[RawInsiderEvent],
+        list[str],
+        str | None,
+        int,
+        bool,
+    ]:
+        if event_limit is None or not references:
+            parsed, failures, circuit_reason = self._fetch_references(cik, references)
+            candidates = [
+                event for filing in parsed for event in self._to_events(filing)
+            ]
+            return (
+                parsed,
+                candidates,
+                failures,
+                circuit_reason,
+                len(references),
+                True,
+            )
+
+        minimum_batch_size = max(8, self.fetch_workers * 2)
+        batch_size = minimum_batch_size
+        next_index = len(references)
+        processed_accessions: set[str] = set()
+        contiguous_accessions: set[str] = set()
+        parsed_by_accession: dict[str, ParsedForm4] = {}
+        events_by_accession: dict[str, list[RawInsiderEvent]] = {}
+        failures: list[str] = []
+        circuit_reason: str | None = None
+        force_complete_scan = False
+
+        def fetch(selected: list[FilingReference], *, contiguous: bool) -> None:
+            nonlocal circuit_reason
+            if contiguous:
+                contiguous_accessions.update(
+                    reference.accession_number for reference in selected
+                )
+            pending = [
+                reference
+                for reference in selected
+                if reference.accession_number not in processed_accessions
+            ]
+            if not pending or circuit_reason:
+                return
+            processed_accessions.update(
+                reference.accession_number for reference in pending
+            )
+            parsed, batch_failures, batch_circuit = self._fetch_references(cik, pending)
+            parsed_by_accession.update(
+                (filing.accession_number, filing) for filing in parsed
+            )
+            events_by_accession.update(
+                (filing.accession_number, self._to_events(filing))
+                for filing in parsed
+            )
+            failures.extend(batch_failures)
+            circuit_reason = batch_circuit
+
+        while next_index > 0 and not circuit_reason:
+            batch_start = max(0, next_index - batch_size)
+            boundary_date = references[batch_start].filing_date
+            while (
+                batch_start > 0
+                and references[batch_start - 1].filing_date == boundary_date
+            ):
+                batch_start -= 1
+            fetch(references[batch_start:next_index], contiguous=True)
+            next_index = batch_start
+
+            closure_changed = True
+            checked_amendments: set[str] = set()
+            while closure_changed and not circuit_reason:
+                closure_changed = False
+                amendment_periods: set[date] = set()
+                for filing in tuple(parsed_by_accession.values()):
+                    if (
+                        filing.accession_number in checked_amendments
+                        or not filing.is_amendment
+                        or not events_by_accession.get(filing.accession_number)
+                    ):
+                        continue
+                    checked_amendments.add(filing.accession_number)
+                    if filing.period_of_report is None:
+                        force_complete_scan = True
+                        continue
+                    amendment_periods.add(filing.period_of_report)
+
+                if force_complete_scan:
+                    break
+                if amendment_periods and any(
+                    reference.accession_number not in processed_accessions
+                    and reference.report_date is None
+                    for reference in references
+                ):
+                    # A missing submissions report date can hide the original family
+                    # for a parsed amendment. Exhaust the eligible window rather than
+                    # silently reconciling against incomplete context.
+                    force_complete_scan = True
+                    break
+                closure = [
+                    reference
+                    for reference in references
+                    if reference.accession_number not in processed_accessions
+                    and reference.report_date in amendment_periods
+                ]
+                if closure:
+                    before = len(processed_accessions)
+                    fetch(closure, contiguous=False)
+                    closure_changed = len(processed_accessions) > before
+
+            if force_complete_scan:
+                batch_size = 128
+                continue
+
+            candidates = [
+                event
+                for filing_events in events_by_accession.values()
+                for event in filing_events
+            ]
+            contiguous_candidates = [
+                event
+                for event in candidates
+                if event.accession_number in contiguous_accessions
+            ]
+            if len(contiguous_candidates) > event_limit:
+                events, _, _ = self._deduplicate(candidates)
+                contiguous_event_count = sum(
+                    event.accession_number in contiguous_accessions for event in events
+                )
+            else:
+                # Deduplication cannot increase the number of events. Avoid repeating
+                # the full amendment pass while a sparse scan is still below target.
+                contiguous_event_count = len(contiguous_candidates)
+            if contiguous_event_count > event_limit:
+                break
+
+            events_needed = event_limit + 1 - contiguous_event_count
+            if contiguous_event_count:
+                estimated_filings = (
+                    events_needed * len(contiguous_accessions)
+                    + contiguous_event_count
+                    - 1
+                ) // contiguous_event_count
+                batch_size = min(
+                    128,
+                    max(minimum_batch_size, estimated_filings),
+                )
+            else:
+                batch_size = min(128, batch_size * 2)
+
+        parsed_filings = list(parsed_by_accession.values())
+        candidates = [
+            event
+            for filing_events in events_by_accession.values()
+            for event in filing_events
+        ]
+        scan_complete = next_index == 0
+        return (
+            parsed_filings,
+            candidates,
+            failures,
+            circuit_reason,
+            len(processed_accessions),
+            scan_complete,
         )
 
     def _fetch_references(

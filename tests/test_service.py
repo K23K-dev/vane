@@ -124,20 +124,33 @@ class StubPrices:
 
 
 class StubInsiders:
-    def __init__(self, events: tuple[RawInsiderEvent, ...]) -> None:
+    def __init__(
+        self,
+        events: tuple[RawInsiderEvent, ...],
+        *,
+        event_count_exact: bool = True,
+    ) -> None:
         self.events = events
+        self.event_count_exact = event_count_exact
         self.start_date: date | None = None
+        self.event_limit: int | None = None
         self.calls = 0
 
     def events_for_cik(
-        self, cik: str, *, start_date: date | None
+        self,
+        cik: str,
+        *,
+        start_date: date | None,
+        event_limit: int | None = None,
     ) -> FilingEventsResult:
         self.calls += 1
         self.start_date = start_date
+        self.event_limit = event_limit
         return FilingEventsResult(
             events=self.events,
             warnings=(),
             filings_considered=len(self.events),
+            event_count_exact=self.event_count_exact,
         )
 
 
@@ -146,8 +159,9 @@ def build_service(
     securities: tuple[SecurityMatch, ...],
     prices: PriceHistoryResult,
     events: tuple[RawInsiderEvent, ...],
+    event_count_exact: bool = True,
 ) -> tuple[ChartService, StubInsiders]:
-    insiders = StubInsiders(events)
+    insiders = StubInsiders(events, event_count_exact=event_count_exact)
     service = ChartService(
         directory=StubDirectory(securities),  # type: ignore[arg-type]
         insiders=insiders,  # type: ignore[arg-type]
@@ -179,6 +193,7 @@ def test_chart_looks_back_and_keeps_after_close_boundary_marker() -> None:
     assert insiders.start_date == first_visible - timedelta(
         days=FILING_BOUNDARY_LOOKBACK_DAYS
     )
+    assert insiders.event_limit == MAX_CHART_EVENTS
     assert [item.marker_date for item in chart.events] == [first_visible]
 
 
@@ -311,3 +326,35 @@ def test_chart_keeps_only_the_250_most_recent_public_transactions() -> None:
     assert len(chart.events) == MAX_CHART_EVENTS
     assert chart.events[0].id == "event-0002"
     assert chart.events[-1].id == f"event-{MAX_CHART_EVENTS + 1:04d}"
+
+
+def test_chart_does_not_invent_an_exact_total_after_an_early_scan() -> None:
+    security = SecurityMatch(
+        ticker="EXMP", company_name="Example", cik="0000000001", exchange="Nasdaq"
+    )
+    session = date(2026, 7, 10)
+    prices = PriceHistoryResult(
+        bars=(price_bar(session),),
+        source="fixture",
+        currency="USD",
+    )
+    accepted_at = datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc)
+    raw_events = tuple(
+        replace(
+            event(accepted_at=accepted_at + timedelta(seconds=index)),
+            id=f"event-{index:04d}",
+        )
+        for index in range(MAX_CHART_EVENTS + 2)
+    )
+    service, _ = build_service(
+        securities=(security,),
+        prices=prices,
+        events=raw_events,
+        event_count_exact=False,
+    )
+
+    chart = service.chart("EXMP", "1y")
+
+    assert chart.total_event_count is None
+    assert chart.events_truncated is True
+    assert len(chart.events) == MAX_CHART_EVENTS

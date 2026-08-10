@@ -69,7 +69,7 @@ class ChartResponse(BaseModel):
     warnings: list[str]
     prices: list[PriceBar]
     events: list[InsiderEvent]
-    total_event_count: int = Field(default=0, ge=0)
+    total_event_count: int | None = Field(default=None, ge=0)
     events_truncated: bool = False
 
 

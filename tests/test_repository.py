@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -27,6 +27,38 @@ def parsed_fixture(
         form=form,
         filing_date=date(2026, 7, 17),
         accepted_at=accepted_at or datetime(2026, 7, 17, 21, tzinfo=timezone.utc),
+    )
+
+
+def filing_reference(
+    index: int,
+    *,
+    form: str = "4",
+    report_date: date | None = None,
+) -> FilingReference:
+    filing_date = date(2026, 1, 1) + timedelta(days=index)
+    return FilingReference(
+        accession_number=f"0000000000-26-{index:06d}",
+        filing_date=filing_date,
+        accepted_at=datetime(2026, 1, 1, 20, tzinfo=timezone.utc)
+        + timedelta(days=index),
+        report_date=report_date or filing_date,
+        form=form,
+        primary_document="form4.xml",
+    )
+
+
+def parsed_reference(reference: FilingReference):
+    filing = parsed_fixture(
+        "form4_amendment.xml" if reference.form == "4/A" else "form4_original.xml",
+        accession=reference.accession_number,
+        form=reference.form,
+        accepted_at=reference.accepted_at,
+    )
+    return replace(
+        filing,
+        filing_date=reference.filing_date,
+        period_of_report=reference.report_date,
     )
 
 
@@ -343,3 +375,377 @@ def test_optional_older_page_failure_retains_recent_references() -> None:
         "older" in warning.lower() and "recent filings were retained" in warning
         for warning in warnings
     )
+
+
+def test_event_limit_stops_after_a_contiguous_newest_window(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(40)]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        return parsed_reference(reference)
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=10)
+
+    assert set(calls) == {
+        reference.accession_number for reference in references[-16:]
+    }
+    assert result.filings_considered == 16
+    assert len(result.events) == 16
+    assert result.event_count_exact is False
+
+
+def test_event_limit_exhausts_sparse_history_for_an_exact_count(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(10)]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        return parsed_reference(reference)
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=10)
+
+    assert len(calls) == len(references)
+    assert len(result.events) == len(references)
+    assert result.event_count_exact is True
+
+
+def test_zero_event_filings_do_not_satisfy_the_event_limit(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(40)]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        return (
+            replace(filing, transactions=())
+            if reference in references[-8:]
+            else filing
+        )
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=5)
+
+    assert len(calls) == 24
+    assert len(result.events) == 16
+    assert result.event_count_exact is False
+
+
+def test_limited_scan_fetches_original_needed_by_recent_amendment(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    family_period = date(2025, 12, 20)
+    references = [filing_reference(index) for index in range(12)]
+    references[0] = filing_reference(0, report_date=family_period)
+    references[11] = filing_reference(
+        11, form="4/A", report_date=family_period
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        return parsed_reference(reference)
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=5)
+
+    assert references[0].accession_number in calls
+    assert all(reference.accession_number not in calls for reference in references[1:4])
+    assert references[0].accession_number not in {
+        event.accession_number for event in result.events
+    }
+    assert references[11].accession_number in {
+        event.accession_number for event in result.events
+    }
+    assert any(
+        "Applied 1 Form 4/A correction" in warning for warning in result.warnings
+    )
+    assert result.event_count_exact is False
+
+
+def test_limited_scan_preserves_ambiguous_amendment_families(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    family_period = date(2025, 12, 20)
+    references = [filing_reference(index) for index in range(12)]
+    references[0] = filing_reference(0, report_date=family_period)
+    references[1] = filing_reference(1, report_date=family_period)
+    references[11] = filing_reference(
+        11, form="4/A", report_date=family_period
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        return parsed_reference(reference)
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=5)
+
+    result_accessions = {event.accession_number for event in result.events}
+    assert references[0].accession_number in result_accessions
+    assert references[1].accession_number in result_accessions
+    assert references[11].accession_number in result_accessions
+    assert all(reference.accession_number not in calls for reference in references[2:4])
+    assert any("ambiguous" in warning for warning in result.warnings)
+    assert result.event_count_exact is False
+
+
+def test_amendment_without_period_forces_complete_scan(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(12)]
+    references[11] = filing_reference(11, form="4/A")
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        if reference.form == "4/A":
+            return replace(filing, period_of_report=None)
+        return filing
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=5)
+
+    assert len(calls) == len(references)
+    assert result.event_count_exact is True
+
+
+def test_amendment_context_does_not_replace_the_contiguous_stop_window(
+    monkeypatch,
+) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    family_period = date(2025, 12, 20)
+    references = [filing_reference(index) for index in range(12)]
+    references[0] = filing_reference(0, report_date=family_period)
+    references[11] = filing_reference(
+        11, form="4/A", report_date=family_period
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        if reference is references[0]:
+            transaction = filing.transactions[0]
+            filing = replace(
+                filing,
+                transactions=tuple(
+                    replace(transaction, row_index=index) for index in range(10)
+                ),
+            )
+        return filing
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=8)
+
+    assert len(calls) == len(references)
+    assert result.event_count_exact is True
+
+
+def test_exact_limit_with_older_empty_tail_requires_exhaustion(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(20)]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        return (
+            replace(filing, transactions=())
+            if reference in references[:10]
+            else filing
+        )
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=10)
+
+    assert len(calls) == len(references)
+    assert len(result.events) == 10
+    assert result.event_count_exact is True
+
+
+def test_multirow_filing_satisfies_event_limit_atomically(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    references = [filing_reference(index) for index in range(40)]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        if reference is references[-1]:
+            transaction = filing.transactions[0]
+            return replace(
+                filing,
+                transactions=tuple(
+                    replace(transaction, row_index=index) for index in range(11)
+                ),
+            )
+        return filing
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    limited = repository.events_for_cik("1", start_date=None, event_limit=10)
+    limited_calls = len(calls)
+    calls.clear()
+    exhaustive = repository.events_for_cik("1", start_date=None)
+
+    assert limited_calls == 8
+    assert limited.events[-10:] == exhaustive.events[-10:]
+    assert limited.event_count_exact is False
+
+
+def test_limited_scan_matches_exhaustive_latest_events_exactly(monkeypatch) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    family_period = date(2025, 12, 20)
+    references = [filing_reference(index) for index in range(320)]
+    references[0] = filing_reference(0, report_date=family_period)
+    references[-1] = filing_reference(
+        len(references) - 1,
+        form="4/A",
+        report_date=family_period,
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        index = references.index(reference)
+        if index % 19 == 0 and index not in {0, len(references) - 1}:
+            return replace(filing, transactions=())
+        if index % 13 == 0 and reference.form == "4":
+            transaction = filing.transactions[0]
+            filing = replace(
+                filing,
+                transactions=tuple(
+                    replace(transaction, row_index=row) for row in range(3)
+                ),
+            )
+        if index % 2 and filing.transactions:
+            filing = replace(
+                filing,
+                transactions=tuple(
+                    replace(transaction, code="S")
+                    for transaction in filing.transactions
+                ),
+            )
+        return filing
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    exhaustive = repository.events_for_cik("1", start_date=None)
+    exhaustive_calls = len(calls)
+    calls.clear()
+    limited = repository.events_for_cik("1", start_date=None, event_limit=250)
+
+    assert limited.events[-250:] == exhaustive.events[-250:]
+    assert len(calls) < exhaustive_calls
+    assert limited.warnings == exhaustive.warnings
+    assert limited.event_count_exact is False
+
+
+def test_missing_original_report_date_forces_amendment_context_scan(
+    monkeypatch,
+) -> None:
+    repository = InsiderRepository(
+        client=None,  # type: ignore[arg-type]
+        fetch_workers=1,
+    )
+    family_period = date(2025, 12, 20)
+    references = [filing_reference(index) for index in range(12)]
+    references[0] = replace(references[0], report_date=None)
+    references[11] = filing_reference(
+        11, form="4/A", report_date=family_period
+    )
+    calls: list[str] = []
+    monkeypatch.setattr(
+        repository, "_filing_references", lambda *args, **kwargs: references
+    )
+
+    def fetched(cik, reference):
+        calls.append(reference.accession_number)
+        filing = parsed_reference(reference)
+        if reference is references[0]:
+            return replace(filing, period_of_report=family_period)
+        return filing
+
+    monkeypatch.setattr(repository, "_fetch_filing", fetched)
+
+    result = repository.events_for_cik("1", start_date=None, event_limit=5)
+
+    assert len(calls) == len(references)
+    assert references[0].accession_number not in {
+        event.accession_number for event in result.events
+    }
+    assert result.event_count_exact is True

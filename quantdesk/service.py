@@ -61,6 +61,7 @@ class ChartService:
 
         warnings = list(price_result.warnings)
         raw_events: tuple[RawInsiderEvent, ...] = ()
+        event_count_exact = True
         overlay_suppressed = False
         cik_securities = self.directory.tickers_for_cik(security.cik)
         if len(cik_securities) > 1:
@@ -72,9 +73,12 @@ class ChartService:
             )
         else:
             filing_result = self.insiders.events_for_cik(
-                security.cik, start_date=filing_start
+                security.cik,
+                start_date=filing_start,
+                event_limit=MAX_CHART_EVENTS,
             )
             raw_events = filing_result.events
+            event_count_exact = filing_result.event_count_exact
             warnings.extend(filing_result.warnings)
 
         events: list[InsiderEvent] = []
@@ -103,8 +107,8 @@ class ChartService:
                 event.id,
             )
         )
-        total_event_count = len(events)
-        events_truncated = total_event_count > MAX_CHART_EVENTS
+        total_event_count = len(events) if event_count_exact else None
+        events_truncated = not event_count_exact or len(events) > MAX_CHART_EVENTS
         if events_truncated:
             events = events[-MAX_CHART_EVENTS:]
 
