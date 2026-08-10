@@ -82,7 +82,7 @@ describe("Disclosed", () => {
     expect(document.querySelectorAll("#ticker-search-input")).toHaveLength(1);
   });
 
-  it("loads a five-year chart from a hero ticker example", async () => {
+  it("loads the research desk from a hero ticker example", async () => {
     const fetchMock = installFetch();
     const user = userEvent.setup();
     render(<App />);
@@ -94,7 +94,7 @@ describe("Disclosed", () => {
     expect(screen.getByRole("combobox", { name: "Search ticker or company" })).toHaveValue("AAPL");
   });
 
-  it("searches for an issuer and loads its five-year tape", async () => {
+  it("searches for an issuer and loads its research desk", async () => {
     const fetchMock = installFetch();
     await searchAndLoad();
 
@@ -103,6 +103,12 @@ describe("Disclosed", () => {
     expect(screen.queryByRole("button", { name: "1Y" })).not.toBeInTheDocument();
     expect(screen.queryByText("Five years of insider activity")).not.toBeInTheDocument();
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-event-count", "2");
+
+    const instrument = screen.getByRole("region", { name: "Apple Inc." });
+    expect(within(instrument).getByText("AAPL")).toBeInTheDocument();
+    expect(within(instrument).getByText("NASDAQ")).toBeInTheDocument();
+    expect(within(instrument).queryByText("$218.00")).not.toBeInTheDocument();
+    expect(within(instrument).queryByText("Form 4 activity")).not.toBeInTheDocument();
   });
 
   it("applies the exact Purchases, Sales, and Both filters to chart and disclosure index", async () => {
@@ -139,11 +145,13 @@ describe("Disclosed", () => {
 
     const detail = screen.getByRole("complementary");
     expect(within(detail).getByRole("heading", { name: "Alex Morgan" })).toBeInTheDocument();
+    expect(within(detail).queryByText("Selected disclosure")).not.toBeInTheDocument();
+    expect(within(detail).queryByText("Market marker uses the first available session after public filing.")).not.toBeInTheDocument();
     expect(within(detail).getByText("$425,000")).toBeInTheDocument();
     expect(within(detail).getByText("2 calendar days")).toBeInTheDocument();
     expect(within(detail).queryByText("Accession no.")).not.toBeInTheDocument();
     expect(within(detail).queryByText(/^Filing$/)).not.toBeInTheDocument();
-    expect(within(detail).getByRole("link", { name: /Open SEC filing/i })).toHaveAttribute("href", expect.stringContaining("sec.gov"));
+    expect(within(detail).queryByRole("link", { name: /Open SEC filing/i })).not.toBeInTheDocument();
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-date", "2026-08-07");
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-request-id", "1");
   });
@@ -156,7 +164,9 @@ describe("Disclosed", () => {
     await user.click(sale);
 
     expect(sale).toHaveAttribute("aria-current", "true");
-    expect(within(screen.getByRole("complementary")).getByRole("heading", { name: "Jordan Lee" })).toBeInTheDocument();
+    const dossier = within(screen.getByRole("complementary"));
+    expect(dossier.getByRole("heading", { name: "Jordan Lee" })).toBeInTheDocument();
+    expect(dossier.queryByText("Held by family trust")).not.toBeInTheDocument();
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-focus-date", "2026-08-06");
     expect(screen.getByTestId("price-chart")).toHaveAttribute("data-selected-event-ids", "sale-1");
   });

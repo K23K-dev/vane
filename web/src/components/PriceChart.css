@@ -25,19 +25,22 @@
   position: absolute;
   left: var(--marker-x);
   top: var(--marker-y);
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 27px;
+  height: 24px;
+  padding: 0 6px;
   box-sizing: border-box;
-  border: 3px solid #fff;
-  border-radius: 999px;
+  border: 1px solid #fff;
+  border-radius: 5px;
   background: var(--marker-fill);
-  box-shadow: 0 1px 3px rgb(11 16 32 / 28%);
+  box-shadow: 0 1px 2px rgb(11 16 32 / 22%);
   color: #fff;
   cursor: pointer;
   font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 700;
   line-height: 1;
   pointer-events: auto;
@@ -45,57 +48,45 @@
   user-select: none;
 }
 
-.price-chart__marker::after {
+.price-chart__marker::before {
   position: absolute;
-  inset: -10px;
-  border: 3px solid transparent;
-  border-radius: inherit;
+  left: 50%;
+  width: 2px;
+  height: 6px;
+  background: var(--marker-fill);
   content: "";
   pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.price-chart__marker--purchase::before {
+  top: -6px;
+}
+
+.price-chart__marker--sale::before {
+  bottom: -6px;
 }
 
 .price-chart__marker.is-selected {
   z-index: 2;
-}
-
-.price-chart__marker.is-selected::after {
-  border-color: #2457ff;
-  box-shadow: 0 0 0 2px #fff;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #2457ff;
 }
 
 .price-chart__marker-letter {
   position: relative;
   z-index: 1;
-  transform: translateY(-0.25px);
 }
 
 .price-chart__marker-count {
-  position: absolute;
-  z-index: 3;
-  top: -8px;
-  display: inline-grid;
-  min-width: 25px;
-  height: 18px;
-  place-items: center;
-  padding: 0 5px;
-  border: 2px solid #fff;
-  border-radius: 999px;
-  background: #0b1020;
-  box-shadow: 0 1px 2px rgb(11 16 32 / 24%);
-  color: #fff;
-  font-family: "IBM Plex Mono", ui-monospace, monospace;
-  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  height: 14px;
+  padding-left: 5px;
+  border-left: 1px solid rgb(255 255 255 / 48%);
+  font-size: 10px;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-}
-
-.price-chart__marker-count--right {
-  left: 24px;
-}
-
-.price-chart__marker-count--left {
-  right: 24px;
 }
 
 .price-chart__sr-only {

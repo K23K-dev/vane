@@ -1,10 +1,5 @@
 import type { EventSide, InsiderEvent } from "./api";
 
-export interface FilingSource {
-  accessionNumber: string;
-  url: string;
-}
-
 export interface InsiderDisclosureGroup {
   key: string;
   side: EventSide;
@@ -17,8 +12,6 @@ export interface InsiderDisclosureGroup {
   combinedShares?: number;
   averagePrice?: number;
   ownership?: string;
-  natureOfOwnership?: string;
-  filingSources: FilingSource[];
 }
 
 function normalizedIdentityPart(value: string): string {
@@ -76,18 +69,6 @@ function summarizeGroup(key: string, events: InsiderEvent[]): InsiderDisclosureG
   const ownership = ownerships.length === 1
     ? ownerships[0]
     : ownerships.length > 1 ? "Mixed" : undefined;
-  const ownershipNotes = [...new Set(
-    events.map((event) => event.natureOfOwnership?.trim()).filter(Boolean),
-  )] as string[];
-  const filingSources = [...new Map(
-    events
-      .filter((event) => event.filingUrl)
-      .map((event) => [event.filingUrl, {
-        accessionNumber: event.accessionNumber,
-        url: event.filingUrl,
-      }]),
-  ).values()];
-
   return {
     key,
     side: representative.side,
@@ -100,8 +81,6 @@ function summarizeGroup(key: string, events: InsiderEvent[]): InsiderDisclosureG
     combinedShares,
     averagePrice,
     ownership,
-    natureOfOwnership: ownershipNotes.length === 1 ? ownershipNotes[0] : undefined,
-    filingSources,
   };
 }
 

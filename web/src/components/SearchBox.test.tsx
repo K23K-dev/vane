@@ -31,7 +31,7 @@ describe("SearchBox", () => {
 
     await user.clear(input);
     await user.type(input, "msft");
-    await user.click(screen.getByRole("button", { name: "View" }));
+    await user.click(screen.getByRole("button", { name: "Open" }));
 
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(onSelect).toHaveBeenCalledWith("MSFT");

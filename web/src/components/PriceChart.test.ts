@@ -39,7 +39,7 @@ describe("anchorDate", () => {
 });
 
 describe("buildDisclosureOverlayMarkers", () => {
-  it("keeps the side letter centered in its circle and moves group counts to a separate badge", () => {
+  it("keeps each side distinct and counts unique insiders in its chart pin", () => {
     const markers = buildDisclosureOverlayMarkers(new Map([
       ["2026-08-11", [event("sale", "sale")]],
       ["2026-08-10", [
@@ -82,7 +82,7 @@ describe("buildDisclosureOverlayMarkers", () => {
     ]);
   });
 
-  it("flags the selected group for an outer ring without replacing its side fill", () => {
+  it("flags the selected group without replacing its side fill", () => {
     const selected = event("selected", "sale");
     const markers = buildDisclosureOverlayMarkers(
       new Map([["2026-08-10", [selected, event("other", "purchase")]]]),

@@ -153,14 +153,6 @@ function ChevronIcon({ direction }: { direction: "left" | "right" }) {
   );
 }
 
-function ExternalLinkIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 20 20">
-      <path d="M8 4H4.75A1.75 1.75 0 0 0 3 5.75v9.5C3 16.22 3.78 17 4.75 17h9.5A1.75 1.75 0 0 0 16 15.25V12M11 3h6v6M17 3l-8 8" />
-    </svg>
-  );
-}
-
 function compactDate(value: string) {
   const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
   if (Number.isNaN(date.valueOf())) return value;
@@ -337,15 +329,12 @@ function EventDossier({
   if (!group) {
     return (
       <aside className="event-dossier event-dossier--empty" aria-labelledby="dossier-title">
-        <div className="pane-heading">
-          <h2 id="dossier-title">Selected disclosure</h2>
-        </div>
         <div className="event-dossier__empty-body">
           <svg aria-hidden="true" viewBox="0 0 56 56">
             <path d="M10 45V11h36v34H10Z" />
             <path d="M17 20h22M17 28h22M17 36h14" />
           </svg>
-          <h3>Choose a disclosure</h3>
+          <h3 id="dossier-title">Choose a disclosure</h3>
           <p>Select a marker or disclosure row to inspect the transaction and its public filing trail.</p>
         </div>
       </aside>
@@ -365,31 +354,26 @@ function EventDossier({
   const disclosureLagLabel = disclosureLags.length === 1 ? disclosureLags[0] : "Varies";
   return (
     <aside className="event-dossier" aria-labelledby="dossier-title">
-      <div className="pane-heading event-dossier__heading">
-        <div>
-          <h2 id="dossier-title">Selected disclosure</h2>
-          <p>Market marker uses the first available session after public filing.</p>
-        </div>
-        {groups.length > 1 && (
-          <div className="event-dossier__pager" aria-label="Insiders in this chart marker">
-            <button type="button" onClick={() => onIndexChange((index - 1 + groups.length) % groups.length)} aria-label="Previous insider">
-              <ChevronIcon direction="left" />
-            </button>
-            <span>{index + 1} of {groups.length}</span>
-            <button type="button" onClick={() => onIndexChange((index + 1) % groups.length)} aria-label="Next insider">
-              <ChevronIcon direction="right" />
-            </button>
-          </div>
-        )}
-      </div>
-
       <div className="event-dossier__body">
         <div className="event-dossier__identity">
-          <span className={`event-dossier__side event-dossier__side--${event.side}`}>
-            <SideMark side={event.side} />
-            <span>{dossierLabel}</span>
-          </span>
-          <h3>{group.insiderName}</h3>
+          <div className="event-dossier__identity-head">
+            <span className={`event-dossier__side event-dossier__side--${event.side}`}>
+              <SideMark side={event.side} />
+              <span>{dossierLabel}</span>
+            </span>
+            {groups.length > 1 && (
+              <div className="event-dossier__pager" aria-label="Insiders in this chart marker">
+                <button type="button" onClick={() => onIndexChange((index - 1 + groups.length) % groups.length)} aria-label="Previous insider">
+                  <ChevronIcon direction="left" />
+                </button>
+                <span>{index + 1} of {groups.length}</span>
+                <button type="button" onClick={() => onIndexChange((index + 1) % groups.length)} aria-label="Next insider">
+                  <ChevronIcon direction="right" />
+                </button>
+              </div>
+            )}
+          </div>
+          <h3 id="dossier-title">{group.insiderName}</h3>
           <p>{event.role}</p>
         </div>
 
@@ -416,27 +400,6 @@ function EventDossier({
             <div><strong>Public on chart</strong><time>{formatDateSpan(group.events.map((item) => item.markerDate))}</time></div>
           </li>
         </ol>
-
-        {group.natureOfOwnership && <p className="event-dossier__note">{group.natureOfOwnership}</p>}
-      </div>
-      <div className="event-dossier__action">
-        {group.filingSources.length ? (
-          group.filingSources.map((source, sourceIndex) => (
-            <a
-              className="filing-link"
-              href={source.url}
-              key={source.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`Open SEC filing${group.filingSources.length === 1 ? "" : ` ${sourceIndex + 1}`} for ${group.insiderName} in a new tab`}
-            >
-              {group.filingSources.length === 1 ? "Open SEC filing" : `Open SEC filing ${sourceIndex + 1}`}
-              <ExternalLinkIcon />
-            </a>
-          ))
-        ) : (
-          <span className="filing-link filing-link--disabled">Source link unavailable</span>
-        )}
       </div>
     </aside>
   );
@@ -488,11 +451,8 @@ export default function ResearchDesk({
     setChartFocus((current) => ({ date: event.markerDate, requestId: current.requestId + 1 }));
   }
 
-  const latestPrice = data.prices.at(-1);
   const selectedGroup = visibleInspectedGroups[visibleInspectedIndex];
   const selectedEvent = selectedGroup?.representative;
-  const purchaseCount = data.events.filter((event) => event.side === "purchase").length;
-  const saleCount = data.events.length - purchaseCount;
 
   return (
     <main className="workspace">
@@ -504,15 +464,6 @@ export default function ResearchDesk({
             {data.exchange && <p>{data.exchange}</p>}
           </div>
         </div>
-        <dl className="instrument-bar__summary">
-          <div className="instrument-bar__quote" title={`Adjusted close${data.asOf ? ` as of ${formatDate(data.asOf)}` : ""}`}>
-            <dt>Adjusted close</dt>
-            <dd>{formatPrice(latestPrice?.close, data.currency)}</dd>
-          </div>
-          <div><dt>{data.eventsTruncated ? "Purchases shown" : "Purchases"}</dt><dd className="is-purchase">{purchaseCount}</dd></div>
-          <div><dt>{data.eventsTruncated ? "Sales shown" : "Sales"}</dt><dd className="is-sale">{saleCount}</dd></div>
-          <div><dt>Price through</dt><dd>{formatDate(data.asOf ?? latestPrice?.date)}</dd></div>
-        </dl>
       </section>
 
       <section className="research-desk" aria-label={`${data.ticker} five-year insider research desk`}>

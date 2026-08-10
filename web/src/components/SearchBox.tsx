@@ -14,7 +14,7 @@ export default function SearchBox({
   currentTicker,
   disabled,
   placeholder = "Search ticker or company",
-  submitLabel = "View",
+  submitLabel = "Open",
 }: SearchBoxProps) {
   const [query, setQuery] = useState(currentTicker ?? "");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -148,7 +148,10 @@ export default function SearchBox({
           {searching ? "Searching" : ""}
         </span>
         <button type="button" className="ticker-search__submit" disabled={disabled || !query.trim()} onClick={submit}>
-          {submitLabel}
+          <span>{submitLabel}</span>
+          <svg className="ticker-search__submit-icon" aria-hidden="true" viewBox="0 0 20 20">
+            <path d="M4 10h11M11 6l4 4-4 4" />
+          </svg>
         </button>
       </div>
 

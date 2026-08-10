@@ -45,7 +45,6 @@ export interface DisclosureOverlayMarker {
 interface PositionedDisclosureMarker extends DisclosureOverlayMarker {
   x: number;
   y: number;
-  badgePlacement: "left" | "right";
 }
 
 export function buildDisclosureOverlayMarkers(
@@ -203,17 +202,16 @@ export default function PriceChart({
       );
       if (x === null || priceCoordinate === null) continue;
 
-      // Keep the halo and count badge inside the plotted pane. Off-screen times
+      // Keep the disclosure pin inside the plotted pane. Off-screen times
       // are omitted instead of being clamped to a misleading edge position.
       if (x < 24 || x > width - 62) continue;
-      const markerOffset = marker.side === "purchase" ? 25 : -25;
-      const y = Math.max(26, Math.min(height - 48, priceCoordinate + markerOffset));
+      const markerOffset = marker.side === "purchase" ? 22 : -22;
+      const y = Math.max(22, Math.min(height - 48, priceCoordinate + markerOffset));
 
       positioned.push({
         ...marker,
         x,
         y,
-        badgePlacement: x > width - 118 ? "left" : "right",
       });
     }
     setPositionedMarkers(positioned);
@@ -276,11 +274,11 @@ export default function PriceChart({
     });
 
     const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: "#466A61",
-      downColor: "#8C626B",
+      upColor: "#16A37B",
+      downColor: "#E05A68",
       borderVisible: false,
-      wickUpColor: "#34544D",
-      wickDownColor: "#714952",
+      wickUpColor: "#08755A",
+      wickDownColor: "#A93B47",
       priceLineColor: "#2457FF",
       lastValueVisible: true,
     });
@@ -470,7 +468,7 @@ export default function PriceChart({
           >
             <span className="price-chart__marker-letter">{marker.label}</span>
             {marker.countLabel ? (
-              <span className={`price-chart__marker-count price-chart__marker-count--${marker.badgePlacement}`}>
+              <span className="price-chart__marker-count">
                 {marker.countLabel}
               </span>
             ) : null}

@@ -84,4 +84,5 @@ describe("groupDisclosureEvents", () => {
     expect(groups[0].averagePrice).toBeUndefined();
     expect(groups[1].side).toBe("purchase");
   });
+
 });
