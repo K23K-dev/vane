@@ -5,9 +5,8 @@ from __future__ import annotations
 import hmac
 import os
 from contextlib import asynccontextmanager
-from typing import Literal
 
-from fastapi import FastAPI, Query, Request
+from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, RedirectResponse
 
@@ -16,7 +15,6 @@ from quantdesk.calendar_api import EconomicCalendar, economic_calendar
 from quantdesk.earnings_api import EarningsCalendar, earnings_calendar
 from quantdesk.market import MarketSnapshot
 from quantdesk.market_api import market_service
-from quantdesk.models import DiscoverResponse
 
 
 def create_hosted_app(dashboard: FastAPI) -> FastAPI:
@@ -40,7 +38,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
 
     @app.get("/api/sign-in", include_in_schema=False)
     def sign_in(view: str = "market") -> RedirectResponse:
-        target = f"/?view={view}" if view in {"puts", "earnings", "discover"} else "/"
+        target = f"/?view={view}" if view in {"puts", "earnings"} else "/"
         return RedirectResponse(target, status_code=303)
 
     @app.get("/api/cron/refresh", include_in_schema=False)
@@ -51,7 +49,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
             return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
-        result = cloud_snapshots.refresh_snapshots(dashboard.state.service)
+        result = cloud_snapshots.refresh_snapshots()
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
@@ -69,12 +67,6 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     def earnings(wait: bool = False):
         saved = cloud_snapshots.read_snapshot("earnings")
         return saved if saved is not None else earnings_calendar(wait=wait)
-
-    @app.get("/api/discover", response_model=DiscoverResponse)
-    def discover(side: Literal["both", "purchase", "sale"] = "both", sort: Literal["latest"] = "latest",
-                 limit: int = Query(default=20, ge=1, le=50)):
-        saved = cloud_snapshots.read_snapshot("discover", side=side, limit=limit)
-        return saved if saved is not None else dashboard.state.service.discover(side=side, limit=limit)
 
     app.mount("/", dashboard)
     return app

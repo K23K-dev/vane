@@ -8,7 +8,7 @@ from quantdesk.cache import DiskCache
 from quantdesk.prices.yahoo import YahooPriceProvider
 
 
-def test_yahoo_provider_keeps_boundary_sessions_as_hidden_context(
+def test_yahoo_provider_returns_and_caches_only_sessions_in_range(
     tmp_path, monkeypatch
 ) -> None:
     provider = YahooPriceProvider(DiskCache(tmp_path))
@@ -33,7 +33,6 @@ def test_yahoo_provider_keeps_boundary_sessions_as_hidden_context(
 
     result = provider.history("EXMP", "1y")
 
-    assert [bar.date for bar in result.context_bars] == [dates[0]]
     assert [bar.date for bar in result.bars] == dates[1:]
 
     monkeypatch.setattr(
@@ -42,5 +41,4 @@ def test_yahoo_provider_keeps_boundary_sessions_as_hidden_context(
         lambda *args: (_ for _ in ()).throw(AssertionError("cache was not used")),
     )
     cached = provider.history("EXMP", "1y")
-    assert cached.context_bars == result.context_bars
     assert cached.bars == result.bars

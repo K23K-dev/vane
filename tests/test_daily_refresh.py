@@ -42,7 +42,6 @@ def test_hosted_refresh_runs_off_event_loop_and_stops(tmp_path, monkeypatch):
         loop = asyncio.get_running_loop()
         stop = asyncio.Event()
         calls = []
-        service = object()
 
         def refresh(path, **kwargs):
             calls.append((path, kwargs))
@@ -50,8 +49,8 @@ def test_hosted_refresh_runs_off_event_loop_and_stops(tmp_path, monkeypatch):
             return 0
 
         monkeypatch.setattr(daily_refresh, "run", refresh)
-        await asyncio.wait_for(daily_refresh.maintain_hosted_cache(tmp_path, service, stop), timeout=2)
-        assert calls == [(tmp_path, {"if_due": True, "service": service})]
+        await asyncio.wait_for(daily_refresh.maintain_hosted_cache(tmp_path, stop), timeout=2)
+        assert calls == [(tmp_path, {"if_due": True})]
     asyncio.run(check())
 
 
@@ -66,26 +65,26 @@ def test_partial_run_keeps_other_results_and_can_retry(tmp_path, monkeypatch):
     def fail():
         raise ValueError("provider unavailable")
 
-    for section in ("_market", "_calendar", "_puts", "_discover", "_earnings"):
+    for section in ("_market", "_calendar", "_puts", "_earnings"):
         monkeypatch.setattr(daily_refresh, section, success)
     monkeypatch.setattr(daily_refresh, "_calendar", fail)
     assert daily_refresh.run(tmp_path, if_due=True) == 1
     first = daily_refresh._read_status(path)
     assert first["status"] == "partial"
     assert first["sections"]["calendar"] == {"ok": False, "error": "ValueError"}
-    assert len(calls) == 4
+    assert len(calls) == 3
 
     monkeypatch.setattr(daily_refresh, "_calendar", success)
     assert daily_refresh.run(tmp_path, if_due=True) == 0
-    assert len(calls) == 9
+    assert len(calls) == 7
     assert daily_refresh._read_status(path)["status"] == "complete"
     assert daily_refresh.run(tmp_path, if_due=True) == 0
-    assert len(calls) == 9
+    assert len(calls) == 7
 
     # Catch up a missing options run without repeating a completed evening.
     (tmp_path / "options-refresh.json").unlink()
     assert daily_refresh.run(tmp_path, if_due=True) == 0
-    assert len(calls) == 10
+    assert len(calls) == 8
     assert set(daily_refresh._read_status(tmp_path / "options-refresh.json")["sections"]) == {"puts"}
 
     # A software update can introduce a new feed after this slot was recorded.
@@ -93,8 +92,15 @@ def test_partial_run_keeps_other_results_and_can_retry(tmp_path, monkeypatch):
     del status["sections"]["earnings"]
     daily_refresh._write_status(path, status)
     assert daily_refresh.run(tmp_path, if_due=True) == 0
-    assert len(calls) == 15
+    assert len(calls) == 12
     assert daily_refresh._read_status(path)["sections"]["earnings"]["ok"]
+
+    # Completed records from a previous version can have extra sections.
+    status = daily_refresh._read_status(path)
+    status["sections"]["retired"] = {"ok": True}
+    daily_refresh._write_status(path, status)
+    assert daily_refresh.run(tmp_path, if_due=True) == 0
+    assert set(daily_refresh._read_status(path)["sections"]) == {"puts", "market", "calendar", "earnings"}
 
 
 @pytest.mark.parametrize("warnings", [[], ["The earnings calendar is temporarily unavailable."]])

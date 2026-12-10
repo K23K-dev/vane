@@ -1,18 +1,15 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { CalendarDays, ChartCandlestick, Layers3, Newspaper, PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import Discover, { type DiscoverStatus } from "./components/Discover";
+import { CalendarDays, ChartCandlestick, Layers3, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import EarningsCalendar, { type SavedEarnings } from "./components/EarningsCalendar";
 import MarketOverview from "./components/MarketOverview";
 import PutMonitor from "./components/PutMonitor";
 import { getMarket, type MarketSnapshot } from "./lib/market";
-import { getDiscoverData, type DiscoverData, type SideFilter } from "./lib/api";
 import { pollVisible } from "./lib/refresh";
 
 const views = [
   { id: "market", label: "Market", icon: ChartCandlestick },
   { id: "puts", label: "Put monitor", icon: Layers3 },
   { id: "earnings", label: "Earnings", icon: CalendarDays },
-  { id: "discover", label: "Discover", icon: Newspaper },
 ] as const;
 type AppView = typeof views[number]["id"];
 
@@ -53,11 +50,6 @@ export default function App() {
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem("disclosed.compact-nav") === "true"; } catch { return false; }
   });
-  const [discoverSide, setDiscoverSide] = useState<SideFilter>("both");
-  const [discoverStatus, setDiscoverStatus] = useState<DiscoverStatus>("loading");
-  const [discoverData, setDiscoverData] = useState<DiscoverData | null>(null);
-  const [discoverError, setDiscoverError] = useState("");
-  const [discoverRetryVersion, setDiscoverRetryVersion] = useState(0);
   const [market, setMarket] = useState<MarketSnapshot | null>(null);
   const [marketError, setMarketError] = useState("");
   const [marketBusy, setMarketBusy] = useState(false);
@@ -84,7 +76,8 @@ export default function App() {
   useEffect(() => {
     function syncFromLocation() {
       const params = new URLSearchParams(window.location.search);
-      if (params.has("ticker") || params.get("view") === "research") {
+      const requested = params.get("view");
+      if (params.has("ticker") || (requested && !views.some(item => item.id === requested))) {
         window.history.replaceState(window.history.state, "", "/");
       } else if (readView() === "earnings" && window.location.hash === "#earnings") {
         window.history.replaceState(window.history.state, "", viewUrl("earnings"));
@@ -95,27 +88,6 @@ export default function App() {
     window.addEventListener("popstate", syncFromLocation);
     return () => window.removeEventListener("popstate", syncFromLocation);
   }, []);
-
-  useEffect(() => {
-    if (view !== "discover") return;
-    let hasResult = false;
-    setDiscoverStatus("loading");
-    setDiscoverData(null);
-    setDiscoverError("");
-    return pollVisible(async (signal) => {
-      try {
-        const nextData = await getDiscoverData(discoverSide, signal);
-        if (signal.aborted) return;
-        hasResult = true;
-        setDiscoverData(nextData);
-        setDiscoverStatus("ready");
-      } catch (reason) {
-        if (signal.aborted || hasResult) return;
-        setDiscoverStatus("error");
-        setDiscoverError(reason instanceof Error ? reason.message : "Market activity is unavailable");
-      }
-    });
-  }, [view, discoverSide, discoverRetryVersion]);
 
   function openView(nextView: AppView) {
     if (view === nextView) return;
@@ -164,16 +136,6 @@ export default function App() {
       )}
 
       {view === "earnings" && <EarningsCalendar saved={lastEarnings} onUpdate={setLastEarnings} />}
-      {view === "discover" && (
-        <Discover
-          data={discoverData}
-          status={discoverStatus}
-          error={discoverError}
-          side={discoverSide}
-          onSideChange={setDiscoverSide}
-          onRetry={() => setDiscoverRetryVersion((version) => version + 1)}
-        />
-      )}
     </div>
   );
 }

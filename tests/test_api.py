@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from quantdesk.app import create_app
 from quantdesk.errors import SecurityNotFoundError, UpstreamDataError
-from quantdesk.models import ChartResponse, DiscoverResponse, SearchResponse
+from quantdesk.models import ChartResponse, SearchResponse
 
 
 class StubService:
@@ -26,30 +26,10 @@ class StubService:
         return ChartResponse(
             ticker=ticker.upper(),
             company_name="Empty Example",
-            cik="0000000001",
             fetched_at=datetime.now(UTC),
-            sources={"prices": "fixture", "insiders": "fixture"},
+            sources={"prices": "fixture"},
             warnings=["No data in fixture."],
             prices=[],
-            events=[],
-        )
-
-    def discover(self, *, side: str, limit: int) -> DiscoverResponse:
-        return DiscoverResponse(
-            fetched_at=datetime.now(UTC),
-            side=side,  # type: ignore[arg-type]
-            feed_pages_loaded=1,
-            entries_seen=0,
-            unique_filings_found=0,
-            filings_considered=0,
-            filings_loaded=0,
-            filings_failed=0,
-            scope_complete=True,
-            latest_prefix_complete=True,
-            stop_reason="feed_exhausted",
-            items_truncated=False,
-            warnings=[],
-            items=[],
         )
 
 
@@ -89,26 +69,6 @@ def test_search_empty_results_are_a_successful_state(tmp_path) -> None:
     assert response.json()["results"] == []
 
 
-def test_discover_accepts_latest_side_and_bounded_limit(tmp_path) -> None:
-    client, _ = client_and_service(tmp_path)
-
-    response = client.get(
-        "/api/discover",
-        params={"side": "sale", "sort": "latest", "limit": 12},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["side"] == "sale"
-    assert response.json()["scope_complete"] is True
-
-
-def test_discover_rejects_misleading_sort_and_oversized_limit(tmp_path) -> None:
-    client, _ = client_and_service(tmp_path)
-
-    assert client.get("/api/discover", params={"sort": "largest"}).status_code == 422
-    assert client.get("/api/discover", params={"limit": 51}).status_code == 422
-
-
 def test_chart_empty_data_is_explicit_not_an_internal_error(tmp_path) -> None:
     client, _ = client_and_service(tmp_path)
 
@@ -116,7 +76,6 @@ def test_chart_empty_data_is_explicit_not_an_internal_error(tmp_path) -> None:
 
     assert response.status_code == 200
     assert response.json()["prices"] == []
-    assert response.json()["events"] == []
     assert response.json()["warnings"]
 
 
@@ -133,13 +92,13 @@ def test_unknown_ticker_returns_404(tmp_path) -> None:
 def test_upstream_rejection_returns_actionable_502(tmp_path) -> None:
     client, service = client_and_service(tmp_path)
     service.chart_error = UpstreamDataError(
-        "SEC rejected request with HTTP 403. Check SEC_USER_AGENT."
+        "Yahoo Finance temporarily unavailable."
     )
 
     response = client.get("/api/chart/AAPL")
 
     assert response.status_code == 502
-    assert "SEC_USER_AGENT" in response.json()["detail"]
+    assert "Yahoo Finance" in response.json()["detail"]
 
 
 def test_invalid_range_returns_validation_error(tmp_path) -> None:

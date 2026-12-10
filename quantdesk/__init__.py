@@ -1,3 +1,3 @@
-"""Disclosed insider activity chart backend."""
+"""Disclosed market dashboard backend."""
 
 __version__ = "0.1.0"

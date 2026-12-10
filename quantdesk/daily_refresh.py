@@ -8,7 +8,6 @@ import json
 import logging
 import os
 from datetime import UTC, datetime, time, timedelta
-from functools import partial
 from pathlib import Path
 from tempfile import mkstemp
 from zoneinfo import ZoneInfo
@@ -17,7 +16,6 @@ from quantdesk.calendar_api import economic_calendar
 from quantdesk.earnings_api import earnings_calendar
 from quantdesk.market_api import market_service
 from quantdesk.put_api import qqq_puts
-from quantdesk.service import ChartService
 from quantdesk.settings import Settings
 
 
@@ -105,27 +103,6 @@ def _earnings() -> dict:
     }
 
 
-def _discover(service: ChartService | None = None) -> dict:
-    # The current-filings feed is mutable. Normal Discover requests store the
-    # verified issuer directory and individual filing documents for later reads.
-    client = None
-    if service is None:
-        from quantdesk.app import build_service
-        service, client = build_service(Settings.from_env())
-    try:
-        result = service.discover(side="both", limit=20)
-    finally:
-        if client is not None:
-            client.close()
-    return {
-        "ok": result.stop_reason in {"feed_exhausted", "limit_satisfied"},
-        "filing_date": result.official_filing_date,
-        "filings_loaded": result.filings_loaded,
-        "disclosures": len(result.items),
-        "stop_reason": result.stop_reason,
-    }
-
-
 def _puts() -> dict:
     snapshot = qqq_puts(expiry=None, refresh=True)
     quotes = sum(
@@ -156,7 +133,7 @@ def _puts() -> dict:
 def _due(path: Path, when: str, required_jobs: set[str]) -> bool:
     previous = _read_status(path)
     return (previous.get("scheduled_for") != when or previous.get("status") != "complete"
-            or not required_jobs.issubset(previous.get("sections", {})))
+            or set(previous.get("sections", {})) != required_jobs)
 
 
 def _record(path: Path, now: datetime, due: str, sections: dict) -> bool:
@@ -171,16 +148,13 @@ def _record(path: Path, now: datetime, due: str, sections: dict) -> bool:
     return ok
 
 
-def run(cache_dir: Path, *, if_due: bool = False, options_only: bool = False,
-        service: ChartService | None = None) -> int:
+def run(cache_dir: Path, *, if_due: bool = False, options_only: bool = False) -> int:
     now = datetime.now(UTC)
     evening = latest_scheduled_run(now).isoformat()
     option_slot = latest_options_run(now).isoformat()
     daily_path = cache_dir / "daily-refresh.json"
     options_path = cache_dir / "options-refresh.json"
-    daily_jobs = {"puts": _puts, "market": _market, "calendar": _calendar, "earnings": _earnings, "discover": _discover}
-    if service is not None:
-        daily_jobs["discover"] = partial(_discover, service)
+    daily_jobs = {"puts": _puts, "market": _market, "calendar": _calendar, "earnings": _earnings}
     full = not options_only and (not if_due or _due(daily_path, evening, set(daily_jobs)))
     options = not if_due or _due(options_path, option_slot, {"puts"})
     if not full and not options:
@@ -203,7 +177,7 @@ def run(cache_dir: Path, *, if_due: bool = False, options_only: bool = False,
     return 0 if ok else 1
 
 
-async def maintain_hosted_cache(cache_dir: Path, service: ChartService, stop: asyncio.Event) -> None:
+async def maintain_hosted_cache(cache_dir: Path, stop: asyncio.Event) -> None:
     """Catch up on startup, then run the same jobs as the desktop scheduler."""
     previous_slot = None
     attempts = 0
@@ -215,7 +189,7 @@ async def maintain_hosted_cache(cache_dir: Path, service: ChartService, stop: as
             previous_slot = slot
         attempts += 1
         try:
-            status = await asyncio.to_thread(run, cache_dir, if_due=True, service=service)
+            status = await asyncio.to_thread(run, cache_dir, if_due=True)
         except Exception:
             log.exception("Hosted dashboard refresh failed")
             status = 1

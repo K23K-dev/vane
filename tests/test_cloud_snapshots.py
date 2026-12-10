@@ -47,15 +47,7 @@ def payloads(now):
     calendar = {"fetched_at": timestamp, "warnings": ["BLS currently lists releases through December."],
                 "events": [{"date": day, "time_et": "08:30", "title": "Consumer Price Index", "source_url": "https://example.com/cpi"},
                            {"date": day, "time_et": None, "title": "FOMC policy decision", "source_url": "https://example.com/fomc"}]}
-    row = {"id": "1", "ticker": "ABC", "company_name": "Issuer", "cik": "01", "accession_number": "01",
-           "filing_url": "https://www.sec.gov/Archives/test", "form": "4", "filing_date": day,
-           "code": "P", "side": "purchase", "transaction_date_start": day, "transaction_date_end": day,
-           "insider_name": "Test", "role": "Director", "transaction_count": 1, "cluster_size": 1}
-    discover = {"fetched_at": timestamp, "side": "both", "official_filing_date": day, "feed_pages_loaded": 1,
-                "entries_seen": 2, "unique_filings_found": 1, "filings_considered": 1, "filings_loaded": 1,
-                "filings_failed": 0, "scope_complete": False, "latest_prefix_complete": True,
-                "stop_reason": "limit_satisfied", "items_truncated": True, "items": [row]}
-    return {"market": market, "calendar": calendar, "earnings": earnings, "discover": discover}
+    return {"market": market, "calendar": calendar, "earnings": earnings}
 
 
 @pytest.fixture
@@ -71,7 +63,7 @@ def deployed(monkeypatch):
     data = payloads(clock.now)
     monkeypatch.setattr(cloud, "datetime", Clock)
     monkeypatch.setattr(cloud, "_blobs", store)
-    monkeypatch.setattr(cloud, "_fetch", lambda section, service: data[section])
+    monkeypatch.setattr(cloud, "_fetch", lambda section: data[section])
     monkeypatch.setenv("BLOB_STORE_ID", "store_test")
     monkeypatch.setattr(cloud, "_memory", {})
     return clock, store, data
@@ -81,7 +73,7 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     clock, store, data = deployed
     assert cloud.refresh_snapshots()["status"] == "complete"
     assert cloud._key("market", date(2026, 12, 9)) in store.files
-    assert len(store.files) == 4
+    assert len(store.files) == 3
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"already_saved"}
     assert cloud.read_snapshot("earnings")["events"][0]["symbol"] == "ABC"
     prior_reads = len(store.reads)
@@ -90,7 +82,7 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     data["market"]["indicators"][0]["value"] = 555
     assert cloud.refresh_snapshots()["status"] == "complete"
-    assert len(store.files) == 8
+    assert len(store.files) == 6
     assert cloud.read_snapshot("market")["indicators"][0]["value"] == 555
     assert cloud.read_snapshot("earnings")["events"] == []
     assert [event["title"] for event in cloud.read_snapshot("calendar")["events"]] == ["FOMC policy decision"]
@@ -99,33 +91,35 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     assert cloud._slot(datetime(2026, 12, 12, 23, tzinfo=UTC)) == date(2026, 12, 11)
 
 
-def test_partial_results_keep_last_good_slots_and_consistent_discover_coverage(deployed):
+def test_partial_results_keep_last_good_slots(deployed):
     clock, store, data = deployed
     assert cloud.refresh_snapshots()["status"] == "complete"
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     data["market"]["sectors"][0]["as_of"] = "2026-11-01"
     data["earnings"]["warnings"] = ["Yahoo Finance could not verify report dates."]
     data["calendar"]["warnings"] = ["BLS calendar unavailable.", "Federal Reserve calendar is currently unavailable."]
-    data["discover"]["stop_reason"] = "feed_failure"
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"upstream_partial"}
-    assert len(store.files) == 4
+    assert len(store.files) == 3
     assert cloud.read_snapshot("market")["sectors"][0]["as_of"] == "2026-12-10"
     assert any("snapshot from" in message for message in cloud.read_snapshot("earnings")["warnings"])
-    assert cloud.read_snapshot("discover", side="sale", limit=1) is None
-    one = cloud.read_snapshot("discover", side="purchase", limit=1)
-    assert one["side"] == "purchase" and one["items"][0]["side"] == "purchase"
     assert cloud.read_snapshot("puts") is None
     assert all("puts" not in path for path in store.files)
 
 
-def test_bounded_sec_scan_and_informational_warnings_are_usable(deployed):
+def test_informational_warnings_are_usable(deployed):
     _, _, data = deployed
     data["market"]["warnings"] = ["Latest published Shiller observation is dated last month."]
     data["earnings"]["warnings"] = ["EarningsNxt reached its calendar limit. Some reports may be missing."]
-    data["discover"].update(stop_reason="safety_limit", latest_prefix_complete=False)
     assert cloud.refresh_snapshots()["status"] == "complete"
-    result = cloud.read_snapshot("discover")
-    assert result["stop_reason"] == "safety_limit" and result["items_truncated"] and not result["latest_prefix_complete"]
+
+
+def test_retired_snapshots_are_never_read_or_refreshed(deployed):
+    clock, store, _ = deployed
+    path = cloud._key("retired", cloud._slot(clock.now))
+    store.files[path] = b"old payload"
+    assert cloud.read_snapshot("retired") is None
+    assert set(cloud.refresh_snapshots()["sections"]) == {"market", "calendar", "earnings"}
+    assert path not in store.reads
 
 
 def test_calendar_merges_fresh_fed_with_upcoming_verified_bls_across_runs(deployed):
@@ -185,7 +179,7 @@ def test_cold_storage_failure_falls_back_without_running_upstream_and_retention_
 def test_slow_workers_do_not_block_the_cron_response(deployed, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(cloud, "REFRESH_SECONDS", .03)
-    monkeypatch.setattr(cloud, "_fetch", lambda section, service: release.wait(2))
+    monkeypatch.setattr(cloud, "_fetch", lambda section: release.wait(2))
     try:
         assert set(cloud.refresh_snapshots()["sections"].values()) == {"timeout"}
         assert cloud.refresh_snapshots()["status"] == "busy"

@@ -22,15 +22,10 @@ from quantdesk.market_api import router as market_router
 from quantdesk.put_api import router as put_router
 from quantdesk.models import (
     ChartResponse,
-    DiscoverResponse,
     HealthResponse,
     SearchResponse,
 )
 from quantdesk.prices.yahoo import YahooPriceProvider
-from quantdesk.sec.client import SecClient
-from quantdesk.sec.directory import SecurityDirectory
-from quantdesk.sec.discovery import DiscoveryFeed
-from quantdesk.sec.repository import InsiderRepository
 from quantdesk.service import ChartService
 from quantdesk.settings import Settings, is_hosted, is_serverless
 
@@ -45,36 +40,6 @@ class DashboardFiles(StaticFiles):
         return response
 
 
-def build_service(settings: Settings) -> tuple[ChartService, SecClient]:
-    cache = DiskCache(settings.cache_dir)
-    sec_client = SecClient(
-        cache=cache,
-        user_agent=settings.sec_user_agent,
-        requests_per_second=settings.sec_requests_per_second,
-        timeout_seconds=settings.sec_timeout_seconds,
-        max_attempts=settings.sec_max_attempts,
-    )
-    directory = SecurityDirectory(
-        sec_client, cache_seconds=settings.mapping_cache_seconds
-    )
-    insiders = InsiderRepository(
-        sec_client,
-        submissions_cache_seconds=settings.submissions_cache_seconds,
-        max_filings=settings.max_form4_filings,
-    )
-    prices = YahooPriceProvider(cache, cache_seconds=settings.price_cache_seconds)
-    discovery = DiscoveryFeed(sec_client, directory)
-    return (
-        ChartService(
-            directory=directory,
-            insiders=insiders,
-            prices=prices,
-            discovery=discovery,
-        ),
-        sec_client,
-    )
-
-
 def create_app(
     *,
     service: ChartService | None = None,
@@ -82,9 +47,9 @@ def create_app(
     web_dist: Path | None = None,
 ) -> FastAPI:
     resolved_settings = settings or Settings.from_env()
-    managed_client: SecClient | None = None
     if service is None:
-        service, managed_client = build_service(resolved_settings)
+        prices = YahooPriceProvider(DiskCache(resolved_settings.cache_dir), cache_seconds=resolved_settings.price_cache_seconds)
+        service = ChartService(prices)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -92,24 +57,21 @@ def create_app(
         stop = asyncio.Event()
         if is_hosted() and not is_serverless():
             from quantdesk.daily_refresh import maintain_hosted_cache
-            refresh_task = asyncio.create_task(maintain_hosted_cache(resolved_settings.cache_dir, service, stop))
+            refresh_task = asyncio.create_task(maintain_hosted_cache(resolved_settings.cache_dir, stop))
         try:
             yield
         finally:
             if refresh_task is not None:
                 stop.set()
                 await refresh_task
-            if managed_client is not None:
-                managed_client.close()
 
     application = FastAPI(
         title="Disclosed API",
         version=__version__,
-        description="Market indicators, QQQ put comparisons and SEC Form 4 research.",
+        description="Market indicators, earnings calendars and QQQ put comparisons.",
         lifespan=lifespan,
     )
     application.state.service = service
-    application.state.sec_client = managed_client
     application.include_router(calendar_router)
     application.include_router(earnings_router)
     application.include_router(market_router)
@@ -143,15 +105,6 @@ def create_app(
         q: str = Query(min_length=1, max_length=100),
     ) -> SearchResponse:
         return application.state.service.search(q)
-
-    @application.get("/api/discover", response_model=DiscoverResponse)
-    def discover(
-        side: Literal["both", "purchase", "sale"] = Query(default="both"),
-        sort: Literal["latest"] = Query(default="latest"),
-        limit: int = Query(default=20, ge=1, le=50),
-    ) -> DiscoverResponse:
-        del sort  # The current-filings feed has one honest ordering: latest first.
-        return application.state.service.discover(side=side, limit=limit)
 
     @application.get("/api/chart/{ticker}", response_model=ChartResponse)
     def chart(

@@ -16,7 +16,6 @@ class YahooPriceProvider:
     """Replaceable checkpoint price adapter backed by Yahoo through yfinance."""
 
     source_name = "Yahoo Finance via yfinance (auto-adjusted daily OHLCV)"
-    marker_context_days = 10
 
     def __init__(self, cache: DiskCache, *, cache_seconds: int = 14_400) -> None:
         self.cache = cache
@@ -31,15 +30,10 @@ class YahooPriceProvider:
         if isinstance(cached, dict):
             try:
                 bars = tuple(PriceBar.model_validate(row) for row in cached["bars"])
-                context_bars = tuple(
-                    PriceBar.model_validate(row)
-                    for row in cached.get("context_bars", ())
-                )
                 return PriceHistoryResult(
                     bars=bars,
                     source=self.source_name,
                     currency=str(cached.get("currency") or "USD"),
-                    context_bars=context_bars,
                     warnings=tuple(cached.get("warnings") or ()),
                 )
             except (KeyError, TypeError, ValueError):
@@ -83,18 +77,14 @@ class YahooPriceProvider:
                 continue
         downloaded_bars.sort(key=lambda bar: bar.date)
         range_start = self._range_start(chart_range)
-        if range_start is None:
-            bars = downloaded_bars
-            context_bars: list[PriceBar] = []
-        else:
-            bars = [bar for bar in downloaded_bars if bar.date >= range_start]
-            context_bars = [bar for bar in downloaded_bars if bar.date < range_start]
+        bars = downloaded_bars if range_start is None else [
+            bar for bar in downloaded_bars if bar.date >= range_start
+        ]
         warnings: list[str] = []
         if not bars:
             warnings.append(f"No daily price history was returned for {normalized}.")
 
-        # yfinance does not guarantee quote metadata availability. The checkpoint
-        # universe is U.S. SEC-listed securities, so USD is the explicit fallback.
+        # The chart service looks up U.S. listings.
         currency = "USD"
         payload = {
             "ticker": normalized,
@@ -103,14 +93,12 @@ class YahooPriceProvider:
             "fetched_at": datetime.now(timezone.utc).isoformat(),
             "warnings": warnings,
             "bars": [bar.model_dump(mode="json") for bar in bars],
-            "context_bars": [bar.model_dump(mode="json") for bar in context_bars],
         }
         self.cache.put_json("prices-yahoo", key, payload)
         return PriceHistoryResult(
             bars=tuple(bars),
             source=self.source_name,
             currency=currency,
-            context_bars=tuple(context_bars),
             warnings=tuple(warnings),
         )
 
@@ -135,9 +123,8 @@ class YahooPriceProvider:
         range_start = YahooPriceProvider._range_start(chart_range)
         if range_start is None:
             raise ValueError("A finite chart range is required for a start-date query")
-        start = range_start - timedelta(days=YahooPriceProvider.marker_context_days)
         return instrument.history(
-            start=start.isoformat(),
+            start=range_start.isoformat(),
             end=(today + timedelta(days=1)).isoformat(),
             **common,
         )

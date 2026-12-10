@@ -14,8 +14,7 @@ class DiskCache:
     """Small, process-safe-enough cache for public upstream responses.
 
     Cache entries are content files whose modification time is their fetch time.
-    Writes use atomic replacement, so readers never observe a partially downloaded
-    SEC document.
+    Writes use atomic replacement so readers only see complete responses.
     """
 
     def __init__(self, root: Path) -> None:

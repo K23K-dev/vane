@@ -3,12 +3,8 @@ class QuantDeskError(Exception):
 
 
 class SecurityNotFoundError(QuantDeskError):
-    """A ticker was not present in the SEC ticker mapping."""
+    """The requested ticker could not be found."""
 
 
 class UpstreamDataError(QuantDeskError):
     """A required upstream data source could not be read."""
-
-
-class FilingParseError(QuantDeskError, ValueError):
-    """A filing document was not valid ownership XML."""

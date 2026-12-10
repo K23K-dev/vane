@@ -1,29 +1,3 @@
-export function formatMoney(value: number | undefined, currency = "USD"): string {
-  if (value === undefined) return "—";
-  const absolute = Math.abs(value);
-  const maximumFractionDigits = absolute >= 100 ? 0 : 2;
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-    maximumFractionDigits,
-  }).format(value);
-}
-
-export function formatPrice(value: number | undefined, currency = "USD"): string {
-  if (value === undefined) return "—";
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency,
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
-  }).format(value);
-}
-
-export function formatNumber(value: number | undefined, maximumFractionDigits = 0): string {
-  if (value === undefined) return "—";
-  return new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value);
-}
-
 export function formatDate(value: string | undefined, currentDay?: string): string {
   if (!value) return "—";
   const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);

@@ -13,7 +13,6 @@ class PriceHistoryResult:
     bars: tuple[PriceBar, ...]
     source: str
     currency: str
-    context_bars: tuple[PriceBar, ...] = ()
     warnings: tuple[str, ...] = ()
 
 

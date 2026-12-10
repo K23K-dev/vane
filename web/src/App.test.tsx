@@ -2,7 +2,6 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { discoverPayload } from "./test/fixtures";
 
 function response(payload: unknown, status = 200) {
   return Promise.resolve({
@@ -20,21 +19,12 @@ function installFetch(earnings?: (url: string) => Promise<Response>) {
     if (earnings && url.startsWith("/api/earnings")) return earnings(url);
     if (url === "/api/earnings") return response({
       events: Array.from({length: 7}, (_, i) => ({
-        date: i < 3 ? "2099-01-10" : "2099-01-12", symbol: i === 1 ? "BRK-B" : "TEST" + i, company: "Company " + i,
+        date: i < 3 ? "2098-12-31" : "2099-01-12", symbol: i === 1 ? "BRK-B" : "TEST" + i, company: "Company " + i,
         exchange: i === 0 ? "NASDAQ" : i === 1 ? "NYSE" : null,
         session: i === 0 ? "Before open" : "After close", status: i === 0 ? "Confirmed" : "Estimated",
         source_url: "https://example.com/earnings/" + i,
-      })), fetched_at: new Date().toISOString(), end_date: "2099-01-31", warnings: [],
+      })), fetched_at: new Date().toISOString(), end_date: "2099-01-28", warnings: [],
     });
-    if (url.startsWith("/api/discover")) {
-      const side = new URL(url, "http://localhost").searchParams.get("side");
-      return response({
-        ...discoverPayload,
-        items: side === "both"
-          ? discoverPayload.items
-          : discoverPayload.items.filter((item) => item.side === side),
-      });
-    }
     return response({ detail: "Not found" }, 404);
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -53,41 +43,28 @@ describe("Disclosed", () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   beforeEach(() => {
-    window.history.replaceState({}, "", "/?view=discover");
+    window.history.replaceState({}, "", "/");
     vi.restoreAllMocks();
   });
 
-  it("opens a real Discover view with global navigation and grouped disclosures", async () => {
-    installFetch();
-    render(<App />);
-
-    expect(screen.getByRole("link", { name: /Disclosed.*open Market overview/ })).toHaveAttribute("href", "/");
-    expect(screen.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
-    expect(screen.queryByRole("link", { name: "Research" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Insider activity" })).toBeInTheDocument();
-    expect(await screen.findByRole("link", { name: /^Cluster purchase · 2 insiders by Casey Taylor at LITE/i })).toBeInTheDocument();
-    expect(screen.getByText("3 transactions · 25,000 shares · avg $50.00")).toBeInTheDocument();
-    expect(screen.getByText("Aug 5, 2026 – Aug 7, 2026")).toBeInTheDocument();
-    expect(screen.queryByRole("combobox", { name: "Search ticker or company" })).not.toBeInTheDocument();
-  });
-
-  it("opens Market by default and keeps Discover reachable by direct link", async () => {
-    window.history.replaceState({}, "", "/");
+  it("opens Market by default with navigation to the put monitor and earnings", async () => {
     const fetchMock = installFetch();
-    const user = userEvent.setup();
     render(<App />);
-    expect(screen.getByRole("heading", {name: "Market overview"})).toBeInTheDocument();
-    expect(screen.getByRole("link", {name: "Put monitor"})).toHaveAttribute("href", "/?view=puts");
+    expect(await screen.findByRole("heading", { name: "Market overview" })).toBeVisible();
+    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
+      "/", "/?view=puts", "/?view=earnings",
+    ]);
     expect(fetchMock).toHaveBeenCalledWith("/api/market", expect.anything());
-    await user.click(screen.getByRole("link", {name: "Discover"}));
-    expect(window.location.search).toBe("?view=discover");
-    expect(await screen.findByRole("link", {name: /^Cluster purchase/i})).toBeInTheDocument();
   });
 
-  it("loads earnings when the tab opens and shows each day's reports together", async () => {
+  it("opens a monthly earnings calendar and selects reports across the new year", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2098-12-30T15:00:00Z"));
     window.history.replaceState({}, "", "/");
     const fetchMock = installFetch();
     const user = userEvent.setup();
@@ -106,22 +83,38 @@ describe("Disclosed", () => {
     const first = await main.findByRole("link", { name: /TEST0/ });
     expect(first).toHaveAttribute("href", "https://www.tradingview.com/chart/?symbol=NASDAQ%3ATEST0");
     expect(first).toHaveAttribute("target", "_blank");
-    const reports = main.getAllByRole("link");
-    expect(reports.map(link => link.getAttribute("href"))).toEqual(
-      ["NASDAQ%3ATEST0", "NYSE%3ABRK.B", "TEST2", "TEST3", "TEST4", "TEST5", "TEST6"]
+    const december = within(main.getByRole("table", { name: "December 2098 earnings calendar" }));
+    expect(december.getAllByRole("columnheader")).toHaveLength(7);
+    expect(december.getByRole("button", { name: /December 31, 2098, 3 reports/i })).toHaveAttribute("aria-pressed", "true");
+    expect(december.getByRole("button", { name: /December 29, 2098/i })).toBeDisabled();
+    expect(main.getByRole("button", { name: "Previous month" })).toBeDisabled();
+    const dayDetails = within(main.getByRole("region", { name: /December 31, 2098/ }));
+    expect(dayDetails.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(
+      ["NASDAQ%3ATEST0", "NYSE%3ABRK.B", "TEST2"]
         .map(symbol => "https://www.tradingview.com/chart/?symbol=" + symbol),
     );
-    expect(main.getByText("Company 6")).toBeVisible();
-    expect(main.getByText("Confirmed")).toBeVisible();
-    expect(main.getAllByText("Estimated")).toHaveLength(6);
-    expect(main.getByText("Before open")).toBeVisible();
-    expect(main.getAllByText("After close").length).toBeGreaterThan(0);
-    const groups = main.getAllByRole("region");
-    expect(groups.map(group => within(group).getByRole("time").getAttribute("datetime"))).toEqual([
-      "2099-01-10", "2099-01-12",
-    ]);
-    expect(groups.map(group => within(group).getAllByRole("link").length)).toEqual([3, 4]);
-    expect(main.queryByRole("button", { name: /(?:Previous|Next) earnings/i })).not.toBeInTheDocument();
+    expect(first).toHaveTextContent("Confirmed");
+    expect(first).toHaveTextContent("Before open");
+    expect(dayDetails.getByRole("link", { name: /BRK-B/ })).toHaveTextContent("After close");
+    expect(dayDetails.getByRole("link", { name: /BRK-B/ })).toHaveTextContent("Estimated");
+
+    await user.click(main.getByRole("button", { name: "Next month" }));
+    const january = within(main.getByRole("table", { name: "January 2099 earnings calendar" }));
+    expect(main.getByRole("button", { name: "Next month" })).toBeDisabled();
+    expect(january.getByRole("button", { name: /January 29, 2099/i })).toBeDisabled();
+    await user.click(january.getByRole("button", { name: /January 12, 2099, 4 reports/i }));
+    const januaryReports = within(main.getByRole("region", { name: /January 12, 2099/ }));
+    expect(januaryReports.getAllByRole("link")).toHaveLength(4);
+    expect(januaryReports.getByRole("link", { name: /Company 6/ })).toHaveAttribute("href", "https://www.tradingview.com/chart/?symbol=TEST6");
+    expect(main.queryByRole("link", { name: /TEST0/ })).not.toBeInTheDocument();
+    await user.click(main.getByRole("button", { name: "Today" }));
+    expect(main.getByRole("table", { name: "December 2098 earnings calendar" })).toBeVisible();
+    expect(main.getByRole("button", { name: /December 30, 2098, 0 reports/i })).toHaveAttribute("aria-pressed", "true");
+    expect(within(main.getByRole("region", { name: /December 30, 2098/ })).queryByRole("link")).not.toBeInTheDocument();
+    await user.click(main.getByRole("button", { name: /December 31, 2098, 3 reports/i }));
+    await user.keyboard("{ArrowRight}");
+    expect(main.getByRole("button", { name: /January 1, 2099, 0 reports/i })).toHaveAttribute("aria-pressed", "true");
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/earnings")).toHaveLength(1);
 
     await user.click(nav.getByRole("link", { name: "Market" }));
     const callsOnExit = fetchMock.mock.calls.filter(([url]) => url === "/api/earnings").length;
@@ -215,59 +208,8 @@ describe("Disclosed", () => {
     }
   });
 
-  it("requests each chronological side view from the Discover controls", async () => {
-    const fetchMock = installFetch();
-    const user = userEvent.setup();
-    render(<App />);
-    await screen.findByRole("link", { name: /^Cluster purchase/i });
-
-    await user.click(screen.getByRole("button", { name: "Sales" }));
-
-    expect(await screen.findByRole("link", { name: /^Sale by Jordan Lee at RDDT/i })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /^Cluster purchase/i })).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/discover?side=sale&sort=latest",
-      expect.objectContaining({ headers: { Accept: "application/json" } }),
-    );
-    expect(screen.queryByRole("button", { name: "Largest" })).not.toBeInTheDocument();
-  });
-
-  it("keeps the current filings visible during catch-up and cancels pending refreshes on exit", async () => {
-    vi.useFakeTimers();
-    try {
-      let finish!: (value: Response) => void;
-      const fetchMock = vi.fn()
-        .mockImplementationOnce(() => response(discoverPayload))
-        .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
-        .mockImplementation(() => new Promise<Response>(() => {}));
-      vi.stubGlobal("fetch", fetchMock);
-      const { unmount } = await act(async () => render(<App/>));
-      expect(screen.getByText("Casey Taylor")).toBeInTheDocument();
-      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
-      await act(async () => { await vi.advanceTimersByTimeAsync(10 * 60_000); window.dispatchEvent(new Event("focus")); });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      visibility.mockReturnValue("visible");
-      await act(async () => {
-        document.dispatchEvent(new Event("visibilitychange"));
-        window.dispatchEvent(new Event("focus"));
-        await vi.advanceTimersByTimeAsync(5 * 60_000);
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(screen.getByText("Casey Taylor")).toBeInTheDocument();
-      await act(async () => { finish(await response({ ...discoverPayload, items: [] })); });
-      expect(screen.getByText("No disclosures match this view.")).toBeInTheDocument();
-      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
-      const signal = fetchMock.mock.calls.at(-1)![1].signal as AbortSignal;
-      unmount();
-      expect(signal.aborted).toBe(true);
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("returns to Market from Discover via the brand", async () => {
+  it("returns to Market from Earnings via the brand", async () => {
+    window.history.replaceState({}, "", "/?view=earnings");
     installFetch();
     const user = userEvent.setup();
     render(<App />);
@@ -276,45 +218,25 @@ describe("Disclosed", () => {
     expect(window.location.pathname + window.location.search).toBe("/");
   });
 
-  it.each(["/?view=research", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
+  it.each(["/?view=research", "/?view=discover", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
     const fetchMock = installFetch();
     window.history.replaceState({}, "", url);
     render(<App />);
     expect(await screen.findByRole("heading", {name: "Market overview"})).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe("/");
-    expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining("/api/chart"), expect.anything());
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(["/api/calendar", "/api/market"]);
   });
 
   it("syncs navigation when a legacy ticker URL appears in browser history", async () => {
+    window.history.replaceState({}, "", "/?view=earnings");
     installFetch();
     render(<App />);
-    await screen.findByRole("link", {name: /^Cluster purchase/i});
+    await screen.findByRole("heading", {name: "Earnings calendar"});
     act(() => {
       window.history.pushState({}, "", "/?ticker=AAPL");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(await screen.findByRole("heading", {name: "Market overview"})).toBeInTheDocument();
     expect(window.location.search).toBe("");
-  });
-
-  it("shows directed Discover loading, empty, and error states", async () => {
-    let finishDiscover!: (value: Response) => void;
-    const pendingDiscover = new Promise<Response>((resolve) => {
-      finishDiscover = resolve;
-    });
-    const fetchMock = vi.fn(() => pendingDiscover);
-    vi.stubGlobal("fetch", fetchMock);
-    const { unmount } = render(<App />);
-
-    expect(screen.getByRole("status")).toHaveTextContent("Loading market activity");
-    finishDiscover(await response({ ...discoverPayload, items: [] }));
-    expect(await screen.findByRole("heading", { name: "No disclosures match this view." })).toBeInTheDocument();
-
-    unmount();
-    vi.stubGlobal("fetch", vi.fn(() => response({ detail: "SEC feed timed out" }, 503)));
-    render(<App />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Market activity could not be loaded.");
-    expect(screen.getByRole("alert")).toHaveTextContent("SEC feed timed out");
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 });

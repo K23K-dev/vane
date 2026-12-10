@@ -17,18 +17,16 @@ from quantdesk.calendar_api import RELEASE_PAGES, EconomicCalendar, economic_cal
 from quantdesk.earnings_api import EarningsCalendar, earnings_calendar
 from quantdesk.market import MarketSnapshot
 from quantdesk.market_api import market_service
-from quantdesk.models import DiscoverResponse
-from quantdesk.settings import Settings
 
 
 EASTERN = ZoneInfo("America/New_York")
-MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar, "discover": DiscoverResponse}
+MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
 PREFIX = "disclosed-dashboard/v1"
 MAX_BYTES = 12 * 1024 * 1024
 REFRESH_SECONDS = 225
 _memory: dict[str, tuple[float, date, tuple[date, dict] | None]] = {}
 _locks = {name: threading.Lock() for name in MODELS}
-_pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="hosted-feed")
+_pool = ThreadPoolExecutor(max_workers=len(MODELS), thread_name_prefix="hosted-feed")
 _batch_lock = threading.Lock()
 _running: dict[str, Future] = {}
 
@@ -114,8 +112,8 @@ def _load(section: str, today: date) -> tuple[date, dict] | None:
     return None
 
 
-def read_snapshot(section: str, *, side: str = "both", limit: int = 20) -> dict | None:
-    if section not in MODELS or not _configured() or side not in {"both", "purchase", "sale"} or not 1 <= limit <= 50:
+def read_snapshot(section: str) -> dict | None:
+    if section not in MODELS or not _configured():
         return None
     now = datetime.now(EASTERN)
     today = now.date()
@@ -152,31 +150,17 @@ def read_snapshot(section: str, *, side: str = "both", limit: int = 20) -> dict 
                     continue
             events.append(event)
         data["events"] = events
-    if section == "discover":
-        items = [item for item in data["items"] if side == "both" or item["side"] == side]
-        # A truncated 50-item snapshot cannot prove what would follow a short
-        # side-specific prefix. Let the normal filtered route handle that case.
-        if side != "both" and data["items_truncated"] and len(items) < limit:
-            return None
-        data.update(side=side, items=items[:limit], items_truncated=data["items_truncated"] or len(items) > limit)
     return data
 
 
-def _fetch(section: str, service):
+def _fetch(section: str):
     if section == "market":
         return market_service().snapshot()
     if section == "earnings":
         return earnings_calendar(wait=True)
     if section == "calendar":
         return economic_calendar()
-    if service is not None:
-        return service.discover(side="both", limit=50)
-    from quantdesk.app import build_service
-    service, client = build_service(Settings.from_env())
-    try:
-        return service.discover(side="both", limit=50)
-    finally:
-        client.close()
+    raise ValueError(f"Unknown snapshot section: {section}")
 
 
 def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: datetime) -> EconomicCalendar | None:
@@ -244,21 +228,15 @@ def _usable(section: str, data: dict, previous: dict | None) -> bool:
                                                     for row in (previous or {}).get(group, [])):
                 return False
         return True
-    if section == "discover":
-        prefix_ok = data["latest_prefix_complete"] and data["stop_reason"] in {"feed_exhausted", "limit_satisfied"}
-        bounded = data["stop_reason"] == "safety_limit" and bool(data["items"]) and not data["filings_failed"]
-        if previous and previous["official_filing_date"] == data["official_filing_date"] and previous["latest_prefix_complete"]:
-            bounded = False
-        return (prefix_ok or bounded) and (data["official_filing_date"] or "") >= ((previous or {}).get("official_filing_date") or "")
     impaired = any("unavailable" in warning.lower() or "could not verify" in warning.lower() for warning in data["warnings"])
     return not data["refreshing"] and not impaired and data["end_date"] >= (previous or {}).get("end_date", "")
 
 
-def _capture(section: str, service, today: date, deadline: float) -> str:
+def _capture(section: str, today: date, deadline: float) -> str:
     previous = _load(section, today)
     if previous and previous[0] == today:
         return "already_saved"
-    result = MODELS[section].model_validate(_fetch(section, service))
+    result = MODELS[section].model_validate(_fetch(section))
     if section == "calendar":
         result = _calendar_snapshot(result, previous[1] if previous else None, datetime.now(UTC))
         if result is None:
@@ -287,7 +265,7 @@ def _capture(section: str, service, today: date, deadline: float) -> str:
     return "saved"
 
 
-def refresh_snapshots(service=None) -> dict:
+def refresh_snapshots() -> dict:
     if not _configured():
         return {"status": "unconfigured", "sections": {}}
     with _batch_lock:
@@ -297,7 +275,7 @@ def refresh_snapshots(service=None) -> dict:
         today = _slot(datetime.now(UTC))
         _running.clear()
         # Preserve Vercel's request-scoped OIDC credentials in the workers.
-        _running.update({name: _pool.submit(copy_context().run, _capture, name, service, today, deadline)
+        _running.update({name: _pool.submit(copy_context().run, _capture, name, today, deadline)
                          for name in MODELS})
         jobs = dict(_running)
     completed, _ = wait(jobs.values(), timeout=max(0, deadline - time.monotonic()))

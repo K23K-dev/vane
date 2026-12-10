@@ -13,7 +13,6 @@ from quantdesk import settings, vercel_api
 def hosted(monkeypatch):
     monkeypatch.setenv("CRON_SECRET", "local-cron-test-only")
     inner = FastAPI()
-    inner.state.service = object()
 
     @inner.get("/api/health")
     def health():
@@ -39,6 +38,7 @@ def test_public_dashboard_returns_uncached_data_and_redirects_old_sign_in(hosted
     assert "www-authenticate" not in signed.headers
     invalid_view = hosted.get("/api/sign-in?view=https://example.com", follow_redirects=False)
     assert invalid_view.headers["location"] == "/"
+    assert hosted.get("/api/sign-in?view=discover", follow_redirects=False).headers["location"] == "/"
 
 
 def test_public_csv_import_stays_same_origin_and_uncached(hosted):
@@ -49,8 +49,8 @@ def test_public_csv_import_stays_same_origin_and_uncached(hosted):
 
 def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):
     runs = []
-    def refresh(service):
-        runs.append(service)
+    def refresh():
+        runs.append(True)
         return {"status": "complete", "sections": {}}
     monkeypatch.setattr(vercel_api.cloud_snapshots, "refresh_snapshots", refresh)
     assert hosted.get("/api/cron/refresh", headers={"Authorization": "Bearer wrong"}).status_code == 401
@@ -82,8 +82,7 @@ def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
     earnings = hosted.get("/api/earnings")
     assert earnings.status_code == 200 and earnings.json()["end_date"] == stamp.date().isoformat()
     assert hosted.get("/api/calendar").json()["warnings"] == ["test fallback"]
-    assert hosted.get("/api/discover?side=other").status_code == 422
-    assert hosted.get("/api/discover?limit=99").status_code == 422
+    assert hosted.get("/api/discover").status_code == 404
     assert reads == [("earnings", {}), ("calendar", {})]
 
 
