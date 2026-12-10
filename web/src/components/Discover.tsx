@@ -9,6 +9,7 @@ import {
   formatNumber,
   formatPrice,
 } from "../lib/format";
+import "./Discover.css";
 
 export type DiscoverStatus = "loading" | "ready" | "error";
 
@@ -44,49 +45,56 @@ function tradeDateSpan(item: DiscoverItem) {
   return `${formatDate(item.transactionDateStart)} – ${formatDate(item.transactionDateEnd)}`;
 }
 
-function TapeRow({ item, onOpenTicker }: { item: DiscoverItem; onOpenTicker: (ticker: string) => void }) {
+function TapeRow({ item }: { item: DiscoverItem }) {
   const sideLabel = disclosureLabel(item);
   const accessibleValue = item.value === undefined ? "value not reported" : formatMoney(item.value);
+  const Row = item.filingUrl ? "a" : "div";
 
   return (
     <li className={`discover-row discover-row--${item.side}`}>
-      <button
-        type="button"
-        onClick={() => onOpenTicker(item.ticker)}
-        aria-label={`${sideLabel} by ${item.insiderName} at ${item.ticker}, ${accessibleValue}. Open ${item.ticker} research.`}
+      <Row
+        className="discover-row__body"
+        {...(item.filingUrl && {
+          href: item.filingUrl,
+          target: "_blank",
+          rel: "noreferrer",
+          "aria-label": `${sideLabel} by ${item.insiderName} at ${item.ticker}, ${accessibleValue}. Open SEC filing.`,
+        })}
       >
-        <span className={`discover-row__side discover-row__side--${item.side}`} aria-hidden="true">
-          {item.side === "purchase" ? "P" : "S"}
-        </span>
-
         <span className="discover-row__issuer">
           <span className="discover-row__ticker">{item.ticker}</span>
-          <span>{item.companyName}</span>
+          <span className="discover-row__detail">{item.companyName}</span>
         </span>
 
         <span className="discover-row__insider">
           <strong>{item.insiderName}</strong>
-          <span>{item.role}{item.ownership ? ` · ${item.ownership}` : ""}</span>
+          <span className="discover-row__detail">{item.role}{item.ownership ? ` · ${item.ownership}` : ""}</span>
+        </span>
+
+        <span className="discover-row__transaction">
+          <span className="discover-side">
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d={item.side === "purchase" ? "M3 11 12 3.5M5.5 3.5H12v6.5" : "M3 5l9 7.5M5.5 12.5H12V6"} />
+            </svg>
+            {item.side === "purchase" ? "Purchase" : "Sale"}
+          </span>
+          {item.clusterSize > 1 && <span className="discover-row__detail">{item.clusterSize} insiders</span>}
         </span>
 
         <span className="discover-row__dates">
-          <span><b>Filed</b> {formatDate(item.filingDate)}</span>
-          <span><b>Traded</b> {tradeDateSpan(item)}</span>
+          <span><b>Filed</b> <time>{formatDate(item.filingDate)}</time></span>
+          <span className="discover-row__detail"><b>Traded</b> <time>{tradeDateSpan(item)}</time></span>
         </span>
 
         <span className="discover-row__amount">
           <strong>{formatMoney(item.value)}</strong>
-          <span>{transactionSummary(item)}</span>
+          <span className="discover-row__detail">{transactionSummary(item)}</span>
         </span>
 
-        <span className={`discover-row__cluster discover-row__cluster--${item.side}`}>
-          {sideLabel}
-        </span>
-
-        <svg className="discover-row__arrow" aria-hidden="true" viewBox="0 0 20 20">
-          <path d="M4 10h11M11 6l4 4-4 4" />
-        </svg>
-      </button>
+        {item.filingUrl && <svg className="discover-row__arrow" aria-hidden="true" viewBox="0 0 20 20">
+          <path d="m5 15 10-10M5 5h10v10" />
+        </svg>}
+      </Row>
     </li>
   );
 }
@@ -115,7 +123,6 @@ export default function Discover({
   error,
   side,
   onSideChange,
-  onOpenTicker,
   onRetry,
 }: {
   data: DiscoverData | null;
@@ -123,32 +130,19 @@ export default function Discover({
   error: string;
   side: SideFilter;
   onSideChange: (side: SideFilter) => void;
-  onOpenTicker: (ticker: string) => void;
   onRetry: () => void;
 }) {
-  const itemCount = data?.items.length ?? 0;
-
   return (
     <main className="discover-page">
       <section className="discover-intro" aria-labelledby="discover-heading">
-        <div>
-          <p className="discover-intro__eyebrow">Market disclosure tape</p>
-          <h1 id="discover-heading">Insider activity,<br /><span>as it becomes public.</span></h1>
-        </div>
-        <div className="discover-intro__brief">
-          <p>Grouped Form 4 purchases and sales across U.S. issuers.</p>
-          {data?.asOf && <span>As of {formatDate(data.asOf)}</span>}
-        </div>
+        <h1 id="discover-heading">Insider activity</h1>
       </section>
 
       <section className="discover-tape" aria-labelledby="discover-tape-heading" aria-busy={status === "loading"}>
         <header className="discover-tape__toolbar">
           <div>
-            <span className="discover-tape__pulse" aria-hidden="true" />
-            <div>
-              <h2 id="discover-tape-heading">Public filings</h2>
-              <p>{status === "ready" ? `${itemCount} insider disclosure${itemCount === 1 ? "" : "s"}` : "SEC Form 4 activity"}</p>
-            </div>
+            <svg className="discover-tape__file" viewBox="0 0 24 24" aria-hidden="true"><path d="M13.5 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8.5L13.5 3Z"/><path d="M13 3v6h6M8.5 13h7M8.5 16.5h4.5"/></svg>
+            <h2 id="discover-tape-heading">Form 4 filings</h2>
           </div>
 
           <div className="discover-controls">
@@ -171,7 +165,6 @@ export default function Discover({
 
         {status === "error" && (
           <div className="discover-state discover-state--error" role="alert">
-            <span aria-hidden="true">!</span>
             <div>
               <h3>Market activity could not be loaded.</h3>
               <p>{error}</p>
@@ -182,10 +175,8 @@ export default function Discover({
 
         {status === "ready" && data && data.items.length === 0 && (
           <div className="discover-state">
-            <span aria-hidden="true">0</span>
             <div>
               <h3>No disclosures match this view.</h3>
-              <p>Choose another transaction type.</p>
             </div>
           </div>
         )}
@@ -193,16 +184,15 @@ export default function Discover({
         {status === "ready" && data && data.items.length > 0 && (
           <>
             <div className="discover-tape__labels" aria-hidden="true">
-              <span>Side</span>
               <span>Issuer</span>
               <span>Reporting insider</span>
+              <span>Transaction</span>
               <span>Dates</span>
               <span>Reported value</span>
-              <span>Disclosure</span>
             </div>
             <ol className="discover-list">
               {data.items.map((item) => (
-                <TapeRow item={item} onOpenTicker={onOpenTicker} key={item.id} />
+                <TapeRow item={item} key={item.id} />
               ))}
             </ol>
           </>

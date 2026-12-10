@@ -24,14 +24,14 @@ export function formatNumber(value: number | undefined, maximumFractionDigits = 
   return new Intl.NumberFormat("en-US", { maximumFractionDigits }).format(value);
 }
 
-export function formatDate(value: string | undefined): string {
+export function formatDate(value: string | undefined, currentDay?: string): string {
   if (!value) return "—";
   const date = new Date(`${value.slice(0, 10)}T12:00:00Z`);
   if (Number.isNaN(date.valueOf())) return value;
   return new Intl.DateTimeFormat("en-US", {
     month: "short",
     day: "numeric",
-    year: "numeric",
+    year: currentDay?.slice(0, 4) === value.slice(0, 4) ? undefined : "numeric",
     timeZone: "UTC",
   }).format(date);
 }
@@ -50,13 +50,4 @@ export function formatDateTime(value: string | undefined): string {
     minute: "2-digit",
     timeZoneName: "short",
   }).format(date);
-}
-
-export function disclosureLag(transactionDate: string, filingDate: string): string {
-  const transaction = new Date(`${transactionDate.slice(0, 10)}T12:00:00Z`);
-  const filing = new Date(`${filingDate.slice(0, 10)}T12:00:00Z`);
-  const difference = Math.round((filing.valueOf() - transaction.valueOf()) / 86_400_000);
-  if (!Number.isFinite(difference) || difference < 0) return "—";
-  if (difference === 0) return "Same day";
-  return `${difference} calendar day${difference === 1 ? "" : "s"}`;
 }

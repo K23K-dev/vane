@@ -1,0 +1,151 @@
+.discover-page {
+  color: var(--ink);
+  font-family: var(--sans);
+  container: discover / inline-size;
+}
+
+.discover-intro { margin: 0 0 27px; }
+
+.discover-tape {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--surface);
+}
+.discover-tape__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 19px 21px;
+}
+.discover-tape__toolbar > div:first-child { display: flex; align-items: center; gap: 10px; }
+.discover-tape__file {
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.55;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.discover-tape__toolbar h2 { margin: 0; font: 570 20px/1.2 var(--display); letter-spacing: -.04em; }
+.discover-control {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+}
+.discover-control button,
+.discover-state button {
+  font: 550 12px/1.25 var(--sans);
+  cursor: pointer;
+}
+.discover-control button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+.discover-control button:hover { color: var(--ink); }
+.discover-control button[aria-pressed=true] { background: var(--surface-soft); color: var(--accent); }
+.discover-control button:focus-visible, .discover-state button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.discover-tape__labels, .discover-row__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 1.26fr) minmax(84px, .66fr) minmax(0, 1.13fr) minmax(0, 1.16fr) 13px;
+  column-gap: clamp(11px, 1.15vw, 20px);
+  align-items: center;
+  padding-inline: 21px;
+}
+.discover-tape__labels {
+  padding-block: 11px;
+  border-block: 1px solid var(--line);
+  background: var(--surface-soft);
+  color: var(--muted);
+  font: 500 11px/1.25 var(--sans);
+}
+.discover-tape__labels > :last-child { text-align: right; }
+.discover-list { list-style: none; margin: 0; padding: 0; }
+.discover-row { margin: 0; }
+.discover-row + .discover-row { border-top: 1px solid var(--line); }
+.discover-row__body {
+  min-height: 79px;
+  padding-block: 14px;
+  color: var(--ink);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  transition: background-color 140ms ease;
+}
+a.discover-row__body:hover { background: var(--surface-soft); }
+a.discover-row__body:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.discover-row__issuer, .discover-row__insider, .discover-row__transaction,
+.discover-row__dates, .discover-row__amount { display: grid; align-content: center; min-width: 0; gap: 4px; }
+.discover-row__ticker { font: 600 16px/1.15 var(--display); letter-spacing: -.03em; }
+.discover-row__insider strong { font: 550 13px/1.35 var(--sans); }
+.discover-row__detail { color: var(--subtle); font: 400 11.5px/1.4 var(--sans); }
+.discover-row__dates { font: 450 12px/1.35 var(--sans); font-variant-numeric: tabular-nums; }
+.discover-row__dates b { color: var(--muted); font-weight: 400; }
+.discover-row__amount { text-align: right; }
+.discover-row__amount strong { font: 500 14px/1.3 var(--mono); letter-spacing: -.035em; }
+.discover-side {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  font: 550 11px/1.1 var(--sans);
+}
+.discover-row--purchase .discover-side { background: color-mix(in srgb, var(--purchase) 11%, transparent); color: var(--purchase); }
+.discover-row--sale .discover-side { background: color-mix(in srgb, var(--sale) 10%, transparent); color: var(--sale); }
+.discover-side svg, .discover-row__arrow { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
+.discover-row__arrow { color: var(--subtle); }
+a.discover-row__body:hover .discover-row__arrow { color: var(--accent); }
+
+.discover-state, .discover-loading { margin: 0; border-top: 1px solid var(--line); padding: 30px 21px; }
+.discover-state { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.discover-state h3, .discover-loading p { margin: 0; font: 550 15px/1.4 var(--sans); }
+.discover-state p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.discover-state button { border: 1px solid var(--line); background: var(--surface-soft); border-radius: 7px; color: var(--ink); padding: 8px 14px; }
+.discover-loading > div { display: grid; margin-top: 19px; }
+.discover-loading > div > span { display: grid; grid-template-columns: 1fr 1.25fr .7fr 1fr; gap: 8%; align-items: center; height: 52px; border-top: 1px solid var(--line); }
+.discover-loading i { height: 7px; width: 55%; border-radius: 3px; background: var(--surface-soft); }
+.discover-loading i:nth-child(2) { width: 78%; }
+
+@container discover (max-width: 819px) {
+  .discover-tape { background: transparent; border: 0; border-radius: 0; }
+  .discover-tape__toolbar { padding: 0 0 16px; }
+  .discover-tape__labels { display: none; }
+  .discover-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .discover-row { border: 1px solid var(--line); border-radius: 11px; background: var(--surface); overflow: hidden; }
+  .discover-row__body {
+    position: relative;
+    height: 100%;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas: "issuer amount" "insider transaction" "dates dates";
+    gap: 15px 10px;
+    padding: 15px;
+  }
+  .discover-row__issuer { grid-area: issuer; }
+  .discover-row__insider { grid-area: insider; }
+  .discover-row__transaction { grid-area: transaction; justify-items: end; }
+  .discover-row__transaction .discover-side { justify-self: end; }
+  .discover-row__amount { grid-area: amount; }
+  .discover-row__dates { grid-area: dates; align-self: end; border-top: 1px solid var(--line); padding: 9px 18px 0 0; }
+  .discover-row__arrow { position: absolute; right: 15px; bottom: 16px; }
+}
+
+@container discover (max-width: 580px) {
+  .discover-intro { margin-bottom: 20px; }
+  .discover-tape__toolbar { align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+  .discover-tape__toolbar > div:first-child { min-height: 33px; }
+  .discover-control button { min-height: 32px; padding-inline: 9px; }
+  .discover-list { grid-template-columns: 1fr; }
+}

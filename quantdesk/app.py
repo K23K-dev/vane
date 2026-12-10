@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -9,10 +10,16 @@ from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.responses import Response
+from starlette.types import Scope
 
 from quantdesk import __version__
 from quantdesk.cache import DiskCache
+from quantdesk.calendar_api import router as calendar_router
+from quantdesk.earnings_api import router as earnings_router
 from quantdesk.errors import SecurityNotFoundError, UpstreamDataError
+from quantdesk.market_api import router as market_router
+from quantdesk.put_api import router as put_router
 from quantdesk.models import (
     ChartResponse,
     DiscoverResponse,
@@ -25,7 +32,17 @@ from quantdesk.sec.directory import SecurityDirectory
 from quantdesk.sec.discovery import DiscoveryFeed
 from quantdesk.sec.repository import InsiderRepository
 from quantdesk.service import ChartService
-from quantdesk.settings import Settings
+from quantdesk.settings import Settings, is_hosted, is_serverless
+
+
+class DashboardFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code in {200, 304}:
+            # Vite includes a content hash in each generated asset filename.
+            asset = Path(path).parts[:1] == ("assets",)
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if asset else "no-cache"
+        return response
 
 
 def build_service(settings: Settings) -> tuple[ChartService, SecClient]:
@@ -71,20 +88,32 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
+        refresh_task = None
+        stop = asyncio.Event()
+        if is_hosted() and not is_serverless():
+            from quantdesk.daily_refresh import maintain_hosted_cache
+            refresh_task = asyncio.create_task(maintain_hosted_cache(resolved_settings.cache_dir, service, stop))
         try:
             yield
         finally:
+            if refresh_task is not None:
+                stop.set()
+                await refresh_task
             if managed_client is not None:
                 managed_client.close()
 
     application = FastAPI(
         title="Disclosed API",
         version=__version__,
-        description="Price history with SEC Form 4 purchase and sale overlays.",
+        description="Market indicators, QQQ put comparisons and SEC Form 4 research.",
         lifespan=lifespan,
     )
     application.state.service = service
     application.state.sec_client = managed_client
+    application.include_router(calendar_router)
+    application.include_router(earnings_router)
+    application.include_router(market_router)
+    application.include_router(put_router)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -93,7 +122,7 @@ def create_app(
             "http://127.0.0.1:8765",
             "http://localhost:8765",
         ],
-        allow_methods=["GET"],
+        allow_methods=["GET", "POST"],
         allow_headers=["Accept", "Content-Type"],
     )
 
@@ -134,7 +163,7 @@ def create_app(
     distribution = web_dist or Path(__file__).resolve().parents[1] / "web" / "dist"
     if distribution.is_dir() and (distribution / "index.html").is_file():
         application.mount(
-            "/", StaticFiles(directory=distribution, html=True), name="web"
+            "/", DashboardFiles(directory=distribution, html=True), name="web"
         )
     else:
 

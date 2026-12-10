@@ -1,0 +1,50 @@
+.market-calendar {
+  min-width: 0;
+  padding: 19px 20px 13px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  container-type: inline-size;
+}
+.market-calendar h2 {
+  display: flex; align-items: center; gap: 9px;
+  margin: 0; color: var(--ink); font: 560 18px/1.3 var(--display); letter-spacing: -.04em;
+}
+.market-calendar h2 svg { width: 18px; height: 18px; color: var(--muted); stroke-width: 1.65; }
+.market-calendar ul { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); list-style: none; margin: 18px 0 0; padding: 0; }
+.market-calendar li { min-width: 0; border-left: 1px solid var(--line); }
+.market-calendar li:first-child { border-left: 0; }
+.market-calendar-event {
+  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 11px;
+  height: 100%; padding: 0 16px 5px; border-radius: 4px; color: var(--ink); text-decoration: none;
+}
+.market-calendar li:first-child .market-calendar-event { padding-left: 0; }
+.market-calendar-event:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.market-calendar-event time { display: grid; gap: 2px; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.market-calendar-event time span { color: var(--subtle); font-size: 10px; font-weight: 500; text-transform: uppercase; letter-spacing: .055em; }
+.market-calendar-event time b { color: var(--ink); font: 490 26px/1.15 var(--mono); letter-spacing: -.075em; }
+.market-calendar li:first-child time b { color: var(--accent); }
+.market-calendar-release { display: grid; gap: 4px; }
+.market-calendar-release strong { font-size: 13px; font-weight: 530; line-height: 1.4; }
+.market-calendar-release small { color: var(--muted); font: 450 10px/1.4 var(--mono); }
+.market-calendar-event > svg { position: absolute; top: 2px; right: 10px; width: 13px; height: 13px; color: var(--subtle); stroke-width: 1.7; }
+.market-calendar-event:hover strong,.market-calendar-event:focus-visible strong,.market-calendar-event:hover > svg { color: var(--accent); }
+.market-calendar p { margin: 0; padding-block: 10px 3px; font-size: 13px; color: var(--muted); }
+.market-calendar-notes { padding-top: 10px; border-top: 1px solid var(--line); margin-top: 12px; color: var(--subtle); font-size: 11px; }
+.market-calendar-notes summary { cursor: pointer; width: fit-content; }
+.market-calendar-notes p { font-size: 12px; padding-top: 5px; }
+@container (max-width: 660px) {
+  .market-calendar ul { display: block; margin-top: 12px; }
+  .market-calendar li,.market-calendar li:first-child { border: 0; border-top: 1px solid var(--line); }
+  .market-calendar-event,.market-calendar li:first-child .market-calendar-event {
+    display: grid; grid-template-columns: 73px minmax(0,1fr) 14px; align-items: center; gap: 10px;
+    padding: 10px 0;
+  }
+  .market-calendar-event time { gap: 1px; }
+  .market-calendar-event time b { font-size: 19px; }
+  .market-calendar-event > svg { position: static; }
+  .market-calendar-notes { margin-top: 0; }
+}
+@media (max-width: 500px) {
+  .market-calendar { padding: 15px 14px 12px; }
+}

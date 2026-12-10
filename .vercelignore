@@ -1,0 +1,25 @@
+# Keep the uploaded application separate from local user data and tools.
+.env*
+**/.env*
+.venv/
+.git/
+.github/
+data/
+tests/
+scripts/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+**/*.pyc
+web/node_modules/
+web/dist/
+web/coverage/
+.agents/
+.browser-qa/
+.codex/
+.impeccable/
+.vscode/
+.idea/
+*.log
+Dockerfile
+.dockerignore

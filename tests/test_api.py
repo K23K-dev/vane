@@ -69,6 +69,17 @@ def test_health_is_local_and_reports_version(tmp_path) -> None:
     assert response.json()["version"]
 
 
+def test_frontend_revalidates_entry_and_caches_versioned_assets(tmp_path):
+    (tmp_path / "index.html").write_text("Dashboard")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "index-abcd1234.js").write_text("export {}")
+    client = TestClient(create_app(service=StubService(), web_dist=tmp_path))
+    entry = client.get("/?view=earnings")
+    assert entry.text == "Dashboard" and entry.headers["cache-control"] == "no-cache"
+    assert "immutable" in client.get("/assets/index-abcd1234.js").headers["cache-control"]
+    assert client.get("/", headers={"If-None-Match": entry.headers["etag"]}).headers["cache-control"] == "no-cache"
+
+
 def test_search_empty_results_are_a_successful_state(tmp_path) -> None:
     client, _ = client_and_service(tmp_path)
 
