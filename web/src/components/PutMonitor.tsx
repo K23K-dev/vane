@@ -92,47 +92,80 @@ function QuoteTable({ quotes, selected, onSelect, issue, setup }: {
 }
 
 function Payoff({ spot, strike, fill }: { spot: number; strike: number; fill: number }) {
-  const levels = [0, -0.05, -0.1, -0.2];
+  const [selection, setSelection] = useState<number | null>(null);
   const even = strike - fill;
-  const low = Math.max(0, Math.min(spot * 0.8, even - spot * 0.04));
-  const high = Math.max(spot, strike) * 1.06;
+  const low = Math.max(0, Math.floor(Math.min(spot * .8, even - spot * .04) * 100) / 100);
+  const high = Math.ceil(Math.max(spot, strike) * 1.06 * 100) / 100;
   const lowPnl = expiryPnl(strike, fill, low);
   const credit = fill * 100;
-  const x = (price: number) => 3 + 94 * (price - low) / (high - low);
-  const y = (pnl: number) => 5 + 32 * (credit - pnl) / (credit - lowPnl);
+  const x = (price: number) => 100 * (price - low) / (high - low);
+  const y = (pnl: number) => 6 + 88 * (credit - pnl) / (credit - lowPnl);
   const zeroY = y(0);
   const evenX = x(even);
   const strikeX = x(strike);
-  return <div className="pm-payoff">
-    <h3>At expiration</h3>
-    <figure aria-label={"Expiration payoff rises to a maximum of " + money(credit) + " at or above the strike. Break-even " + money(even) + "."}>
+  const boundPrice = (price: number) => Math.max(low, Math.min(high, Math.round(price * 100) / 100));
+  const price = boundPrice(selection ?? spot);
+  const pnl = expiryPnl(strike, fill, price);
+  const pointX = x(price);
+  const pointY = y(pnl);
+  // Keep the zero label clear of either endpoint when the premium is small.
+  const axisValues = [credit, ...(zeroY > 14 && zeroY < 86 ? [0] : []), lowPnl];
+  function selectPointer(event: React.PointerEvent<HTMLDivElement>) {
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    if (width > 0) setSelection(boundPrice(low + (high - low) * (event.clientX - left) / width));
+  }
+  function selectKey(event: React.KeyboardEvent<HTMLDivElement>) {
+    let next: number;
+    switch (event.key) {
+      case "Home": next = low; break;
+      case "End": next = high; break;
+      case "ArrowLeft": case "ArrowDown": next = price - .01; break;
+      case "ArrowRight": case "ArrowUp": next = price + .01; break;
+      case "PageDown": next = price - 1; break;
+      case "PageUp": next = price + 1; break;
+      default: return;
+    }
+    event.preventDefault();
+    setSelection(boundPrice(next));
+  }
+  return <section className="pm-payoff" aria-label="Expiration payoff">
+    <div className="pm-payoff-head">
+      <h3>Expiration P&amp;L</h3>
+      <dl className="pm-payoff-reading">
+        <div><dt>QQQ at expiration</dt><dd>{money(price)}</dd></div>
+        <div><dt>Profit / loss</dt><dd className={pnl < -.005 ? "pm-negative" : pnl >= .005 ? "pm-positive" : undefined}>{signed(pnl)}</dd></div>
+      </dl>
+    </div>
+    <figure>
       <div className="pm-plot">
-      <svg viewBox="0 0 100 41" preserveAspectRatio="none" role="img" aria-label="Short put expiration payoff">
-        {[5, 13, 21, 29, 37].map(tick => <line key={tick} x1="3" x2="97" y1={tick} y2={tick} className="pm-gridline"/>)}
-        <polygon points={`3,${zeroY} 3,${y(lowPnl)} ${evenX},${zeroY}`} className="pm-loss-area"/>
-        <polygon points={`${evenX},${zeroY} ${strikeX},5 97,5 97,${zeroY}`} className="pm-gain-area"/>
-        <line x1="3" x2="97" y1={zeroY} y2={zeroY} className="pm-zero"/>
-        <line x1={evenX} x2={evenX} y1="2" y2="39" className="pm-guide"/>
-        <line x1="3" y1={y(lowPnl)} x2={evenX} y2={zeroY} className="pm-loss-line"/>
-        <polyline points={`${evenX},${zeroY} ${strikeX},5 97,5`} fill="none" className="pm-payout-line"/>
-      </svg>
-      <div className="pm-plot-axis" aria-hidden="true">
-        <span style={{top: (5 / 41 * 100) + "%"}}>{signed(Math.round(credit))}</span>
-        {zeroY > 10 && zeroY < 32 && <span style={{top: (zeroY / 41 * 100) + "%"}}>$0</span>}
-        <span style={{top: (37 / 41 * 100) + "%"}}>{signed(Math.round(lowPnl))}</span>
-      </div></div>
-      <figcaption><span>{money(low, 0)}</span><span>QQQ price at expiration</span><span>{money(high, 0)}</span></figcaption>
+        <div className="pm-plot-surface" role="slider" tabIndex={0} aria-label="QQQ price at expiration"
+          aria-valuemin={low} aria-valuemax={high} aria-valuenow={price}
+          aria-valuetext={money(price) + ", profit / loss " + signed(pnl)}
+          onPointerDown={selectPointer} onPointerMove={selectPointer}
+          onPointerLeave={event => { if (event.pointerType === "mouse") setSelection(null); }}
+          onBlur={() => setSelection(null)} onKeyDown={selectKey}>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            {[6, 28, 50, 72, 94].map(tick => <line key={tick} x1="0" x2="100" y1={tick} y2={tick} className="pm-gridline"/>)}
+            <polygon points={`0,${zeroY} 0,94 ${evenX},${zeroY}`} className="pm-loss-area"/>
+            <polygon points={`${evenX},${zeroY} ${strikeX},6 100,6 100,${zeroY}`} className="pm-gain-area"/>
+            <line x1="0" x2="100" y1={zeroY} y2={zeroY} className="pm-zero"/>
+            <line x1={evenX} x2={evenX} y1="0" y2="100" className="pm-guide"/>
+            <line x1="0" y1="94" x2={evenX} y2={zeroY} className="pm-loss-line"/>
+            <polyline points={`${evenX},${zeroY} ${strikeX},6 100,6`} className="pm-payout-line"/>
+            <line x1={pointX} x2={pointX} y1="0" y2="100" className="pm-crosshair"/>
+          </svg>
+          <span aria-hidden="true" className="pm-point" style={{ left: pointX + "%", top: pointY + "%" }}/>
+        </div>
+        <div className="pm-plot-axis" aria-hidden="true">
+          {axisValues.map(value => <span key={value} style={{ top: y(value) + "%" }}>{signed(value)}</span>)}
+        </div>
+        <div className="pm-plot-prices" aria-hidden="true">
+          {[low, (low + high) / 2, high].map(tick => <span key={tick}>{money(tick, high - low >= 10 ? 0 : 2)}</span>)}
+        </div>
+      </div>
+      <figcaption>QQQ price at expiration</figcaption>
     </figure>
-    <table><thead><tr><th>QQQ move</th><th>Closing price</th><th>Profit / loss</th></tr></thead>
-      <tbody>{levels.map(move => {
-        const endPrice = spot * (1 + move);
-        const pnl = expiryPnl(strike, fill, endPrice);
-        return <tr key={move}><th scope="row">{move === 0 ? "Unchanged" : "−" + Math.round(-move * 100) + "%"}</th>
-          <td>{money(endPrice)}</td><td className={pnl < 0 ? "pm-negative" : "pm-positive"}>{signed(pnl)}</td></tr>;
-      })}</tbody>
-    </table>
-    <p>Max loss at $0 <strong>{money((strike - fill) * 100)}</strong></p>
-  </div>;
+  </section>;
 }
 
 export default function PutMonitor({ vxn }: { vxn?: Vxn | null }) {

@@ -128,25 +128,30 @@
 .pm-field-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin-top: 14px; }
 .pm-inputs .pm-field-grid { margin-top: 0; }
 .pm-reference { justify-content: flex-start; flex-wrap: wrap; gap: 8px; margin-top: 7px; }
-.pm-payoff h3 { margin-bottom: 12px; }
-.pm-payoff figure { padding: 10px 6px 6px; background: var(--canvas); border-radius: 7px; }
-.pm-plot { display: grid; grid-template-columns: minmax(0,1fr) 60px; }
-.pm-plot-axis { position: relative; font: 400 10px/1 var(--mono); color: var(--muted); }
-.pm-plot-axis span { position: absolute; transform: translateY(-50%); }
-.pm-payoff svg { width: 100%; height: clamp(104px,10vw,156px); display: block; overflow: visible; }
+.pm-payoff-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; margin-bottom: 14px; }
+.pm-payoff-reading { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.pm-payoff-reading dt { color: var(--muted); font-size: 11px; }
+.pm-payoff-reading dd { margin-top: 2px; font: 500 clamp(15px,1.3vw,20px)/1.25 var(--mono); }
+.pm-payoff figure { padding: 12px; background: var(--canvas); border-radius: 8px; }
+.pm-plot { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 10px; }
+.pm-plot-surface { position: relative; height: clamp(224px,24vw,340px); min-width: 0; cursor: crosshair; touch-action: pan-y; user-select: none; }
+.pm-plot-surface svg { display: block; width: 100%; height: 100%; }
+.pm-plot-surface:focus-visible { outline-offset: 3px; border-radius: 3px; }
+.pm-plot-axis,.pm-plot-prices,.pm-payoff figcaption { font: 400 10px/1.4 var(--mono); color: var(--muted); }
+.pm-plot-axis { position: relative; display: grid; }
+.pm-plot-axis span { grid-area: 1 / 1; position: relative; align-self: start; transform: translateY(-50%); white-space: nowrap; }
+.pm-plot-prices { display: flex; justify-content: space-between; gap: 3px; }
+.pm-payoff figcaption { margin-top: 4px; text-align: center; }
 .pm-payoff line,.pm-payoff polyline { vector-effect: non-scaling-stroke; fill: none; }
-.pm-payoff .pm-gridline { stroke: var(--line); stroke-width: .7px; stroke-dasharray: 2 4; }
-.pm-payoff .pm-zero { stroke: var(--subtle); stroke-width: .75px; }
-.pm-payoff .pm-guide { stroke: var(--muted); stroke-dasharray: 4 5; stroke-width: .85px; }
-.pm-payoff .pm-payout-line { stroke: var(--purchase); stroke-width: 2px; stroke-linejoin: round; }
-.pm-payoff .pm-loss-line { stroke: var(--sale); stroke-width: 2px; }
+.pm-payoff .pm-gridline { stroke: var(--line); stroke-width: 1px; stroke-dasharray: 2 4; }
+.pm-payoff .pm-zero { stroke: var(--subtle); stroke-width: 1px; }
+.pm-payoff .pm-guide { stroke: var(--line-strong); stroke-dasharray: 4 5; stroke-width: 1px; }
+.pm-payoff .pm-payout-line { stroke: var(--purchase); stroke-width: 2.5px; stroke-linejoin: round; }
+.pm-payoff .pm-loss-line { stroke: var(--sale); stroke-width: 2.5px; }
 .pm-payoff .pm-gain-area { fill: var(--purchase); opacity: .13; }
 .pm-payoff .pm-loss-area { fill: var(--sale); opacity: .08; }
-.pm-payoff figcaption { display: flex; justify-content: space-between; gap: 4px; margin-right: 60px; padding-inline: 2%; font: 400 10px/1.5 var(--mono); color: var(--muted); }
-.pm-payoff table { margin-top: 14px; }
-.pm-payoff tbody th { font: 500 12px/1.45 var(--sans); }
-.pm-payoff p { margin-top: 10px; color: var(--muted); font-size: 12px; }
-.pm-payoff p strong { color: var(--ink); font-weight: 560; }
+.pm-crosshair { stroke: var(--muted); stroke-width: 1px; stroke-dasharray: 3 3; }
+.pm-point { position: absolute; width: 9px; height: 9px; border-radius: 50%; background: var(--ink); border: 2px solid var(--canvas); transform: translate(-50%,-50%); pointer-events: none; }
 .pm-positive { color: var(--purchase); }
 .pm-negative,.pm-error { color: var(--sale); }
 .pm-inputs, .pm-empty { padding: 4px 16px 18px; }

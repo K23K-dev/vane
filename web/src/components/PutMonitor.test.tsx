@@ -29,6 +29,51 @@ describe("QQQ put decisions", () => {
     expect(americanPut(648.570007, 621, 30.050706, 31.392, 0.04247000217, 0.0027242086)).toBeCloseTo(11, 2);
     expect(americanPut(500, 475, 0, 26, 0.04, 0.006)).toBeNull();
   });
+  it("explores expiration prices and contract profit or loss directly on the chart", async () => {
+    install(payload);
+    render(<PutMonitor/>);
+    const chart = await screen.findByRole("slider", { name: "QQQ price at expiration" });
+    expect(screen.queryByRole("columnheader", { name: "QQQ move" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Max loss at \$0/i)).not.toBeInTheDocument();
+    expect(chart).toHaveAttribute("tabindex", "0");
+
+    fireEvent.keyDown(chart, { key: "Home" });
+    const minimum = Number(chart.getAttribute("aria-valuemin"));
+    expect(Number(chart.getAttribute("aria-valuenow"))).toBe(minimum);
+    const loss = expiryPnl(475, 4.9, minimum);
+    expect(loss).toBeLessThan(0);
+    const formattedLoss = Math.abs(loss).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    expect(chart.getAttribute("aria-valuetext")).toMatch(/[-−]\$/);
+    expect(chart.getAttribute("aria-valuetext")).toContain(formattedLoss);
+
+    fireEvent.keyDown(chart, { key: "ArrowRight" });
+    expect(Number(chart.getAttribute("aria-valuenow"))).toBeGreaterThan(minimum);
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    expect(Number(chart.getAttribute("aria-valuenow"))).toBe(minimum);
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(Number(chart.getAttribute("aria-valuenow"))).toBe(Number(chart.getAttribute("aria-valuemax")));
+    expect(chart.getAttribute("aria-valuetext")).toContain("+$490");
+  });
+  it("updates the visible payoff at a hovered price and at a tapped break-even", async () => {
+    install(payload);
+    render(<PutMonitor/>);
+    const chart = await screen.findByRole("slider", { name: "QQQ price at expiration" });
+    const panel = screen.getByRole("region", { name: "Expiration payoff" });
+    const bounds = new DOMRect(30, 0, 600, 250);
+    vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(bounds);
+    const min = Number(chart.getAttribute("aria-valuemin"));
+    const max = Number(chart.getAttribute("aria-valuemax"));
+    const pointerAt = (type: string, price: number) => fireEvent(chart, new MouseEvent(type, {
+      clientX: bounds.left + bounds.width * (price - min) / (max - min), bubbles: true,
+    }));
+
+    pointerAt("pointermove", 450);
+    expect(panel).toHaveTextContent("QQQ at expiration$450.00");
+    expect(panel).toHaveTextContent("Profit / loss−$2,010");
+    pointerAt("pointerdown", 470.1);
+    expect(panel).toHaveTextContent("QQQ at expiration$470.10");
+    expect(panel).toHaveTextContent("Profit / loss$0");
+  });
   it("calculates fills and pins a chosen contract across visits", async () => {
     install(payload);
     const first = render(<PutMonitor vxn={{ value: 22, asOf: "2030-10-16" }}/>);
@@ -46,7 +91,7 @@ describe("QQQ put decisions", () => {
     expect(screen.getByText("5.98% below spot")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("combobox", { name: "Assumed fill" }));
     fireEvent.click(screen.getByRole("option", { name: "Midpoint" }));
-    expect(screen.getByText("$500.00", { selector: "dd" })).toBeInTheDocument();
+    expect(screen.getByText("$500.00", { selector: ".pm-metrics dd" })).toBeInTheDocument();
     expect(screen.getByText("6.00% below spot")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Select $480 put" }));
     expect(screen.queryByRole("region", { name: /calendar|events through expiration/i })).not.toBeInTheDocument();
@@ -304,8 +349,10 @@ describe("QQQ put decisions", () => {
       fireEvent.change(entry.getByLabelText(label), { target: { value } });
     }
     expect(screen.getByRole("alert")).toHaveTextContent("Ask must be at least the bid.");
-    expect(screen.queryByRole("heading", { name: "At expiration" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("slider", { name: "QQQ price at expiration" })).not.toBeInTheDocument();
     fireEvent.change(entry.getByLabelText("Ask per share ($)"), { target: { value: "5.10" } });
-    expect(await screen.findByText("−$2,010")).toBeInTheDocument();
+    const chart = await screen.findByRole("slider", { name: "QQQ price at expiration" });
+    fireEvent.keyDown(chart, { key: "End" });
+    expect(chart.getAttribute("aria-valuetext")).toContain("+$490");
   });
 });
