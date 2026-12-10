@@ -1,9 +1,7 @@
-"""Private serverless API wrapping the normal on-demand dashboard handlers."""
+"""Public dashboard API with a separately authenticated scheduled refresh."""
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hmac
 import os
 from contextlib import asynccontextmanager
@@ -21,33 +19,6 @@ from quantdesk.market_api import market_service
 from quantdesk.models import DiscoverResponse
 
 
-def _authorize(request: Request) -> JSONResponse | None:
-    scheme, _, value = request.headers.get("authorization", "").partition(" ")
-    if request.url.path == "/api/cron/refresh":
-        secret = os.environ.get("CRON_SECRET")
-        if not secret:
-            return JSONResponse({"detail": "Scheduled refresh is not configured."}, status_code=503)
-        if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
-            return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
-        return None
-
-    username, password = os.environ.get("DISCLOSED_USERNAME"), os.environ.get("DISCLOSED_PASSWORD")
-    if not username or not password or ":" in username:
-        return JSONResponse({"detail": "Hosted sign-in is not configured."}, status_code=503)
-    if scheme.lower() == "basic":
-        try:
-            supplied = base64.b64decode(value, validate=True)
-        except (ValueError, binascii.Error):
-            supplied = b""
-        if hmac.compare_digest(supplied, f"{username}:{password}".encode()):
-            return None
-    if request.url.path == "/api/sign-in":
-        headers = {"WWW-Authenticate": 'Basic realm="Disclosed", charset="UTF-8"'}
-    else:
-        headers = {"X-Disclosed-Login": "required"}
-    return JSONResponse({"detail": "Sign in to Disclosed."}, status_code=401, headers=headers)
-
-
 def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -58,11 +29,10 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
                   exception_handlers=dashboard.exception_handlers)
 
     @app.middleware("http")
-    async def private_api(request: Request, call_next):
-        response = _authorize(request)
-        if response is None and request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("sec-fetch-site") == "cross-site":
+    async def response_policy(request: Request, call_next):
+        if request.method not in {"GET", "HEAD", "OPTIONS"} and request.headers.get("sec-fetch-site") == "cross-site":
             response = JSONResponse({"detail": "Cross-site changes are unavailable."}, status_code=403)
-        if response is None:
+        else:
             response = await call_next(request)
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["Vercel-CDN-Cache-Control"] = "no-store"
@@ -74,7 +44,13 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         return RedirectResponse(target, status_code=303)
 
     @app.get("/api/cron/refresh", include_in_schema=False)
-    def cron_refresh() -> JSONResponse:
+    def cron_refresh(request: Request) -> JSONResponse:
+        secret = os.environ.get("CRON_SECRET")
+        if not secret:
+            return JSONResponse({"detail": "Scheduled refresh is not configured."}, status_code=503)
+        scheme, _, value = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
+            return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
         result = cloud_snapshots.refresh_snapshots(dashboard.state.service)
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)

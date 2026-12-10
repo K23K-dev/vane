@@ -11,8 +11,6 @@ from quantdesk import settings, vercel_api
 
 @pytest.fixture
 def hosted(monkeypatch):
-    monkeypatch.setenv("DISCLOSED_USERNAME", "reader")
-    monkeypatch.setenv("DISCLOSED_PASSWORD", "test-only")
     monkeypatch.setenv("CRON_SECRET", "local-cron-test-only")
     inner = FastAPI()
     inner.state.service = object()
@@ -30,51 +28,48 @@ def hosted(monkeypatch):
         yield client
 
 
-def test_authentication_challenge_redirect_and_private_cache(hosted):
+def test_public_dashboard_returns_uncached_data_and_redirects_old_sign_in(hosted):
     plain = hosted.get("/api/health")
-    assert plain.status_code == 401 and plain.headers["x-disclosed-login"] == "required"
+    assert plain.status_code == 200 and plain.json() == {"status": "ok"}
+    assert "x-disclosed-login" not in plain.headers
     assert "www-authenticate" not in plain.headers and plain.headers["cache-control"] == "private, no-store"
-    form = hosted.get("/api/sign-in?view=earnings")
-    assert form.status_code == 401 and form.headers["www-authenticate"].startswith('Basic realm="Disclosed"')
-    user = ("reader", "test-only")
-    signed = hosted.get("/api/sign-in?view=earnings", auth=user, follow_redirects=False)
+    assert plain.headers["vercel-cdn-cache-control"] == "no-store"
+    signed = hosted.get("/api/sign-in?view=earnings", follow_redirects=False)
     assert signed.status_code == 303 and signed.headers["location"] == "/?view=earnings"
-    invalid_view = hosted.get("/api/sign-in?view=https://example.com", auth=user, follow_redirects=False)
+    assert "www-authenticate" not in signed.headers
+    invalid_view = hosted.get("/api/sign-in?view=https://example.com", follow_redirects=False)
     assert invalid_view.headers["location"] == "/"
-    live = hosted.get("/api/health", auth=user)
-    assert live.status_code == 200 and live.json() == {"status": "ok"}
-    assert live.headers["vercel-cdn-cache-control"] == "no-store"
-    assert hosted.get("/api/health", auth=("reader", "wrong")).status_code == 401
-    assert hosted.get("/api/health", headers={"Authorization": "Basic !!!"}).status_code == 401
 
 
-def test_missing_credentials_fail_closed_and_browser_writes_stay_same_origin(hosted, monkeypatch):
-    user = ("reader", "test-only")
-    assert hosted.post("/api/puts/QQQ/import", auth=user).status_code == 200
-    assert hosted.post("/api/puts/QQQ/import", auth=user, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
-    monkeypatch.delenv("DISCLOSED_PASSWORD")
-    response = hosted.get("/api/health", auth=user)
-    assert response.status_code == 503 and "x-disclosed-login" not in response.headers
+def test_public_csv_import_stays_same_origin_and_uncached(hosted):
+    response = hosted.post("/api/puts/QQQ/import")
+    assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
+    assert hosted.post("/api/puts/QQQ/import", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
 
 
-def test_cron_and_personal_credentials_are_independent(hosted, monkeypatch):
+def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):
     runs = []
     def refresh(service):
         runs.append(service)
         return {"status": "complete", "sections": {}}
     monkeypatch.setattr(vercel_api.cloud_snapshots, "refresh_snapshots", refresh)
-    assert hosted.get("/api/cron/refresh", auth=("reader", "test-only")).status_code == 401
+    assert hosted.get("/api/cron/refresh", headers={"Authorization": "Bearer wrong"}).status_code == 401
     denial = hosted.get("/api/cron/refresh")
     assert denial.status_code == 401 and "x-disclosed-login" not in denial.headers
+    assert hosted.get("/api/cron/refresh/").status_code in {401, 404}
+    mounted = FastAPI()
+    mounted.mount("/dashboard", hosted.app)
+    with TestClient(mounted) as client:
+        assert client.get("/dashboard/api/cron/refresh").status_code == 401
     assert not runs
     secret = {"Authorization": "Bearer local-cron-test-only"}
-    assert hosted.get("/api/health", headers=secret).status_code == 401
     assert hosted.get("/api/cron/refresh", headers=secret).status_code == 200 and len(runs) == 1
     monkeypatch.delenv("CRON_SECRET")
     assert hosted.get("/api/cron/refresh", headers=secret).status_code == 503
+    assert hosted.get("/api/health").status_code == 200 and len(runs) == 1
 
 
-def test_protected_snapshot_read_and_live_fallback(hosted, monkeypatch):
+def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
     stamp = datetime.now(UTC)
     saved = {"events": [], "fetched_at": stamp, "end_date": stamp.date(), "warnings": []}
     reads = []
@@ -84,13 +79,11 @@ def test_protected_snapshot_read_and_live_fallback(hosted, monkeypatch):
     monkeypatch.setattr(vercel_api.cloud_snapshots, "read_snapshot", read)
     monkeypatch.setattr(vercel_api, "economic_calendar", lambda: {"events": [], "fetched_at": stamp,
                                                                 "warnings": ["test fallback"]})
-    assert hosted.get("/api/earnings").status_code == 401 and not reads
-    user = ("reader", "test-only")
-    earnings = hosted.get("/api/earnings", auth=user)
+    earnings = hosted.get("/api/earnings")
     assert earnings.status_code == 200 and earnings.json()["end_date"] == stamp.date().isoformat()
-    assert hosted.get("/api/calendar", auth=user).json()["warnings"] == ["test fallback"]
-    assert hosted.get("/api/discover?side=other", auth=user).status_code == 422
-    assert hosted.get("/api/discover?limit=99", auth=user).status_code == 422
+    assert hosted.get("/api/calendar").json()["warnings"] == ["test fallback"]
+    assert hosted.get("/api/discover?side=other").status_code == 422
+    assert hosted.get("/api/discover?limit=99").status_code == 422
     assert reads == [("earnings", {}), ("calendar", {})]
 
 

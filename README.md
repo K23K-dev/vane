@@ -46,11 +46,11 @@ Prerequisites are [uv](https://docs.astral.sh/uv/), Node.js 20.19+ or 22.12+ wit
 
 ## Hosted dashboard
 
-[Disclosed](https://disclosed.k23k.dev) runs in the `disclosed` project on Vercel Hobby. Vercel serves the React build and runs the Python API on demand. The API requires a dashboard login. Store `DISCLOSED_USERNAME`, `DISCLOSED_PASSWORD`, `CRON_SECRET`, and `SEC_USER_AGENT` in the project's Production environment. To enable the optional options feed, add its free-plan `OPC_API_KEY` there as well. Redeploy after changing environment variables.
+[Disclosed](https://disclosed.k23k.dev) is public. Vercel Hobby serves the React build and runs the Python API on demand. The scheduled refresh uses `CRON_SECRET`. Set it and `SEC_USER_AGENT` in the project's Production environment. To enable the optional options feed, add its free-plan `OPC_API_KEY` there as well. Redeploy after changing environment variables.
 
 The weekday refresh starts in the 23:00–23:59 UTC window, after the US market closes. It writes market data, earnings, economic events, and SEC filings to the project's private Blob store. QQQ option chains load on demand. CSV uploads apply to the current visitor. The hosted schedule runs independently of the Windows task. [Vercel Hobby cron timing](https://vercel.com/docs/cron-jobs/usage-and-pricing)
 
-For future releases, run `npx vercel link --scope kevin-kous-projects --project disclosed --yes` from this directory, verify the project with `npx vercel project inspect`, and deploy with `npx vercel deploy --prod`. Check the registered schedule with `npx vercel crons list`.
+Pushing to `main` in [the GitHub repository](https://github.com/K23K-dev/disclosed) triggers a production deployment. Check the release in the [Vercel project](https://vercel.com/kevin-kous-projects/disclosed/deployments).
 
 ## Private deployment with Docker
 

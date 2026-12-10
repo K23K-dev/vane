@@ -34,27 +34,9 @@ export interface DiscoverData {
 type UnknownRecord = Record<string, unknown>;
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? "").replace(/\/$/, "");
-const loginViews = new Set(["market", "puts", "earnings", "discover"]);
-let signInPending = false;
 
-export async function requestApi(path: string, init: RequestInit): Promise<Response> {
-  const url = `${API_BASE}${path}`;
-  const response = await fetch(url, init);
-  if (response.status !== 401 || response.headers.get("X-Disclosed-Login") !== "required" || signInPending) {
-    return response;
-  }
-
-  const page = window.location;
-  if (page.pathname.replace(/\/$/, "") === "/api/sign-in" || new URL(url, page.href).origin !== page.origin
-      || (response.url && new URL(response.url).origin !== page.origin)) return response;
-
-  const params = new URLSearchParams(page.search);
-  let view = params.get("view") ?? "market";
-  if (view === "market" && page.hash === "#earnings") view = "earnings";
-  if (params.has("ticker") || !loginViews.has(view)) view = "market";
-  signInPending = true;
-  page.replace(`/api/sign-in?view=${view}`);
-  return response;
+export function requestApi(path: string, init: RequestInit): Promise<Response> {
+  return fetch(`${API_BASE}${path}`, init);
 }
 
 function record(value: unknown): UnknownRecord {
