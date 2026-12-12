@@ -6,8 +6,28 @@ import os
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
+
+
+def atomic_write(path: Path, payload: bytes) -> None:
+    """Publish a complete file in an existing directory or keep its previous contents."""
+    temporary_name = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp", delete=False
+        ) as temporary:
+            temporary_name = temporary.name
+            temporary.write(payload)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.replace(temporary_name, path)
+        temporary_name = None
+    finally:
+        if temporary_name is not None:
+            with suppress(OSError):
+                os.unlink(temporary_name)
 
 
 class DiskCache:
@@ -38,28 +58,13 @@ class DiskCache:
                 if age > max_age_seconds:
                     return None
             return path.read_bytes()
-        except (FileNotFoundError, OSError):
+        except OSError:
             return None
 
     def put_bytes(self, namespace: str, key: str, payload: bytes) -> None:
         path = self._path(namespace, key)
         with self._write_lock:
-            temporary_name: str | None = None
-            try:
-                with tempfile.NamedTemporaryFile(
-                    mode="wb", dir=path.parent, prefix=f".{path.stem}-", delete=False
-                ) as temporary:
-                    temporary.write(payload)
-                    temporary.flush()
-                    os.fsync(temporary.fileno())
-                    temporary_name = temporary.name
-                os.replace(temporary_name, path)
-            finally:
-                if temporary_name:
-                    try:
-                        Path(temporary_name).unlink(missing_ok=True)
-                    except OSError:
-                        pass
+            atomic_write(path, payload)
 
     def get_json(
         self, namespace: str, key: str, *, max_age_seconds: float | None

@@ -5,15 +5,119 @@ import pytest
 
 from quantdesk.cache import DiskCache
 from quantdesk.market import (
+    CBOE_VIX_CSV,
     CBOE_VXN_CSV,
     EASTERN,
+    FEAR_GREED,
+    FEAR_GREED_CSV,
     INDICATORS,
     MarketService,
+    NYFED_EFFR_CSV,
+    SECTORS,
     _equity,
+    _fear_greed,
+    _indicator,
+    _latest_close_check,
     _read_csv,
     _sector,
+    _sector_breadth,
+    _volatility_closes,
     _yahoo_closes,
+    is_current_sentiment,
 )
+
+
+def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rating():
+    payload = (
+        "\ufeffDate,Fear Greed,Rating\n"
+        "2021-01-29,21,extreme fear\n2021-02-01,0,extreme fear\n"
+        "2026-12-11,80,extreme greed\n2026-12-04,24.9999,extreme fear\n"
+        "2026-12-07,25,Fear\n2026-12-08,45,neutral\n2026-12-09,55,greed\n"
+        "2026-12-10,75,extreme greed\n2026-12-11,100,extreme greed\n"
+        "2026-12-11,NaN,neutral\n2026-12-11,101,extreme greed\n2026-12-11,-1,extreme fear\n"
+        "2026-12-11,Infinity,greed\n2026-12-11,50,bad rating\n2026-12-11,50\n"
+        "2026-12-06,50,neutral\n2026-12-14,55,greed\n2026-11-31,32,fear\n"
+    )
+    rows = _fear_greed(payload, date(2026, 12, 11))
+    assert rows == [
+        (date(2021, 2, 1), 0, "extreme fear"),
+        (date(2026, 12, 4), 24.9999, "extreme fear"),
+        (date(2026, 12, 7), 25, "fear"),
+        (date(2026, 12, 8), 45, "neutral"),
+        (date(2026, 12, 9), 55, "greed"),
+        (date(2026, 12, 10), 75, "extreme greed"),
+        (date(2026, 12, 11), 100, "extreme greed"),
+    ]
+    result = _indicator(FEAR_GREED, rows).model_dump(mode="json")
+    assert result["rating"] == "extreme greed" and result["change"] == 25
+    assert result["history"][1] == {"date": "2026-12-04", "value": 24.9999, "rating": "extreme fear"}
+    ordinary = _indicator(_equity("QQQ", "QQQ"), [(date(2026, 12, 11), 500)]).model_dump(mode="json")
+    assert "rating" not in ordinary and "rating" not in ordinary["history"][0]
+
+
+def test_cnn_cache_keeps_latest_score_and_history_through_bad_or_partial_downloads(tmp_path):
+    import os
+    import time
+
+    now = datetime(2026, 12, 11, 19, tzinfo=EASTERN)
+    cache = DiskCache(tmp_path)
+    header = "Date,Fear Greed,Rating\n"
+    payload = header + "2026-12-09,54,neutral\n2026-12-10,26.85,fear\n"
+    requests = []
+
+    def response(request):
+        assert str(request.url) == FEAR_GREED_CSV
+        requests.append(request.url)
+        return httpx.Response(200, text=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        def fetch():
+            return MarketService(cache)._series(FEAR_GREED, client, now)
+
+        initial, warning = fetch()
+        assert warning is None and initial[-1] == (date(2026, 12, 10), 26.85, "fear")
+        assert fetch() == (initial, None) and len(requests) == 1
+        saved = next((tmp_path / "market").glob("*.cache"))
+        aged = time.time() - 3600
+        os.utime(saved, (aged, aged))
+        original = saved.read_bytes()
+        for invalid in ("<html>", header + "2026-12-11,nan,fear\n", header + "2026-12-09,54,neutral\n"):
+            payload = invalid
+            history, warning = fetch()
+            assert history == initial and warning.startswith("CNN Fear & Greed: ")
+            assert saved.read_bytes() == original
+        payload = header + "2026-12-11,24.99,extreme fear\n"
+        assert fetch() == ([*initial, (now.date(), 24.99, "extreme fear")], None)
+        now += timedelta(days=8)
+        history, warning = fetch()
+        assert history == [] and "unavailable" in warning
+
+
+@pytest.mark.parametrize("age,visible", [(1, True), (7, True), (8, False)])
+def test_lagging_sentiment_is_dated_or_omitted_without_blocking_equities(tmp_path, monkeypatch, age, visible):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    day = now.date() - timedelta(days=age)
+    assert is_current_sentiment(day, now.date()) == visible
+    assert not is_current_sentiment(now.date() + timedelta(days=1), now.date())
+    assert not is_current_sentiment(None, now.date())
+
+    def download(info, *_):
+        if info == FEAR_GREED:
+            return [(day, 32.6, "fear")]
+        return [(now.date(), 100.0)]
+
+    service = MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(service, "_download", download)
+    snapshot = service.snapshot(now=now)
+    by_id = {series.id: series for series in snapshot.indicators}
+    assert by_id["spy"].as_of == now.date()
+    assert any(w.startswith("CNN Fear & Greed: ") for w in snapshot.warnings)
+    score = by_id["fear_greed"]
+    assert score.source == "CNN via whit3rabbit" and score.unit == "index"
+    if visible:
+        assert (score.as_of, score.value, score.rating) == (day, 32.6, "fear")
+    else:
+        assert score.value is score.rating is score.as_of is None and not score.history
 
 
 def test_official_sources_supply_precise_daily_closes_and_share_treasury_request(tmp_path):
@@ -22,10 +126,21 @@ def test_official_sources_supply_precise_daily_closes_and_share_treasury_request
 
     def response(request):
         requests.append(request.url)
-        if str(request.url) == CBOE_VXN_CSV:
+        if str(request.url) == CBOE_VIX_CSV:
+            body = ("DATE,OPEN,HIGH,LOW,CLOSE\n12/08/2026,22,23,21,21.83\n"
+                    "12/09/2026,22,23,20,20.73\n12/10/2026,22,23,20,0\n")
+        elif str(request.url) == CBOE_VXN_CSV:
             body = ("DATE,OPEN,HIGH,LOW,CLOSE\n12/08/2026,31,32,30,30.50\n"
                     "12/09/2026,30.74,32.11,28.56,28.87\n12/10/2026,1,2,3,NaN\n"
                     "12/11/2026,1,2,3,22\n12/01/2020,1,2,3,20\n")
+        elif str(request.url).split("?")[0] == NYFED_EFFR_CSV:
+            assert request.url.params["startDate"] == "2000-01-01"
+            assert request.url.params["endDate"] == "2026-12-10"
+            body = ("Effective Date,Rate Type,Rate (%),Target Rate From (%)\n"
+                    "12/11/2026,EFFR,4.20,4.00\n12/10/2026,EFFR,4.14,4.00\n"
+                    "12/09/2026,EFFR,3.89,3.75\n12/09/2026,OBFR,3.8,3.75\n"
+                    "12/08/2026,EFFR,NaN,3.75\n12/07/2026,EFFR,,3.75\n"
+                    "07/03/2000,EFFR,6.50,6.50\n")
         else:
             assert request.url.host == "home.treasury.gov" and request.url.params["type"] == "daily_treasury_yield_curve"
             body = ('Date,"2 Yr","10 Yr"\n12/09/2026,4.78,4.92\n12/08/2026,5.19,5.01\n'
@@ -34,20 +149,37 @@ def test_official_sources_supply_precise_daily_closes_and_share_treasury_request
 
     service = MarketService(DiskCache(tmp_path))
     with httpx.Client(transport=httpx.MockTransport(response)) as client:
-        vxn, ten, spread = [service._published_series(info, client, now) for info in INDICATORS if info.provider == "fred"]
+        sources = [info for info in INDICATORS if info.provider == "fred"]
+        series = {info.id: service._published_series(info, client, now) for info in sources}
+        vxn, ten, spread = series["vxn"], series["treasury10y"], series["yield_curve"]
+        vix, effr = series["vix"], series["effr"]
+        assert vix[0].source_url.endswith("/dashboard/VIX/") and vix[2] is None
+        assert [row[:2] for row in vix[1]] == [(date(2026, 12, 8), 21.83), (date(2026, 12, 9), 20.73)]
+        vix_observations = _indicator(vix[0], vix[1]).model_dump(mode="json")["history"]
+        assert vix_observations[-1] == {"date": "2026-12-09", "value": 20.73, "open": 22, "high": 23, "low": 20}
+        assert effr[0].source == "Federal Reserve Bank of New York" and effr[2] is None
+        assert effr[1] == [(date(2000, 7, 3), 6.5), (date(2026, 12, 9), 3.89), (date(2026, 12, 10), 4.14)]
         assert vxn[0].source_url.endswith("/dashboard/VXN/") and vxn[2] is None
-        assert vxn[1] == [(date(2026, 12, 8), 30.50), (date(2026, 12, 9), 28.87)]
+        assert [row[:2] for row in vxn[1]] == [
+            (date(2020, 12, 1), 20), (date(2026, 12, 8), 30.50), (date(2026, 12, 9), 28.87)
+        ]
+        vxn_observations = _indicator(vxn[0], vxn[1]).model_dump(mode="json")["history"]
+        assert vxn_observations[0] == {"date": "2020-12-01", "value": 20}
+        assert vxn_observations[-1] == {"date": "2026-12-09", "value": 28.87, "open": 30.74, "high": 32.11, "low": 28.56}
         assert ten[0].source == spread[0].source == "U.S. Treasury"
-        assert ten[1] == [(date(2026, 12, 7), 4.89), (date(2026, 12, 8), 5.01), (date(2026, 12, 9), 4.92)]
-        assert spread[1] == [(date(2026, 12, 8), -0.18), (date(2026, 12, 9), 0.14)]
-        assert spread[2] is None and ten[2] is None and len(requests) == 2
+        assert ten[1] == [(date(2020, 12, 1), 3), (date(2026, 12, 7), 4.89),
+                          (date(2026, 12, 8), 5.01), (date(2026, 12, 9), 4.92)]
+        assert spread[1] == [(date(2020, 12, 1), 1), (date(2026, 12, 8), -0.18), (date(2026, 12, 9), 0.14)]
+        assert spread[2] is None and ten[2] is None and len(requests) == 4
         # A restarted process preserves both data and provenance without upstream requests.
         another = MarketService(DiskCache(tmp_path))
-        assert [another._published_series(info, client, now) for info in INDICATORS if info.provider == "fred"] == [vxn, ten, spread]
-        assert len(requests) == 2
+        assert {info.id: another._published_series(info, client, now) for info in sources} == series
+        assert len(requests) == 4
 
 
-@pytest.mark.parametrize("symbol,value", [("VXNCLS", 30.50), ("DGS10", 5.01), ("T10Y2Y", 0.18)])
+@pytest.mark.parametrize("symbol,value", [
+    ("VIXCLS", 21.83), ("VXNCLS", 30.50), ("EFFR", 3.89), ("DGS10", 5.01), ("T10Y2Y", 0.18),
+])
 def test_failed_original_publisher_uses_and_labels_fred(tmp_path, symbol, value):
     now = datetime(2026, 12, 10, 7, tzinfo=UTC)
     service = MarketService(DiskCache(tmp_path))
@@ -56,6 +188,7 @@ def test_failed_original_publisher_uses_and_labels_fred(tmp_path, symbol, value)
     def response(request):
         if request.url.host == "fred.stlouisfed.org":
             assert request.url.params["id"] == symbol
+            assert "cosd" not in request.url.params
             return httpx.Response(200, text=f"observation_date,{symbol}\n2026-12-08,{value}\n")
         return httpx.Response(503)
 
@@ -63,6 +196,41 @@ def test_failed_original_publisher_uses_and_labels_fred(tmp_path, symbol, value)
         source, history, warning = service._published_series(info, client, now)
     assert source.source_url == f"https://fred.stlouisfed.org/series/{symbol}"
     assert history == [(date(2026, 12, 8), value)] and warning is None
+    assert _indicator(source, history).history[0].model_dump(mode="json") == {"date": "2026-12-08", "value": value}
+
+
+def test_volatility_preserves_close_if_no_real_range_is_available():
+    today = date(2026, 12, 10)
+    payload = (
+        "DATE,OPEN,HIGH,LOW,CLOSE\n"
+        "12/01/2026,23,23,23,23\n12/02/2026,NaN,23,21,22\n12/03/2026,22,23,24,22\n"
+        "12/04/2026,21,22,20,23\n12/07/2026,23,22,20,21\n12/08/2026,19,23,20,21\n"
+        "12/09/2026,20,23,0,20\n12/10/2026,19,Inf,12,21\n12/11/2026,19,21,18,20\n"
+    )
+    rows = _volatility_closes(payload, today)
+    assert rows == [(date(2026, 12, day), price) for day, price in zip(
+        [1, 2, 3, 4, 7, 8, 9, 10], [23, 22, 22, 23, 21, 21, 20, 21], strict=True
+    )]
+    assert _volatility_closes("DATE,CLOSE\n12/10/2026,21\n", today) == [(today, 21)]
+
+
+def test_cboe_refreshes_candles_at_close_without_a_second_feed(tmp_path):
+    info = next(item for item in INDICATORS if item.id == "vix")
+    service = MarketService(DiskCache(tmp_path))
+    now = datetime(2026, 12, 10, 16, 14, tzinfo=EASTERN)
+    requests = []
+
+    def response(request):
+        assert str(request.url) == CBOE_VIX_CSV
+        requests.append(request.url)
+        return httpx.Response(200, text="DATE,OPEN,HIGH,LOW,CLOSE\n12/09/2026,19,20,18,19\n12/10/2026,20,22,18,21\n")
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        _, before, _ = service._published_series(info, client, now)
+        assert [row[0] for row in before] == [date(2026, 12, 9)]
+        _, after, _ = service._published_series(info, client, now + timedelta(minutes=1))
+        assert after[-1] == (now.date(), 21, 20, 22, 18)
+        assert len(requests) == 2
 
 
 def test_series_dates_missing_values_and_cape_history():
@@ -81,6 +249,113 @@ def test_series_dates_missing_values_and_cape_history():
     ]
 
 
+@pytest.mark.parametrize("symbol", ["SPY", "QQQ", "XLC"])
+def test_daily_equity_history_uses_explicit_dates_and_rejects_monthly_bars(tmp_path, symbol):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    first = datetime(2018, 6, 19, 9, 30, tzinfo=EASTERN)
+    info = _equity(symbol, symbol)
+    service = MarketService(DiskCache(tmp_path))
+    interval = "1d"
+
+    def response(request):
+        params = request.url.params
+        assert params["interval"] == "1d" and "range" not in params
+        assert int(params["period1"]) <= first.timestamp()
+        if symbol in ("SPY", "QQQ"):
+            assert params["period1"] == "0"
+        assert int(params["period2"]) == int(now.timestamp())
+        return httpx.Response(200, json={"chart": {"result": [{
+            "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": interval},
+            "timestamp": [first.timestamp(), now.timestamp()],
+            "indicators": {"quote": [{"close": [50, 100]}]},
+        }]}})
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        assert service._download(info, client, now) == [(first.date(), 50), (now.date(), 100)]
+        interval = "1mo"
+        with pytest.raises(ValueError, match="interval"):
+            service._download(info, client, now)
+
+
+@pytest.mark.parametrize("symbol", ["SPY", "QQQ", "XLK"])
+def test_yahoo_keeps_valid_ohlc_on_chart_etfs_only_and_reuses_warm_cache(tmp_path, symbol):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    info = _equity(symbol, symbol)
+    cache = DiskCache(tmp_path)
+    requests = []
+    quote = {"close": [100.0, 122.0, 123.0], "open": [99.75, None, 124.5],
+             "high": [102.0, 123.0, 124.0], "low": [95.5, 121.0, 122.0]}
+    timestamps = [datetime(2026, 12, day, 9, 30, tzinfo=EASTERN).timestamp() for day in (9, 10, 11)]
+
+    def response(request):
+        requests.append(request.url)
+        return httpx.Response(200, json={"chart": {"result": [{
+            "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": "1d"},
+            "timestamp": timestamps, "indicators": {"quote": [quote]},
+        }]}})
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        rows, warning = MarketService(cache)._series(info, client, now)
+        assert warning is None
+        assert MarketService(cache)._series(info, client, now) == (rows, None)
+        assert len(requests) == 1
+        indicator = _indicator(info, rows)
+        assert indicator.change_pct == pytest.approx(0.81967)
+        observations = indicator.model_dump(mode="json")["history"]
+        first = {"date": "2026-12-09", "value": 100.0}
+        if symbol in ("SPY", "QQQ"):
+            first.update(open=99.75, high=102, low=95.5)
+        assert observations == [first, {"date": "2026-12-10", "value": 122}, {"date": "2026-12-11", "value": 123}]
+        # Unequal column lengths cannot safely be aligned by date.
+        quote["high"].pop()
+        assert all(len(row) == 2 for row in MarketService(cache)._download(info, client, now))
+
+
+def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    cache = DiskCache(tmp_path)
+    info = _equity("SPY", "SPY")
+    cache.put_json("market", "v2:yahoo:SPY", {
+        "close_check": _latest_close_check(now).isoformat(), "rows": [[now.date().isoformat(), 100.0]]
+    })
+    service = MarketService(cache)
+
+    def offline(*_):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(service, "_download", offline)
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        rows, warning = service._series(info, client, now)
+        assert rows == [(now.date(), 100)] and "saved" in warning
+        history = _yahoo_closes({"chart": {"result": [{
+            "meta": {"symbol": "SPY"}, "timestamp": [now.timestamp()],
+            "indicators": {"quote": [{"close": [100], "open": [98], "high": [101], "low": [97]}]},
+        }]}}, now)
+        monkeypatch.setattr(service, "_download", lambda *_: history)
+        assert service._series(info, client, now) == ([(now.date(), 100, 98, 101, 97)], None)
+        assert MarketService(cache)._series(info, client, now) == (history, None)
+
+
+@pytest.mark.parametrize("overlap", [100, 50])
+def test_backfill_preserves_newer_saved_close_and_requires_matching_price(tmp_path, monkeypatch, overlap):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    service = MarketService(DiskCache(tmp_path))
+    info = _equity("SPY", "S&P 500")
+    saved = [(date(2024, 12, 12), 100), (now.date(), 105)]
+    service.cache.put_json("market", "v1:yahoo:SPY", {
+        "close_check": _latest_close_check(now).isoformat(),
+        "rows": [(day.isoformat(), value) for day, value in saved],
+    })
+    earlier = (date(1993, 1, 29), 44)
+    monkeypatch.setattr(service, "_download", lambda *_: [
+        earlier, (saved[0][0], overlap), (date(2026, 12, 10), 103),
+    ])
+    with httpx.Client() as client:
+        rows, warning = service._series(info, client, now)
+    assert rows == ([earlier] + saved if overlap == 100 else saved)
+    assert "older session" in warning
+
+
 def test_in_progress_candle_is_excluded_until_exchange_close_on_short_session():
     early_close = datetime(2026, 11, 27, 13, tzinfo=EASTERN)
     timestamps = [
@@ -91,12 +366,13 @@ def test_in_progress_candle_is_excluded_until_exchange_close_on_short_session():
             "result": [
                 {
                     "meta": {
+                        "symbol": "QQQ",
                         "currentTradingPeriod": {
                             "regular": {"end": early_close.timestamp()}
                         }
                     },
                     "timestamp": timestamps,
-                    "indicators": {"quote": [{"close": [10, 11]}]},
+                    "indicators": {"quote": [{"close": [10, 11], "open": [None, 10], "high": [11, 12], "low": [9, 9]}]},
                 }
             ]
         }
@@ -105,7 +381,7 @@ def test_in_progress_candle_is_excluded_until_exchange_close_on_short_session():
     assert _yahoo_closes(payload, early_close - timedelta(hours=1)) == prior
     assert _yahoo_closes(payload, early_close + timedelta(minutes=16)) == [
         *prior,
-        (date(2026, 11, 27), 11.0),
+        (date(2026, 11, 27), 11.0, 10, 12, 9),
     ]
 
 
@@ -128,6 +404,46 @@ def test_sector_uses_trading_close_before_month_and_year_boundaries():
     assert sparse.ytd_pct is None
 
 
+def test_breadth_counts_only_complete_50_session_windows_and_excludes_ties():
+    days = [date(2026, 8, 1) + timedelta(days=i) for i in range(130)]
+    days = [day for day in days if day.weekday() < 5]
+    flat = [(day, 100.0) for day in days[:49]]
+    histories = [
+        flat + [(days[49], 101 if index < 5 else 100), (days[50], 102 if index < 7 else 99)]
+        for index in range(len(SECTORS))
+    ]
+    assert _sector_breadth(histories) == [(days[49], 5), (days[50], 7)]
+    assert _sector_breadth(histories[:-1]) == []
+    histories[0].pop()
+    assert _sector_breadth(histories) == [(days[49], 5)]
+    # A skipped close in one ETF cannot silently shift its baseline back a day.
+    histories[1].pop(30)
+    assert _sector_breadth(histories) == []
+
+
+def test_market_cache_supplies_breadth_without_refetching_sector_prices(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    cache = DiskCache(tmp_path)
+    days = [now.date() - timedelta(days=i) for i in reversed(range(90))]
+    rows = [(day.isoformat(), 100.0) for day in days if day.weekday() < 5]
+    for symbol in SECTORS:
+        cache.put_json("market", f"v2:yahoo:{symbol}", {
+            "close_check": _latest_close_check(now).isoformat(),
+            "rows": rows[:-1] if symbol == "XLK" else rows,
+        })
+
+    def download(info, *_):
+        assert info.symbol not in SECTORS
+        return [(now.date(), 1.0)]
+
+    service = MarketService(cache)
+    monkeypatch.setattr(service, "_download", download)
+    result = service.snapshot(now=now)
+    breadth = next(item for item in result.indicators if item.id == "sector_breadth")
+    assert breadth.value == 0 and breadth.as_of == date(2026, 12, 10)
+    assert any("Sector breadth" in w and "2026-12-10" in w for w in result.warnings)
+
+
 def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
     tmp_path, monkeypatch
 ):
@@ -139,7 +455,7 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
         fetched.append(info.id)
         if info.id == "cape":
             raise httpx.ConnectError("unavailable")
-        return [(today - timedelta(days=1), 10), (today, 12)]
+        return [(today - timedelta(days=i), 10) for i in range(50, 0, -1)] + [(today, 12)]
 
     monkeypatch.setattr(service, "_download", download)
     result = service.snapshot()
@@ -147,11 +463,16 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
     readings = {indicator.id: indicator for indicator in result.indicators}
     assert readings["cape"].value is None
     assert readings["vxn"].change == 2
+    assert readings["effr"].unit == "percent" and readings["vix"].unit == "index"
+    breadth = readings["sector_breadth"]
+    assert breadth.unit == "count" and breadth.value == len(SECTORS)
+    assert breadth.change == 11 and breadth.change_pct is None
+    assert [(p.date, p.value) for p in breadth.history] == [(today - timedelta(days=1), 0), (today, 11)]
     assert result.sectors[0].day_pct == 20.0
     assert len(result.warnings) == 1
     assert "Shiller" in result.warnings[0]
     assert service.snapshot() is result
-    assert len(fetched) == 17
+    assert len(fetched) == len(INDICATORS) - 1 + len(SECTORS) and "sector_breadth" not in fetched
 
 
 def test_bounded_stale_fallback_after_source_error(tmp_path, monkeypatch):

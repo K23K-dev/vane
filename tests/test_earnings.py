@@ -14,6 +14,12 @@ START = NOW.date()
 END = START + timedelta(days=29)
 
 
+@pytest.fixture(autouse=True)
+def no_external_index_requests(monkeypatch):
+    # These mocks count only calendar downloads. The index feeds have their own tests.
+    monkeypatch.setattr(earnings, "_constituents", lambda client, url, count: None)
+
+
 def row(symbol="ORCL", day="2026-12-10", **changes):
     return {"symbol": symbol, "company": f"{symbol} Corp", "reportDate": day, "status": "upcoming",
             "reportTime": "AMC", "webUrl": f"https://earningsnxt.ai/ticker/{symbol}/earnings/Q2-2027", **changes}
@@ -58,6 +64,20 @@ def test_window_estimates_use_only_an_independently_reported_date(monkeypatch):
     monkeypatch.setattr(earnings, "_quotes", lambda names: dict.fromkeys(names, metadata))
     verified, _ = earnings._verify(items, START, END)
     assert [(v.symbol, v.date, v.status) for v in verified] == [("IN", date(2026, 12, 15), "Estimated")]
+
+
+def test_partial_quote_batch_keeps_unverified_dates_and_original_events(monkeypatch):
+    batches = []
+    def fetch(symbols):
+        batches.append(symbols)
+        return {} if len(symbols) == 1 else dict.fromkeys(symbols, quote())
+    monkeypatch.setattr(earnings, "_quotes", fetch)
+    items = earnings._events(calendar([row(f"T{i:03}") for i in range(101)]), START, END)
+    checked, incomplete = earnings._verify(items, START, END)
+    assert incomplete and sorted(map(len, batches)) == [1, 100]
+    assert checked[0].status == "Confirmed" and checked[0].date == date(2026, 12, 14)
+    assert checked[-1].status == "Estimated" and checked[-1].date == START
+    assert all(e.date == START and e.status == "Estimated" for e in items)
 
 
 def test_daily_cache_then_stale_after_upstream_failure(tmp_path, monkeypatch):
@@ -143,21 +163,24 @@ def test_refreshes_previous_cache_schema_and_retains_legacy_fallback(tmp_path, m
     cache = DiskCache(tmp_path)
     old = earnings.EarningsCalendar(events=earnings._events(calendar([row()]), START, END), fetched_at=NOW, end_date=END)
     cache.put_json("earnings-calendar", earnings.PREVIOUS_CACHE_KEY,
-                   old.model_dump(mode="json", exclude={"events": {"__all__": {"exchange"}}}))
+                   old.model_dump(mode="json", exclude_none=True))
     service = earnings.EarningsService(cache)
     calls = []
     def fetch(request):
         calls.append(request)
         if len(calls) == 1:
             return httpx.Response(503)
-        return httpx.Response(200, json=calendar([row()]))
-    monkeypatch.setattr(earnings, "_quotes", lambda names: {"ORCL": quote(exchange="NYQ")})
+        return httpx.Response(200, json=calendar([row(day="2026-12-14", estimates={"consensusEps": 1.88})]))
+    monkeypatch.setattr(earnings, "_quotes", lambda names: {
+        "ORCL": quote(exchange="NYQ", marketCap=500_000_000_000, currency="USD")})
     with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
         stale = service.upcoming(client, NOW + timedelta(minutes=1))
         assert len(calls) == 1 and stale.warnings and stale.events[0].exchange is None
+        assert stale.events[0].market_cap is None and stale.events[0].expected_eps is None
         assert stale.events[0].source_url == old.events[0].source_url and stale.fetched_at == NOW
         current = service.upcoming(client, NOW + timedelta(minutes=7))
         assert not current.warnings and current.events[0].exchange == "NYSE"
+        assert current.events[0].market_cap == 500_000_000_000 and current.events[0].expected_eps == 1.88
         assert current.events[0].source_url == "https://finance.yahoo.com/quote/ORCL/"
         assert earnings.EarningsService(cache).upcoming(client, NOW + timedelta(minutes=10)) == current
         assert len(calls) == 2

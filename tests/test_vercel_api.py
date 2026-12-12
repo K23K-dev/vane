@@ -18,8 +18,8 @@ def hosted(monkeypatch):
     def health():
         return {"status": "ok"}
 
-    @inner.post("/api/puts/QQQ/import")
-    def import_csv():
+    @inner.post("/api/test-write")
+    def test_write():
         return {"status": "ok"}
 
     app = vercel_api.create_hosted_app(inner)
@@ -41,10 +41,10 @@ def test_public_dashboard_returns_uncached_data_and_redirects_old_sign_in(hosted
     assert hosted.get("/api/sign-in?view=discover", follow_redirects=False).headers["location"] == "/"
 
 
-def test_public_csv_import_stays_same_origin_and_uncached(hosted):
-    response = hosted.post("/api/puts/QQQ/import")
+def test_hosted_writes_stay_same_origin_and_uncached(hosted):
+    response = hosted.post("/api/test-write")
     assert response.status_code == 200 and response.headers["cache-control"] == "private, no-store"
-    assert hosted.post("/api/puts/QQQ/import", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert hosted.post("/api/test-write", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
 
 
 def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):

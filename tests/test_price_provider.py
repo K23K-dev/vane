@@ -1,11 +1,25 @@
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pandas as pd
 
 from quantdesk.cache import DiskCache
 from quantdesk.prices.yahoo import YahooPriceProvider
+
+
+def test_yahoo_download_uses_either_max_or_explicit_dates(monkeypatch) -> None:
+    instrument = SimpleNamespace(history=lambda **kwargs: kwargs)
+    monkeypatch.setattr("quantdesk.prices.yahoo.yf.Ticker", lambda _: instrument)
+
+    full = YahooPriceProvider._download("EXMP", "max")
+    assert full["period"] == "max" and "start" not in full and "end" not in full
+
+    bounded = YahooPriceProvider._download("EXMP", "3y")
+    assert "period" not in bounded
+    assert bounded["start"] == YahooPriceProvider._range_start("3y").isoformat()
+    assert bounded["end"] == (date.today() + timedelta(days=1)).isoformat()
 
 
 def test_yahoo_provider_returns_and_caches_only_sessions_in_range(

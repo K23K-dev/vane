@@ -116,16 +116,13 @@ class YahooPriceProvider:
             "timeout": 20,
             "raise_errors": True,
         }
-        if chart_range == "max":
-            return instrument.history(period="max", **common)
-
-        today = date.today()
         range_start = YahooPriceProvider._range_start(chart_range)
         if range_start is None:
-            raise ValueError("A finite chart range is required for a start-date query")
+            return instrument.history(period="max", **common)
+
         return instrument.history(
             start=range_start.isoformat(),
-            end=(today + timedelta(days=1)).isoformat(),
+            end=(date.today() + timedelta(days=1)).isoformat(),
             **common,
         )
 

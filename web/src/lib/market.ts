@@ -1,11 +1,19 @@
-import { fetchJson } from "./api";
+import { formatDate } from "./format";
 
-export type Observation = { date: string; value: number };
+export type Observation = {
+  date: string;
+  value: number;
+  rating?: string;
+  open?: number;
+  high?: number;
+  low?: number;
+};
 export type Indicator = {
   id: string;
   label: string;
-  unit: "usd" | "index" | "percent" | "multiple";
+  unit: "usd" | "index" | "percent" | "multiple" | "count";
   value: number | null;
+  rating?: string;
   as_of: string | null;
   change: number | null;
   change_pct: number | null;
@@ -20,21 +28,33 @@ export type Sector = {
 };
 export type MarketSnapshot = { as_of: string; indicators: Indicator[]; sectors: Sector[]; warnings: string[] };
 
-export async function getMarket(signal: AbortSignal): Promise<MarketSnapshot> {
-  return await fetchJson("/api/market", signal) as MarketSnapshot;
+export function sentimentLabel(rating?: string) {
+  return rating ? rating.charAt(0).toUpperCase() + rating.slice(1) : "—";
 }
+
 export function signedPct(value: number | null | undefined): string {
   if (value == null) return "—";
   return (value > 0 ? "+" : "") + value.toFixed(2) + "%";
 }
+
+export function changeLabel(series: Indicator) {
+  const n = series.change;
+  if (n == null) return "—";
+  const sign = n > 0 ? "+" : "";
+  if (series.unit === "count") return sign + n + (Math.abs(n) === 1 ? " sector" : " sectors");
+  if (series.unit === "percent") return sign + Math.round(n * 100) + " bp";
+  if (series.unit === "usd") return signedPct(series.change_pct);
+  return sign + n.toFixed(2) + (series.unit === "multiple" ? "×" : " pts");
+}
+
 export function observationDate(date: string | null, monthly = false): string {
   if (!date) return "Date unavailable";
-  return new Date(date.slice(0, 10) + "T12:00:00Z").toLocaleDateString("en-US", {
-    year: "numeric", month: "short", day: monthly ? undefined : "numeric", timeZone: "UTC",
-  });
+  if (!monthly) return formatDate(date);
+  return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", timeZone: "UTC" });
 }
 export function level(value: number | null, unit: Indicator["unit"]): string {
   if (value == null) return "—";
+  if (unit === "count") return value + "/11";
   const digits = value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   return (unit === "usd" ? "$" : "") + digits + (unit === "percent" ? "%" : unit === "multiple" ? "×" : "");
 }

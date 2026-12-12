@@ -1,36 +1,36 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { CalendarDays, ChartCandlestick, Layers3, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { CalendarDays, ChartCandlestick, Layers3, PanelTopClose, PanelTopOpen } from "lucide-react";
 import EarningsCalendar, { type SavedEarnings } from "./components/EarningsCalendar";
 import MarketOverview from "./components/MarketOverview";
-import PutMonitor from "./components/PutMonitor";
-import { getMarket, type MarketSnapshot } from "./lib/market";
+import OptionsMonitor from "./components/OptionsMonitor";
+import { fetchJson } from "./lib/api";
+import type { MarketSnapshot } from "./lib/market";
+import type { OptionSide } from "./lib/options";
 import { pollVisible } from "./lib/refresh";
 
 const views = [
   { id: "market", label: "Market", icon: ChartCandlestick },
-  { id: "puts", label: "Put monitor", icon: Layers3 },
+  { id: "options", label: "Options", icon: Layers3 },
   { id: "earnings", label: "Earnings", icon: CalendarDays },
 ] as const;
 type AppView = typeof views[number]["id"];
 
-function viewUrl(view: AppView) {
+function viewUrl(view: AppView, side?: OptionSide) {
+  if (view === "options" && side === "call") return "/?view=options&strategy=covered-call";
   return view === "market" ? "/" : "/?view=" + view;
 }
 
-function BrandMark() {
-  return (
-    <span className="brand-mark" aria-hidden="true">
-      <i /><i /><i /><i />
-    </span>
-  );
-}
-
-function readView(): AppView {
+function readLocation(): { view: AppView; side?: OptionSide; replace?: string } {
   const params = new URLSearchParams(window.location.search);
-  if (params.has("ticker")) return "market";
-  const view = params.get("view");
-  if ((!view || view === "market") && window.location.hash === "#earnings") return "earnings";
-  return views.find(item => item.id === view)?.id ?? "market";
+  const requested = params.get("view");
+  if (requested === "puts" && !params.has("ticker")) return { view: "options", replace: viewUrl("options") };
+  const view = views.find(item => item.id === requested)?.id;
+  if (params.has("ticker") || (requested && !view)) return { view: "market", replace: "/" };
+  if (view === "options") return { view, side: params.get("strategy") === "covered-call" ? "call" : "put" };
+  if (window.location.hash === "#earnings") {
+    return { view: "earnings", replace: viewUrl("earnings") };
+  }
+  return { view: view ?? "market" };
 }
 
 function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -46,7 +46,7 @@ function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: ()
 }
 
 export default function App() {
-  const [view, setView] = useState<AppView>(readView);
+  const [{ view, side = "put" }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem("disclosed.compact-nav") === "true"; } catch { return false; }
   });
@@ -55,14 +55,14 @@ export default function App() {
   const [marketBusy, setMarketBusy] = useState(false);
   const [marketRevision, setMarketRevision] = useState(0);
   const [lastEarnings, setLastEarnings] = useState<SavedEarnings | null>(null);
-  const marketActive = view === "market" || view === "puts";
+  const marketActive = view === "market" || view === "options";
   useEffect(() => {
     if (!marketActive) return;
     return pollVisible(async (signal) => {
       setMarketBusy(true);
       setMarketError("");
       try {
-        const next = await getMarket(signal);
+        const next = await fetchJson<MarketSnapshot>("/api/market", signal);
         if (!signal.aborted) setMarket(next);
       } catch (reason) {
         if (!signal.aborted) setMarketError(reason instanceof Error ? reason.message : "Market data unavailable.");
@@ -72,67 +72,65 @@ export default function App() {
     });
   }, [marketActive, marketRevision]);
   const vxn = market?.indicators.find(indicator => indicator.id === "vxn");
+  const vix = market?.indicators.find(indicator => indicator.id === "vix");
 
   useEffect(() => {
     function syncFromLocation() {
-      const params = new URLSearchParams(window.location.search);
-      const requested = params.get("view");
-      if (params.has("ticker") || (requested && !views.some(item => item.id === requested))) {
-        window.history.replaceState(window.history.state, "", "/");
-      } else if (readView() === "earnings" && window.location.hash === "#earnings") {
-        window.history.replaceState(window.history.state, "", viewUrl("earnings"));
-      }
-      setView(readView());
+      const { view, side, replace } = readLocation();
+      if (replace) window.history.replaceState(window.history.state, "", replace);
+      setPage({ view, side });
     }
     syncFromLocation();
     window.addEventListener("popstate", syncFromLocation);
     return () => window.removeEventListener("popstate", syncFromLocation);
   }, []);
 
-  function openView(nextView: AppView) {
-    if (view === nextView) return;
-    window.history.pushState({}, "", viewUrl(nextView));
-    setView(nextView);
+  function openView(nextView: AppView, nextSide?: OptionSide) {
+    if (view === nextView && (!nextSide || side === nextSide)) return;
+    window.history.pushState({}, "", viewUrl(nextView, nextSide));
+    setPage({ view: nextView, side: nextSide });
     document.documentElement.scrollTop = 0;
   }
 
   return (
     <div className={"app-shell" + (compact ? " compact-nav" : "")}>
       <header className="site-header">
-        <a
-          className="wordmark"
-          href="/"
-          aria-label="Disclosed — open Market overview"
-          onClick={(event) => handleClientNavigation(event, () => openView("market"))}
-        >
-          <BrandMark />
-          <strong>Disclosed</strong>
-        </a>
+        <div className="site-bar">
+          <a
+            className="wordmark"
+            href="/"
+            aria-label="Disclosed — open Market overview"
+            onClick={(event) => handleClientNavigation(event, () => openView("market"))}
+          >
+            <img src="/favicon.svg" alt="" width="32" height="32"/>
+            <strong>Disclosed</strong>
+          </a>
 
-        <nav className="global-nav" aria-label="Primary navigation">
-          {views.map(({ id, label, icon: Icon }) => (
-            <a key={id} href={viewUrl(id)} aria-current={view === id ? "page" : undefined}
-              onClick={event => handleClientNavigation(event, () => openView(id))} aria-label={label} title={label}>
-              <Icon aria-hidden="true"/><span>{label}</span>
-            </a>
-          ))}
-        </nav>
-        <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
-          title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
-            setCompact(!compact);
-            try { localStorage.setItem("disclosed.compact-nav", String(!compact)); } catch { /* This session can still collapse the sidebar. */ }
-          }}>
-          {compact ? <PanelLeftOpen aria-hidden="true"/> : <PanelLeftClose aria-hidden="true"/>}
-          <span>Collapse sidebar</span>
-        </button>
+          <nav className="global-nav" aria-label="Primary navigation">
+            {views.map(({ id, label, icon: Icon }) => (
+              <a key={id} href={viewUrl(id)} aria-current={view === id ? "page" : undefined}
+                onClick={event => handleClientNavigation(event, () => openView(id))} aria-label={label} title={label}>
+                <Icon aria-hidden="true"/><span>{label}</span>
+              </a>
+            ))}
+          </nav>
+          <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
+            title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
+              setCompact(!compact);
+              try { localStorage.setItem("disclosed.compact-nav", String(!compact)); } catch { /* Storage is optional. */ }
+            }}>
+            {compact ? <PanelTopOpen aria-hidden="true"/> : <PanelTopClose aria-hidden="true"/>}
+          </button>
+        </div>
       </header>
 
       {view === "market" && (
-        <MarketOverview data={market} loading={marketBusy} error={marketError}
+        <MarketOverview data={market} loading={marketBusy} error={marketError} revision={marketRevision}
           onRefresh={() => setMarketRevision(value => value + 1)} />
       )}
-      {view === "puts" && (
-        <PutMonitor vxn={vxn?.value != null && vxn.as_of ? { value: vxn.value, asOf: vxn.as_of } : null} />
+      {view === "options" && (
+        <OptionsMonitor side={side} onStrategy={next => openView("options", next)}
+          vxn={vxn?.as_of ? vxn.value : null} vix={vix?.as_of ? vix.value : null} />
       )}
 
       {view === "earnings" && <EarningsCalendar saved={lastEarnings} onUpdate={setLastEarnings} />}

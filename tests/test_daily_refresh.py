@@ -1,10 +1,58 @@
 import asyncio
+import os
+import tempfile
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
 from quantdesk import daily_refresh
+from quantdesk.cache import DiskCache
+
+
+@pytest.mark.parametrize("failure", ["write", "fsync", "replace"])
+def test_failed_cache_write_keeps_previous_file_and_removes_temporary(tmp_path, monkeypatch, failure):
+    cache = DiskCache(tmp_path)
+    cache.put_bytes("prices", "QQQ", b"previous value")
+    directory = tmp_path / "prices"
+    [original] = directory.iterdir()
+
+    def fail(*args):
+        raise OSError(failure)
+
+    if failure == "write":
+        create = tempfile.NamedTemporaryFile
+
+        def broken_file(**kwargs):
+            temporary = create(**kwargs)
+            temporary.write(b"partial contents")
+            temporary.write = fail
+            return temporary
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", broken_file)
+    else:
+        monkeypatch.setattr(os, failure, fail)
+
+    with pytest.raises(OSError, match=failure):
+        cache.put_bytes("prices", "QQQ", b"new value")
+    assert list(directory.iterdir()) == [original]
+    assert cache.get_bytes("prices", "QQQ", max_age_seconds=None) == b"previous value"
+
+
+def test_status_write_preserves_format_and_survives_failed_sync(tmp_path, monkeypatch):
+    path = tmp_path / "cache" / "daily-refresh.json"
+    daily_refresh._write_status(path, {"day": datetime(2026, 12, 10).date()})
+    expected = os.linesep.join(["{", '  "day": "2026-12-10"', "}"]).encode()
+    assert path.read_bytes() == expected
+
+    def fail_sync(fd):
+        raise OSError("sync failed")
+
+    monkeypatch.setattr(os, "fsync", fail_sync)
+    with pytest.raises(OSError, match="sync failed"):
+        daily_refresh._write_status(path, {"day": "changed"})
+    assert path.read_bytes() == expected
+    assert list(path.parent.iterdir()) == [path]
 
 
 @pytest.mark.parametrize(("now", "expected"), [
@@ -115,6 +163,28 @@ def test_earnings_status_distinguishes_valid_empty_calendar_from_outage(monkeypa
     assert status["events"] == 0 and status["warnings"] == warnings
 
 
+def test_sentiment_outage_is_reported_without_retrying_healthy_market_feeds(monkeypatch):
+    spy = SimpleNamespace(id="spy", value=550)
+    sentiment = SimpleNamespace(id="fear_greed", value=None)
+    sector = SimpleNamespace(ticker="XLK", as_of="2026-12-10", day_pct=.5)
+    market = SimpleNamespace(indicators=[spy, sentiment], sectors=[sector],
+                             warnings=["CNN Fear & Greed: data unavailable from CNN."])
+    monkeypatch.setattr(daily_refresh, "market_service", lambda: SimpleNamespace(snapshot=lambda: market))
+    status = daily_refresh._market()
+    assert status["ok"] and status["indicators"] == 1 and status["warnings"] == market.warnings
+    sentiment.value = 0
+    market.warnings = ["CNN Fear & Greed: source returned an older session."]
+    assert daily_refresh._market()["ok"] and daily_refresh._market()["indicators"] == 2
+    market.warnings.append("VXN: data unavailable.")
+    assert not daily_refresh._market()["ok"]
+    market.warnings.clear()
+    spy.value = None
+    assert not daily_refresh._market()["ok"]
+    spy.value = 550
+    sector.day_pct = None
+    assert not daily_refresh._market()["ok"]
+
+
 @pytest.mark.parametrize(("setup", "fallback", "issue", "ok"), [
     (True, False, None, True),
     (False, False, None, True),
@@ -127,7 +197,7 @@ def test_quote_fallbacks_and_provider_health(monkeypatch, setup, fallback, issue
         quote_fallback=fallback, quote_setup_required=setup, quote_issue=issue,
         quote_date=None, quote_as_of=None, expiry=None, source="vendor",
     )
-    monkeypatch.setattr(daily_refresh, "qqq_puts", lambda **_: snapshot)
+    monkeypatch.setattr(daily_refresh, "get_puts", lambda **_: snapshot)
     result = daily_refresh._puts()
     assert result["ok"] is ok
     assert result["vendor_ivs"] == int(not setup)

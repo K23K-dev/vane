@@ -7,19 +7,18 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import suppress
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
-from tempfile import mkstemp
-from zoneinfo import ZoneInfo
 
-from quantdesk.calendar_api import economic_calendar
+from quantdesk.cache import atomic_write
+from quantdesk.calendar_api import EASTERN, economic_calendar
 from quantdesk.earnings_api import earnings_calendar
+from quantdesk.market import FEAR_GREED
 from quantdesk.market_api import market_service
-from quantdesk.put_api import qqq_puts
+from quantdesk.put_api import get_puts
 from quantdesk.settings import Settings
 
-
-EASTERN = ZoneInfo("America/New_York")
 OPTION_TIMES = (time(9, 35), time(15, 55))
 EVENING_TIME = time(18, 30)
 log = logging.getLogger(__name__)
@@ -61,25 +60,19 @@ def _read_status(path: Path) -> dict:
 
 def _write_status(path: Path, status: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as output:
-            json.dump(status, output, indent=2, default=str)
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-    finally:
-        Path(temporary).unlink(missing_ok=True)
+    text = json.dumps(status, indent=2, default=str).replace("\n", os.linesep)
+    atomic_write(path, text.encode("utf-8"))
 
 
 def _market() -> dict:
     snapshot = market_service().snapshot()
     dates = {s.ticker: s.as_of for s in snapshot.sectors if s.day_pct is not None}
-    indicators = sum(s.value is not None for s in snapshot.indicators)
+    required = [s for s in snapshot.indicators if s.id != FEAR_GREED.id]
     return {
         "ok": bool(dates) and len(dates) == len(snapshot.sectors)
-              and indicators == len(snapshot.indicators) and not snapshot.warnings,
-        "indicators": indicators,
+              and bool(required) and all(s.value is not None for s in required)
+              and all(w.startswith(FEAR_GREED.label + ": ") for w in snapshot.warnings),
+        "indicators": sum(s.value is not None for s in snapshot.indicators),
         "sector_closes": dates,
         "warnings": snapshot.warnings,
     }
@@ -104,28 +97,25 @@ def _earnings() -> dict:
 
 
 def _puts() -> dict:
-    snapshot = qqq_puts(expiry=None, refresh=True)
+    snapshot = get_puts(ticker="QQQ", refresh=True)
     quotes = sum(
         row.bid is not None and row.ask is not None and 0 < row.bid <= row.ask
         for row in snapshot.puts
     )
     ivs = sum(row.iv is not None and row.iv > 0 for row in snapshot.puts)
-    fallback = bool(getattr(snapshot, "quote_fallback", False))
-    needs_setup = getattr(snapshot, "quote_setup_required", not quotes)
-    issue = getattr(snapshot, "quote_issue", None)
-    usable = quotes > 0 and ivs > 0 and not fallback and not issue
+    usable = quotes > 0 and ivs > 0 and not snapshot.quote_fallback and not snapshot.quote_issue
     quote_date = snapshot.quote_date
     if quote_date is None and snapshot.quote_as_of:
         quote_date = snapshot.quote_as_of.astimezone(EASTERN).date()
     return {
-        "ok": bool(snapshot.puts) and (needs_setup or usable),
+        "ok": bool(snapshot.puts) and (snapshot.quote_setup_required or usable),
         "expiry": snapshot.expiry,
         "contracts": len(snapshot.puts),
         "quote_date": quote_date,
         "two_sided_quotes": quotes,
         "vendor_ivs": ivs,
-        "fallback": fallback,
-        "quote_setup_required": needs_setup,
+        "fallback": snapshot.quote_fallback,
+        "quote_setup_required": snapshot.quote_setup_required,
         "source": snapshot.source,
     }
 
@@ -197,10 +187,8 @@ async def maintain_hosted_cache(cache_dir: Path, stop: asyncio.Event) -> None:
         delay = max(0, (wake - datetime.now(UTC)).total_seconds())
         if status and attempts < 3:
             delay = min(delay, 15 * 60)
-        try:
+        with suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), timeout=delay)
-        except TimeoutError:
-            pass
 
 
 if __name__ == "__main__":

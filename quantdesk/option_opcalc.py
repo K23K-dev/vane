@@ -1,4 +1,4 @@
-"""Delayed QQQ puts from the Options Profit Calculator single-expiry API."""
+"""Delayed calls and puts from the Options Profit Calculator single-expiry API."""
 
 from __future__ import annotations
 
@@ -7,18 +7,32 @@ import math
 import threading
 import time
 from collections import Counter, deque
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
+from typing import TypeVar
 
 import httpx
 
 from quantdesk.cache import DiskCache
-from quantdesk.put_monitor import EASTERN, MAX_ROWS, PutRow, PutSnapshot, _count, _number, _regular_close
-
+from quantdesk.option_chain import (
+    EASTERN,
+    CallRow,
+    CallSnapshot,
+    PutRow,
+    PutSnapshot,
+    default_expiry,
+    in_strike_range,
+    occ_root,
+    options_close,
+    quote_count,
+    quote_number,
+    sorted_strikes,
+)
 
 SOURCE = "Options Profit Calculator"
 BASE = "https://www.optionsprofitcalculator.com/api/v1/data"
 NAMESPACE = "qqq-opcalc-v1"
 CHAIN_TTL = 30 * 60
+SnapshotT = TypeVar("SnapshotT", PutSnapshot, CallSnapshot)
 _lock = threading.Lock()
 _recent_requests: deque[float] = deque(maxlen=10)
 
@@ -55,20 +69,21 @@ def _request(cache: DiskCache, token: str, key: str, endpoint: str, params: dict
         raise OpCalcError("Options Profit Calculator rejected this request. Check the key and its API restrictions.")
     if response.status_code == 429:
         raise OpCalcError("Options Profit Calculator reached its request limit. Try again after the quota resets.")
+    ticker = params["symbol"]
     if response.status_code != 200:
-        raise OpCalcError("Options Profit Calculator could not return the requested QQQ data.")
+        raise OpCalcError(f"Options Profit Calculator could not return the requested {ticker} data.")
     try:
         envelope = response.json()
     except ValueError:
         raise OpCalcError("Options Profit Calculator returned an unreadable response.") from None
     if (not isinstance(envelope, dict) or envelope.get("success") is not True
-            or not isinstance(envelope.get("data"), dict) or envelope["data"].get("symbol") != "QQQ"):
-        raise OpCalcError("Options Profit Calculator returned an invalid QQQ response.")
+            or not isinstance(envelope.get("data"), dict) or envelope["data"].get("symbol") != ticker):
+        raise OpCalcError(f"Options Profit Calculator returned an invalid {ticker} response.")
     return envelope["data"]
 
 
-def _parse_dates(data: object, now: datetime) -> list[date]:
-    if not isinstance(data, dict) or data.get("symbol") != "QQQ" or not isinstance(data.get("expirations"), list):
+def _parse_dates(data: object, now: datetime, ticker: str = "QQQ") -> list[date]:
+    if not isinstance(data, dict) or data.get("symbol") != ticker or not isinstance(data.get("expirations"), list):
         return []
     dates = set()
     for item in data["expirations"]:
@@ -78,90 +93,126 @@ def _parse_dates(data: object, now: datetime) -> list[date]:
             expiry = date.fromisoformat(item["expiry"])
         except ValueError:
             continue
-        if now < _regular_close(expiry) + timedelta(minutes=15):
+        if now < options_close(expiry, ticker):
             dates.add(expiry)
     return sorted(dates)
 
 
-def _parse_chain(data: dict, expiry: date, now: datetime, dates: list[date]) -> PutSnapshot:
-    if (data.get("symbol") != "QQQ" or data.get("expiry") != expiry.isoformat()
-            or not isinstance(data.get("puts"), list)):
-        raise OpCalcError("Options Profit Calculator returned a mismatched QQQ put chain.")
-    spot = _number(data.get("underlyingPrice"), positive=True)
-    puts = []
+def _matches_chain(data: object, ticker: str, expiry: date) -> bool:
+    return (isinstance(data, dict) and data.get("symbol") == ticker and data.get("expiry") == expiry.isoformat()
+            and any(isinstance(data.get(key), list) for key in ("puts", "calls")))
+
+
+def _parse_chain(
+    data: dict, expiry: date, now: datetime, dates: list[date], ticker: str = "QQQ",
+    snapshot_type: type[SnapshotT] = PutSnapshot,
+) -> SnapshotT:
+    side = snapshot_type.side
+    field = side + "s"
+    if not _matches_chain(data, ticker, expiry) or not isinstance(data.get(field), list):
+        raise OpCalcError(f"Options Profit Calculator returned a mismatched {ticker} {side} chain.")
+    spot = quote_number(data.get("underlyingPrice"), positive=True)
+    prefix = f"{occ_root(ticker)}{expiry:%y%m%d}{side[0].upper()}"
+    row_type = CallRow if side == "call" else PutRow
+    rows = []
     strikes: Counter[float] = Counter()
-    for raw in data["puts"]:
+    for raw in data[field]:
         if not isinstance(raw, dict):
             continue
-        strike = _number(raw.get("strike"), positive=True)
-        if strike is None or strike >= 100000 or (spot and not 0.8 * spot <= strike <= 1.05 * spot):
+        strike = quote_number(raw.get("strike"), positive=True)
+        if strike is None or strike >= 100000 or not in_strike_range(strike, spot, side):
             continue
         scaled = strike * 1000
         if not math.isclose(scaled, round(scaled), abs_tol=0.000001, rel_tol=0):
             continue
-        # This API identifies puts by (underlying, expiry, strike). Ignore ambiguous strikes.
-        symbol = f"QQQ{expiry:%y%m%d}P{round(scaled):08d}"
+        # The API identifies the side by array and generally omits contract metadata.
+        symbol = f"{prefix}{round(scaled):08d}"
         if (raw.get("contractSymbol", symbol) != symbol or raw.get("multiplier", 100) != 100
-                or raw.get("currency", "USD") != "USD"):
+                or raw.get("currency", "USD") != "USD" or raw.get("contractSize", "REGULAR") != "REGULAR"
+                or any(str(raw[k]).lower() not in (side, side[0]) for k in ("type", "optionType") if k in raw)):
             continue
         strikes[strike] += 1
-        bid = _number(raw.get("bid"))
-        ask = _number(raw.get("ask"), positive=True)
+        bid = quote_number(raw.get("bid"))
+        ask = quote_number(raw.get("ask"), positive=True)
         if bid is not None and ask is not None and bid > ask:
             continue
         if bid is None and ask is None:
             continue
-        iv_pct = _number(raw.get("iv"), positive=True)
-        puts.append(PutRow(symbol=symbol, strike=strike, bid=bid, ask=ask,
-                           iv=iv_pct / 100 if iv_pct is not None else None,
-                           last_price=_number(raw.get("last"), positive=True),
-                           volume=_count(raw.get("volume")), open_interest=_count(raw.get("openInterest"))))
-    puts = sorted((row for row in puts if strikes[row.strike] == 1), key=lambda row: row.strike)
-    if not any(row.bid and row.ask for row in puts):
-        raise OpCalcError("Options Profit Calculator returned no two-sided QQQ quotes in the selected strike range.")
-    if len(puts) > MAX_ROWS:
-        puts = [puts[round(i * (len(puts) - 1) / (MAX_ROWS - 1))] for i in range(MAX_ROWS)]
+        iv_pct = quote_number(raw.get("iv"), positive=True)
+        rows.append(row_type(
+            symbol=symbol, strike=strike, bid=bid, ask=ask, iv=iv_pct / 100 if iv_pct is not None else None,
+            last_price=quote_number(raw.get("last"), positive=True),
+            volume=quote_count(raw.get("volume")), open_interest=quote_count(raw.get("openInterest")),
+        ))
+    unique = [row for row in rows if strikes[row.strike] == 1]
+    if not any(row.bid and row.ask for row in unique):
+        raise OpCalcError(
+            f"Options Profit Calculator returned no two-sided {ticker} {side} quotes in the selected strike range."
+        )
     # The feed supplies a delayed same-chain spot and mid-derived IV, but no market timestamp.
-    return PutSnapshot(source=SOURCE, fetched_at=now, quote_kind="delayed", spot=spot,
-                       expirations=dates, expiry=expiry, dte=(expiry - now.astimezone(EASTERN).date()).days,
-                       puts=puts)
+    return snapshot_type(
+        ticker=ticker, source=SOURCE, fetched_at=now, quote_kind="delayed", spot=spot,
+        expirations=dates, expiry=expiry, dte=(expiry - now.astimezone(EASTERN).date()).days,
+        **{field: sorted_strikes(unique)},
+    )
 
 
-def load_opcalc_puts(requested: date | None, now: datetime, token: str, cache: DiskCache) -> PutSnapshot:
+def load_opcalc_puts(
+    requested: date | None, now: datetime, token: str, cache: DiskCache, ticker: str = "QQQ",
+) -> PutSnapshot:
+    return _load_chain(requested, now, token, cache, ticker, PutSnapshot)
+
+
+def load_opcalc_calls(
+    requested: date | None, now: datetime, token: str, cache: DiskCache, ticker: str = "QQQ",
+) -> CallSnapshot:
+    return _load_chain(requested, now, token, cache, ticker, CallSnapshot)
+
+
+def _load_chain(
+    requested: date | None, now: datetime, token: str, cache: DiskCache, ticker: str,
+    snapshot_type: type[SnapshotT],
+) -> SnapshotT:
     if not token.strip():
         raise OpCalcError("Options Profit Calculator requires a free API key.")
     key = hashlib.sha256(token.encode()).hexdigest()
+    # Retain existing QQQ entries. All tickers share the original per-key budget.
+    quote_key = key if ticker == "QQQ" else f"{key}:{ticker}"
     today = now.astimezone(EASTERN).date()
     if not _lock.acquire(timeout=5):
         raise OpCalcError("An Options Profit Calculator request is in progress. Try again shortly.")
     try:
-        listing_key = f"{key}:expirations:{today}"
+        listing_key = f"{quote_key}:expirations:{today}"
         listing = cache.get_json(NAMESPACE, listing_key, max_age_seconds=86400)
-        dates = _parse_dates(listing, now)
+        dates = _parse_dates(listing, now, ticker)
         if not dates:
-            listing = _request(cache, token, key, "expirations", {"symbol": "QQQ"})
-            dates = _parse_dates(listing, now)
+            listing = _request(cache, token, key, "expirations", {"symbol": ticker})
+            dates = _parse_dates(listing, now, ticker)
             if not dates:
-                raise OpCalcError("Options Profit Calculator returned no upcoming QQQ expirations.")
+                raise OpCalcError(f"Options Profit Calculator returned no upcoming {ticker} expirations.")
             cache.put_json(NAMESPACE, listing_key, listing)
         if requested and requested not in dates:
-            return PutSnapshot(source=SOURCE, fetched_at=now, expirations=dates,
-                               warnings=["This expiration is unavailable. Select another listed expiration."])
-        expiry = requested or min(dates, key=lambda day: abs((day - today).days - 30))
-        chain_key = f"{key}:chain:{expiry}"
+            return snapshot_type(
+                ticker=ticker, source=SOURCE, fetched_at=now, expirations=dates,
+                warnings=[f"This expiration is unavailable for {ticker}. Select another listed expiration."],
+            )
+        expiry = requested or default_expiry(dates, today)
+        # OPC returns both sides together. Reuse that one request even when one side lacks quotes.
+        chain_key = f"{quote_key}:chain:{expiry}"
         cached = cache.get_json(NAMESPACE, chain_key, max_age_seconds=CHAIN_TTL)
-        if isinstance(cached, dict) and isinstance(cached.get("data"), dict):
+        if isinstance(cached, dict) and _matches_chain(cached.get("data"), ticker, expiry):
             try:
                 fetched = datetime.fromisoformat(cached["fetched_at"])
+            except (TypeError, ValueError, KeyError):
+                pass
+            else:
                 if fetched.tzinfo and 0 <= (now - fetched).total_seconds() <= CHAIN_TTL:
-                    result = _parse_chain(cached["data"], expiry, fetched, dates)
+                    result = _parse_chain(cached["data"], expiry, fetched, dates, ticker, snapshot_type)
                     result.dte = (expiry - today).days
                     return result
-            except (TypeError, ValueError, KeyError, OpCalcError):
-                pass
-        data = _request(cache, token, key, "chain", {"symbol": "QQQ", "expiry": expiry.isoformat()})
-        result = _parse_chain(data, expiry, now, dates)
-        cache.put_json(NAMESPACE, chain_key, {"data": data, "fetched_at": now.astimezone(UTC).isoformat()})
-        return result
+        data = _request(cache, token, key, "chain", {"symbol": ticker, "expiry": expiry.isoformat()})
+        if _matches_chain(data, ticker, expiry):
+            cache.put_json(NAMESPACE, chain_key, {"data": data, "fetched_at": now.astimezone(UTC).isoformat()})
+        return _parse_chain(data, expiry, now, dates, ticker, snapshot_type)
     finally:
         _lock.release()

@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
   <title>Disclosed</title>
-  <rect width="32" height="32" rx="6" fill="#111517"/>
-  <g fill="#91e7bb">
-    <rect x="3" y="8" width="4" height="17" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
-    <rect x="10" y="3" width="4" height="26" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
-    <rect x="17" y="5" width="4" height="22" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
-    <rect x="24" y="2" width="4" height="28" rx="2" style="transform-box:fill-box;transform-origin:center;transform:skewY(-18deg)" />
-  </g>
+  <defs>
+    <linearGradient id="iris" x1="0" x2=".85" y1=".12" y2="1">
+      <stop stop-color="#d3c8ff"/>
+      <stop offset="1" stop-color="#9681ff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#iris)" d="M8 3h10.5a15 15 0 0 1 0 30H14l2.1-7h2.4a8 8 0 1 0 0-16H6zM5.3 13h7.4L7 33H0z"/>
 </svg>

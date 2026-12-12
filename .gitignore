@@ -10,7 +10,7 @@ web/coverage/
 web/.vite/
 web/dist/
 data/cache/*
-data/qqq-quotes.csv
+data/*-quotes.csv
 !data/cache/.gitkeep
 *.log
 

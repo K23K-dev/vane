@@ -51,15 +51,48 @@ describe("Disclosed", () => {
     vi.restoreAllMocks();
   });
 
-  it("opens Market by default with navigation to the put monitor and earnings", async () => {
+  it("opens Market by default with navigation to options and earnings", async () => {
     const fetchMock = installFetch();
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Market overview" })).toBeVisible();
-    const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
+    const navigation = screen.getByRole("navigation", { name: "Primary navigation" });
+    const header = navigation.closest("header")!;
+    expect(header.querySelector("time")).toBeNull();
+    expect(header).not.toHaveTextContent(/\b\d{1,2}:\d{2}\b/);
+    const nav = within(navigation);
     expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
-      "/", "/?view=puts", "/?view=earnings",
+      "/", "/?view=options", "/?view=earnings",
     ]);
     expect(fetchMock).toHaveBeenCalledWith("/api/market", expect.anything());
+  });
+
+  it("opens old put links and switches to a shareable covered call view", async () => {
+    const user = userEvent.setup();
+    const fetchMock = installFetch();
+    window.history.replaceState({}, "", "/?view=puts");
+    const first = render(<App/>);
+    expect(screen.getByRole("button", { name: "Cash-secured put", pressed: true })).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith("/api/puts/QQQ", expect.anything());
+    await user.click(screen.getByRole("button", { name: "Covered call" }));
+    expect(window.location.search).toBe("?view=options&strategy=covered-call");
+    expect(fetchMock).toHaveBeenCalledWith("/api/calls/QQQ", expect.anything());
+    first.unmount();
+    render(<App/>);
+    expect(screen.getByRole("button", { name: "Covered call", pressed: true })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Cash-secured put" }));
+    expect(window.location.search).toBe("?view=options");
+  });
+
+  it("shows useful market errors for both JSON and non-JSON responses", async () => {
+    const user = userEvent.setup();
+    const market = vi.fn()
+      .mockImplementationOnce(() => response({ detail: "Source unavailable" }, 502))
+      .mockResolvedValue({ok: false, status: 503, json: async () => { throw new SyntaxError(); }});
+    vi.stubGlobal("fetch", (url: string) => url === "/api/market" ? market() : response({events: [], warnings: []}));
+    render(<App/>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Source unavailable");
+    await user.click(screen.getByRole("button", {name: "Refresh market data"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Request failed (503)");
   });
 
   it("opens a monthly earnings calendar and selects reports across the new year", async () => {
@@ -97,6 +130,7 @@ describe("Disclosed", () => {
     expect(first).toHaveTextContent("Before open");
     expect(dayDetails.getByRole("link", { name: /BRK-B/ })).toHaveTextContent("After close");
     expect(dayDetails.getByRole("link", { name: /BRK-B/ })).toHaveTextContent("Estimated");
+    expect(within(main.getByRole("region", { name: /January 12, 2099/ })).getAllByRole("link")).toHaveLength(4);
 
     await user.click(main.getByRole("button", { name: "Next month" }));
     const january = within(main.getByRole("table", { name: "January 2099 earnings calendar" }));
@@ -110,10 +144,12 @@ describe("Disclosed", () => {
     await user.click(main.getByRole("button", { name: "Today" }));
     expect(main.getByRole("table", { name: "December 2098 earnings calendar" })).toBeVisible();
     expect(main.getByRole("button", { name: /December 30, 2098, 0 reports/i })).toHaveAttribute("aria-pressed", "true");
-    expect(within(main.getByRole("region", { name: /December 30, 2098/ })).queryByRole("link")).not.toBeInTheDocument();
+    expect(main.getAllByRole("link")).toHaveLength(7);
     await user.click(main.getByRole("button", { name: /December 31, 2098, 3 reports/i }));
     await user.keyboard("{ArrowRight}");
     expect(main.getByRole("button", { name: /January 1, 2099, 0 reports/i })).toHaveAttribute("aria-pressed", "true");
+    expect(main.queryByRole("region", { name: /December 31, 2098/ })).not.toBeInTheDocument();
+    expect(main.getAllByRole("link")).toHaveLength(4);
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/earnings")).toHaveLength(1);
 
     await user.click(nav.getByRole("link", { name: "Market" }));
@@ -131,6 +167,165 @@ describe("Disclosed", () => {
     expect(await screen.findByRole("link", { name: /TEST0/ })).toBeVisible();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe("/?view=earnings");
     expect(fetchMock).not.toHaveBeenCalledWith("/api/market", expect.anything());
+  });
+
+  it("sorts day shortcuts and reports by market cap and keeps a matching date when filtering", async () => {
+    window.history.replaceState({}, "", "/?view=earnings");
+    const calendar = earningsReport("ONE");
+    const report = calendar.events[0];
+    const events = [
+      { ...report, date: "2099-01-16", symbol: "EARLY", is_sp500: true },
+      { ...report, symbol: "SMALL", market_cap: 1e9, is_sp500: false, is_nasdaq100: true },
+      { ...report, symbol: "UNKNOWN", market_cap: null, is_sp500: null, is_nasdaq100: false },
+      { ...report, symbol: "LARGE", market_cap: 500e9, is_sp500: true, is_nasdaq100: true,
+        expected_eps: -0.5, implied_move_pct: 5.72 },
+      { ...report, symbol: "MEDIUM", market_cap: 60e9, is_sp500: true, is_nasdaq100: false,
+        expected_eps: 0, implied_move_pct: null },
+    ];
+    const fetchMock = installFetch(() => response({ ...calendar, events }));
+    const user = userEvent.setup();
+    render(<App/>);
+    const date = await screen.findByRole("button", {name: /January 17, 2099, 4 reports/});
+    expect(date.querySelector("img")).toBeNull();
+    expect(date).not.toHaveTextContent("LARGE");
+    const shortcut = screen.getByRole("button", {name: /^Show reports from .*January 17, 2099: LARGE, MEDIUM, SMALL$/});
+    expect(Array.from(shortcut.querySelectorAll("img"), img => img.getAttribute("src"))).toEqual(
+      ["LARGE", "MEDIUM", "SMALL"].map(symbol => "https://logoapi.sh/icon/ticker/" + symbol + ".svg"),
+    );
+    expect(screen.getByRole("region", {name: /January 16, 2099/})).toBeVisible();
+    await user.click(shortcut);
+    expect(date).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("region", {name: /January 16, 2099/})).not.toBeInTheDocument();
+    const links = () => within(screen.getByRole("region", {name: /January 17, 2099/})).getAllByRole("link");
+    expect(links().map(row => row.querySelector("strong")?.textContent)).toEqual(["LARGE","MEDIUM","SMALL","UNKNOWN"]);
+    expect(links()[0]).toHaveTextContent(/\$500B.*-\$0\.50.*±5\.72%/);
+    expect(links()[1]).toHaveTextContent(/\$0\.00.*Implied move—/);
+    await user.click(screen.getByRole("button", {name: "S&P 500"}));
+    expect(screen.getByText(/Index membership unavailable for 1 report/)).toBeVisible();
+    expect(screen.getByRole("button", {name: /^Show reports from .*January 17, 2099: LARGE, MEDIUM$/})).toBeVisible();
+    expect(links().map(row => row.querySelector("strong")?.textContent)).toEqual(["LARGE","MEDIUM"]);
+    await user.click(screen.getByRole("button", {name: "Nasdaq-100"}));
+    expect(links().map(row => row.querySelector("strong")?.textContent)).toEqual(["LARGE","SMALL"]);
+    expect(screen.getByRole("button", {name: /January 17, 2099, 2 reports/})).toHaveAttribute("aria-pressed","true");
+    await user.click(screen.getByRole("button", {name: "All"}));
+    expect(links()).toHaveLength(4);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("searches all dates within the active index, jumps to the earliest match and clears without a refetch", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2098-12-30T15:00:00Z"));
+    window.history.replaceState({}, "", "/?view=earnings");
+    const events = [
+      { date: "2098-12-31", symbol: "DEC", company: "December Capital", is_sp500: true },
+      { date: "2099-01-04", symbol: "OUT", company: "Micro Devices", is_sp500: false },
+      { date: "2099-01-08", symbol: "SYS", company: "Micro Systems", is_sp500: true },
+      { date: "2099-01-17", symbol: "MSFT", company: "Microsoft Corporation", is_sp500: true },
+    ];
+    const fetchMock = installFetch(() => response({end_date: "2099-01-28", warnings: [], events}));
+    const user = userEvent.setup();
+    render(<App/>);
+    const main = within(screen.getByRole("main"));
+    expect(await main.findByRole("link", {name: /December Capital/})).toBeVisible();
+    const search = main.getByRole("searchbox", {name: "Search ticker or company"});
+    await user.click(main.getByRole("button", {name: "S&P 500"}));
+    await user.type(search, "iCrO");
+    expect(main.getByRole("button", {name: /January 8, 2099, 1 report/})).toHaveAttribute("aria-pressed", "true");
+    expect(main.getAllByRole("link")).toHaveLength(2);
+    expect(main.getByRole("link", {name: /Micro Systems/})).toBeVisible();
+    expect(main.getByRole("link", {name: /Microsoft Corporation/})).toBeVisible();
+    await user.clear(search);
+    expect(main.getByRole("button", {name: /December 31, 2098, 1 report/})).toHaveAttribute("aria-pressed", "true");
+    expect(main.getAllByRole("link")).toHaveLength(3);
+    await user.type(search, "sF");
+    expect(main.getByRole("link")).toHaveTextContent("MSFT");
+    expect(main.getByRole("button", {name: /January 17, 2099, 1 report/})).toHaveAttribute("aria-pressed", "true");
+    await user.type(search, "x");
+    expect(main.getByText("No matching companies.")).toBeVisible();
+    expect(main.queryByRole("link")).not.toBeInTheDocument();
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/earnings"]);
+  });
+
+  it("excludes premarket reports at the Eastern open when switching indexes", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-07-13T13:30:00Z"));
+    window.history.replaceState({}, "", "/?view=earnings");
+    const report = { ...earningsReport("EARLY").events[0], date: "2026-07-13", is_sp500: true };
+    installFetch(() => response({end_date: "2026-07-31", warnings: [], events: [
+      report,
+      {...report, symbol: "LATE", session: "After close", is_sp500: false},
+      {...report, symbol: "NEXT", date: "2026-07-14"},
+    ]}));
+    const user = userEvent.setup();
+    render(<App/>);
+    expect(await screen.findByRole("link", {name: /LATE/})).toBeVisible();
+    expect(screen.queryByText("EARLY")).toBeNull();
+    await user.click(screen.getByRole("button", {name: "S&P 500"}));
+    expect(screen.getByRole("button", {name: /July 14, 2026, 1 report/})).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", {name: "All"}));
+    expect(screen.getByRole("button", {name: /July 13, 2026, 1 report/})).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("link", {name: /LATE/})).toBeVisible();
+  });
+
+  it("shows all economic releases with ET times, excludes elapsed events, and filters past the initial five", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-15T13:31:00Z"));
+    const user = userEvent.setup();
+    const events = ["Past report","Retail sales","Initial jobless claims","GDP","PCE inflation","Employment Situation","Consumer Price Index","FOMC policy decision"]
+      .map((title, i) => ({title, date: "2026-12-" + (15 + i), time_et: i === 7 ? null : "08:30", source_url: "https://example.com/" + i}));
+    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/calendar"
+      ? response({events, warnings: ["FRED coverage is limited."]})
+      : response({indicators: [], sectors: [], warnings: []})));
+    render(<App/>);
+    const agenda = within(await screen.findByRole("region", {name: "Economic calendar"}));
+    const expand = await agenda.findByRole("button", {name: "Full schedule"});
+    expect(agenda.queryByText(/Calendar coverage|FRED coverage/i)).not.toBeInTheDocument();
+    expect(agenda.getAllByRole("link")).toHaveLength(5);
+    expect(agenda.queryByText("Past report")).toBeNull();
+    await user.click(expand);
+    expect(agenda.getAllByRole("link")).toHaveLength(7);
+    expect(agenda.getByText("Time TBD")).toBeVisible();
+    await user.selectOptions(agenda.getByRole("combobox"),"Consumer Price Index");
+    expect(agenda.getByRole("link")).toHaveTextContent(/Consumer Price Index.*8:30 AM ET/);
+    expect(agenda.getByRole("link")).toHaveAttribute("href", "https://example.com/6");
+    await user.click(agenda.getByRole("button", {name: "Show less"}));
+    expect(agenda.getAllByRole("link")).toHaveLength(5);
+  });
+
+  it("groups economic releases by Eastern day and keeps individual source links across the year boundary", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2027-01-01T01:00:00Z")); // Dec 31 in New York.
+    const user = userEvent.setup();
+    const events = [
+      ["2026-12-31", "21:00", "Evening report"],
+      ["2027-01-08", "08:30", "Employment Situation"],
+      ["2027-01-13", "08:30", "Consumer Price Index"],
+      ["2027-01-28", "08:30", "GDP"],
+      ["2027-01-28", "08:30", "PCE inflation"],
+      ["2027-01-28", "14:00", "FOMC policy decision"],
+    ].map(([date, time_et, title], i) => ({date, time_et, title, source_url: "https://example.com/" + i}));
+    vi.stubGlobal("fetch", vi.fn((url: string) => url === "/api/calendar"
+      ? response({events}) : response({indicators: [], sectors: []})));
+    render(<App/>);
+    const agenda = within(screen.getByRole("region", {name: "Economic calendar"}));
+    expect(await agenda.findByText("Today, Dec 31")).toBeVisible();
+    expect(agenda.getByText("Next")).toBeVisible();
+    expect(agenda.getAllByRole("listitem")).toHaveLength(4);
+    expect(agenda.getAllByRole("link")).toHaveLength(5);
+    expect(agenda.getByText("Thursday, Jan 28, 2027")).toBeVisible();
+    for (const [index, name] of [[3, "GDP"], [4, "PCE inflation"]] as const) {
+      expect(agenda.getByRole("link", {name: name + ", Thursday, Jan 28, 2027, 8:30 AM ET"}))
+        .toHaveAttribute("href", "https://example.com/" + index);
+    }
+    await user.click(agenda.getByRole("button", {name: "Full schedule"}));
+    expect(agenda.getByText("6 events")).toBeVisible();
+    expect(agenda.getAllByRole("listitem")).toHaveLength(4);
+    expect(agenda.getByRole("link", {name: /FOMC policy decision.*2:00 PM ET/})).toBeVisible();
+    await user.selectOptions(agenda.getByRole("combobox"), "GDP");
+    expect(agenda.getAllByRole("listitem")).toHaveLength(1);
+    expect(agenda.queryByText("Next")).toBeNull();
+    await user.click(agenda.getByRole("button", {name: "Show less"}));
+    expect(agenda.getAllByRole("link")).toHaveLength(5);
   });
 
   it("shows the last earnings calendar immediately on return and replaces it when the new request finishes", async () => {
@@ -191,6 +386,7 @@ describe("Disclosed", () => {
       vi.stubGlobal("fetch", fetchMock);
       await act(async () => { render(<App />); });
       expect(screen.getByText("+1.00%")).toBeInTheDocument();
+      expect(screen.getByRole("main")).not.toHaveTextContent(/\bUpdated\b/i);
       closeDate = "2026-12-09";
       dailyReturn = 2;
       await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });

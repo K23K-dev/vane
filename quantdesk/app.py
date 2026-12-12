@@ -8,6 +8,7 @@ from typing import Literal
 
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import Response
@@ -68,7 +69,7 @@ def create_app(
     application = FastAPI(
         title="Disclosed API",
         version=__version__,
-        description="Market indicators, earnings calendars and QQQ put comparisons.",
+        description="Market indicators, earnings calendars, cash-secured puts and covered calls.",
         lifespan=lifespan,
     )
     application.state.service = service
@@ -76,6 +77,7 @@ def create_app(
     application.include_router(earnings_router)
     application.include_router(market_router)
     application.include_router(put_router)
+    application.add_middleware(GZipMiddleware, minimum_size=64 * 1024, compresslevel=4)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -84,7 +86,7 @@ def create_app(
             "http://127.0.0.1:8765",
             "http://localhost:8765",
         ],
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET"],
         allow_headers=["Accept", "Content-Type"],
     )
 

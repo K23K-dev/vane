@@ -9,17 +9,25 @@ import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
-from datetime import UTC, date, datetime, time as day_time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import islice
-from zoneinfo import ZoneInfo
 
-from quantdesk.calendar_api import RELEASE_PAGES, EconomicCalendar, economic_calendar
+from quantdesk.calendar_api import (
+    CALENDAR_GROUPS,
+    EASTERN,
+    CalendarEvent,
+    EconomicCalendar,
+    economic_calendar,
+)
 from quantdesk.earnings_api import EarningsCalendar, earnings_calendar
-from quantdesk.market import MarketSnapshot
+from quantdesk.market import (
+    FEAR_GREED,
+    MarketIndicator,
+    MarketSnapshot,
+    is_current_sentiment,
+)
 from quantdesk.market_api import market_service
 
-
-EASTERN = ZoneInfo("America/New_York")
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
 PREFIX = "disclosed-dashboard/v1"
 MAX_BYTES = 12 * 1024 * 1024
@@ -116,7 +124,7 @@ def read_snapshot(section: str) -> dict | None:
     if section not in MODELS or not _configured():
         return None
     now = datetime.now(EASTERN)
-    today = now.date()
+    today = now.date().isoformat()
     slot = _slot(now)
     with _locks[section]:
         cached = _memory.get(section)
@@ -137,16 +145,17 @@ def read_snapshot(section: str) -> dict | None:
     if saved < slot:
         data["warnings"] = [*data["warnings"], f"Showing the dashboard snapshot from {saved.isoformat()}."]
     if section in {"calendar", "earnings"}:
-        if section == "earnings" and data["end_date"] < today.isoformat():
+        if section == "earnings" and data["end_date"] < today:
             return None
         events = []
+        clock = now.strftime("%H:%M")
         for event in data["events"]:
-            if event["date"] < today.isoformat():
+            if event["date"] < today:
                 continue
-            if event["date"] == today.isoformat():
-                if section == "calendar" and event.get("time_et") and event["time_et"] < now.strftime("%H:%M"):
+            if event["date"] == today:
+                if section == "calendar" and event.get("time_et") and event["time_et"] < clock:
                     continue
-                if section == "earnings" and event.get("session") == "Before open" and now.time() >= day_time(9, 30):
+                if section == "earnings" and event.get("session") == "Before open" and clock >= "09:30":
                     continue
             events.append(event)
         data["events"] = events
@@ -164,68 +173,94 @@ def _fetch(section: str):
 
 
 def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: datetime) -> EconomicCalendar | None:
-    groups = {"BLS": set(RELEASE_PAGES), "Federal Reserve": {"FOMC policy decision"}}
     # Older saved responses only carried the earliest source date and warnings.
     failed = set(current.unavailable_sources)
-    for group in groups:
-        if any(w.startswith(group + " calendar") and "unavailable" in w.lower() for w in current.warnings):
-            failed.add(group)
     prior = EconomicCalendar.model_validate(previous) if previous else None
     observed = {}
+    release_stamps = {}
+    missing = set(current.unavailable_releases)
     events = []
     succeeded = False
     # Replace any local cache-date suffix with the date of the actual chosen rows.
     warnings = [w.split(". Showing the schedule saved on ")[0] + "." if ". Showing the schedule saved on " in w else w
-                for w in current.warnings]
+                for w in current.warnings if not (w.startswith("Showing the ") and " schedule saved on " in w)]
     local = now.astimezone(EASTERN)
-    for group, titles in groups.items():
-        rows = [e for e in current.events if e.title in titles]
-        stamp = current.source_fetched_at.get(group) or (current.fetched_at if rows else None)
-        old_rows = [e for e in prior.events if e.title in titles] if prior else []
-        old_stamp = prior.source_fetched_at.get(group) if prior else None
-        if not old_stamp and old_rows:
-            old_stamp = prior.fetched_at
+    for group, titles in CALENDAR_GROUPS.items():
+        if any(w.startswith(group + " calendar") and "unavailable" in w.lower() for w in current.warnings):
+            failed.add(group)
         if group in failed:
+            if not missing.intersection(titles):
+                missing.update(titles)  # Legacy snapshots only identified the provider.
             if not any(group + " calendar" in note and "unavailable" in note for note in warnings):
                 warnings.append(f"{group} calendar unavailable.")
-            if old_stamp and (not stamp or old_stamp >= stamp):
-                rows, stamp = old_rows, old_stamp
-        elif stamp:
-            # A successful retrieval may legitimately remove a release or leave
-            # no upcoming dates. Only the current schedule is authoritative.
-            if old_stamp and stamp < old_stamp:
-                return None
-            succeeded = True
-        rows = [e for e in rows if e.date > local.date() or
-                (e.date == local.date() and (not e.time_et or e.time_et >= local.strftime("%H:%M")))]
-        if stamp and (rows or group not in failed):
-            observed[group] = stamp
-        if rows and group in failed and stamp:
-            label = "CPI and jobs release dates" if group == "BLS" else "FOMC dates"
-            warnings.append(f"Showing {label} from the schedule verified on {stamp.astimezone(EASTERN):%Y-%m-%d}.")
-        events.extend(rows)
+        for title in sorted(titles):
+            rows, stamp = current.release(group, title)
+            old_rows, old_stamp = prior.release(group, title) if prior else ([], None)
+            if title in missing:
+                if old_stamp and (not stamp or old_stamp >= stamp):
+                    rows, stamp = old_rows, old_stamp
+            elif stamp:
+                if old_stamp and stamp < old_stamp:
+                    return None
+                succeeded = True
+            rows = [event for event in rows if event.is_upcoming(local)]
+            if stamp and (rows or title not in missing):
+                observed[group] = min(stamp, observed.get(group, stamp))
+                release_stamps[title] = stamp
+            if rows and title in missing and stamp:
+                warnings.append(f"Showing {title} from the schedule verified on {stamp.astimezone(EASTERN):%Y-%m-%d}.")
+            events.extend(rows)
     if not succeeded or not events:
         return None
-    return EconomicCalendar(events=sorted(events, key=lambda e: (e.date, e.time_et or "", e.title)),
+    return EconomicCalendar(events=sorted(events, key=CalendarEvent.sort_key),
                             fetched_at=min(observed.values()), source_fetched_at=observed,
+                            release_fetched_at=release_stamps, unavailable_releases=sorted(missing),
                             unavailable_sources=sorted(failed), warnings=warnings)
+
+
+def _with_recent_sentiment(current: MarketSnapshot, previous: dict, today: date) -> MarketSnapshot:
+    # A daily publication must not give an older observation a fresh lifetime.
+    old = next((row for row in previous["indicators"] if row["id"] == FEAR_GREED.id), None)
+    if not old:
+        return current
+    saved = MarketIndicator.model_validate(old)
+    if saved.value is None or not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
+        return current
+    indicators = current.indicators.copy()
+    for i, row in enumerate(indicators):
+        if row.id == FEAR_GREED.id:
+            if row.value is not None and row.as_of and row.as_of >= saved.as_of:
+                return current
+            indicators[i] = saved
+            break
+    else:
+        indicators.append(saved)
+    note = f"{FEAR_GREED.label}: showing the saved reading from {saved.as_of}."
+    return current.model_copy(update={"indicators": indicators, "warnings": [*current.warnings, note]})
 
 
 def _usable(section: str, data: dict, previous: dict | None) -> bool:
     if section == "calendar":
-        # _calendar_snapshot checked the two source timestamps individually.
+        # _calendar_snapshot checked each source timestamp individually.
         return bool(data["events"])
     stamp = "as_of" if section == "market" else "fetched_at"
     if previous and datetime.fromisoformat(data[stamp]) < datetime.fromisoformat(previous[stamp]):
         return False
     if section == "market":
-        impaired = any("unavailable" in warning.lower() or "older session" in warning.lower() for warning in data["warnings"])
-        if impaired or not data["indicators"] or not data["sectors"]:
+        impaired = any("unavailable" in warning.lower() or "older session" in warning.lower()
+                       for warning in data["warnings"] if not warning.startswith(FEAR_GREED.label + ": "))
+        if impaired:
             return False
         for group, key, value in (("indicators", "id", "value"), ("sectors", "ticker", "day_pct")):
-            dates = {row[key]: row["as_of"] for row in data[group] if row[value] is not None and row["as_of"]}
-            if len(dates) != len(data[group]) or any(row["as_of"] and dates.get(row[key], "") < row["as_of"]
-                                                    for row in (previous or {}).get(group, [])):
+            rows = data[group]
+            prior = (previous or {}).get(group, [])
+            if group == "indicators":
+                rows = [row for row in rows if row["id"] != FEAR_GREED.id]
+                prior = [row for row in prior if row["id"] != FEAR_GREED.id]
+            dates = {row[key]: row["as_of"] for row in rows if row[value] is not None and row["as_of"]}
+            if not rows or len(dates) != len(rows):
+                return False
+            if any(row["as_of"] and dates.get(row[key], "") < row["as_of"] for row in prior):
                 return False
         return True
     impaired = any("unavailable" in warning.lower() or "could not verify" in warning.lower() for warning in data["warnings"])
@@ -233,16 +268,19 @@ def _usable(section: str, data: dict, previous: dict | None) -> bool:
 
 
 def _capture(section: str, today: date, deadline: float) -> str:
-    previous = _load(section, today)
-    if previous and previous[0] == today:
+    saved = _load(section, today)
+    if saved and saved[0] == today:
         return "already_saved"
+    previous = saved[1] if saved else None
     result = MODELS[section].model_validate(_fetch(section))
+    if section == "market" and previous:
+        result = _with_recent_sentiment(result, previous, datetime.now(EASTERN).date())
     if section == "calendar":
-        result = _calendar_snapshot(result, previous[1] if previous else None, datetime.now(UTC))
+        result = _calendar_snapshot(result, previous, datetime.now(UTC))
         if result is None:
             return "upstream_partial"
     data = result.model_dump(mode="json")
-    if not _usable(section, data, previous[1] if previous else None):
+    if not _usable(section, data, previous):
         return "upstream_partial"
     body = result.model_dump_json().encode()
     if len(body) > MAX_BYTES:

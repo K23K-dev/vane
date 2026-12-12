@@ -1,7 +1,9 @@
 const indicators = new Map<string, string>([
   ["spy", "AMEX:SPY"],
   ["qqq", "NASDAQ:QQQ"],
+  ["vix", "CBOE:VIX"],
   ["vxn", "CBOE:VXN"],
+  ["effr", "FRED:EFFR"],
   ["treasury10y", "FRED:DGS10"],
   ["yield_curve", "FRED:T10Y2Y"],
   ["cape", "MULTPL:SHILLER_PE_RATIO_MONTH"],
