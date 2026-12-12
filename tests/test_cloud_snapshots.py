@@ -24,7 +24,7 @@ class PrivateStore:
         self.files[path] = body
 
     def list(self, section, limit):
-        return sorted(p for p in self.files if p.startswith(f"{cloud.PREFIX}/{section}/"))[:limit]
+        return sorted(p for p in self.files if p.startswith(cloud._prefix(section)))[:limit]
 
     def delete(self, paths):
         for path in paths:
@@ -89,6 +89,23 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     for hour in (0, 22):
         assert cloud._slot(datetime(2026, 12, 14, hour, tzinfo=UTC)) == date(2026, 12, 11)
     assert cloud._slot(datetime(2026, 12, 12, 23, tzinfo=UTC)) == date(2026, 12, 11)
+
+
+def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
+    clock, store, data = deployed
+    day = cloud._slot(clock.now)
+    for section, body in data.items():
+        key = f"disclosed-dashboard/v1/{section}/{date.max.toordinal() - day.toordinal():07}.json.gz"
+        store.put(key, gzip.compress(json.dumps(body).encode()))
+    originals = store.files.copy()
+    assert cloud.read_snapshot("market") is None
+    data["market"]["indicators"][0]["history"][0].update(open=546, high=552, low=544)
+    assert cloud.refresh_snapshots()["sections"] == {
+        "market": "saved", "calendar": "already_saved", "earnings": "already_saved",
+    }
+    assert all(store.files[path] == body for path, body in originals.items())
+    cloud._memory.clear()
+    assert cloud.read_snapshot("market")["indicators"][0]["history"][0]["open"] == 546
 
 
 def test_partial_results_keep_last_good_slots(deployed):

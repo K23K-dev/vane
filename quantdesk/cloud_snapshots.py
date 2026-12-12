@@ -29,7 +29,7 @@ from quantdesk.market import (
 from quantdesk.market_api import market_service
 
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
-PREFIX = "disclosed-dashboard/v1"
+PREFIX = "disclosed-dashboard"
 MAX_BYTES = 12 * 1024 * 1024
 REFRESH_SECONDS = 225
 _memory: dict[str, tuple[float, date, tuple[date, dict] | None]] = {}
@@ -43,10 +43,17 @@ def _configured() -> bool:
     return any(os.environ.get(key) for key in ("BLOB_STORE_ID", "BLOB_READ_WRITE_TOKEN", "VERCEL_BLOB_READ_WRITE_TOKEN"))
 
 
+def _prefix(section: str) -> str:
+    # Daily blobs are immutable. The original market feed has only six
+    # close-only series, so it cannot supply the expanded history endpoints.
+    version = "v2" if section == "market" else "v1"
+    return f"{PREFIX}/{version}/{section}/"
+
+
 def _key(section: str, day: date) -> str:
     # Blob list() orders paths lexicographically. Reverse dates put the latest
     # successful day first, including after a gap in scheduled runs.
-    return f"{PREFIX}/{section}/{date.max.toordinal() - day.toordinal():07}.json.gz"
+    return f"{_prefix(section)}{date.max.toordinal() - day.toordinal():07}.json.gz"
 
 
 def _previous_weekday(day: date) -> date:
@@ -78,7 +85,7 @@ class _PrivateBlobs:
 
     def list(self, section: str, limit: int) -> list[str]:
         from vercel.blob.sync import query_blobs
-        return [entry.pathname for entry in islice(query_blobs(prefix=f"{PREFIX}/{section}/", page_size=limit), limit)]
+        return [entry.pathname for entry in islice(query_blobs(prefix=_prefix(section), page_size=limit), limit)]
 
     def delete(self, paths: list[str]) -> None:
         from vercel.blob.sync import delete_blob
