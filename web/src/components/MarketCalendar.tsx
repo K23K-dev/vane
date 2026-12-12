@@ -3,10 +3,9 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { fetchJson } from "../lib/api";
 import { pollVisible } from "../lib/refresh";
 import { formatDate, timeEastern, todayEastern } from "../lib/format";
+import { recentlyLoaded, useTabCache, type Release, type Schedule } from "../lib/tabCache";
 import "./MarketCalendar.css";
 
-type Release = {date: string; time_et: string | null; title: string; source_url: string};
-type Schedule = {events: Release[]; unavailable_sources?: string[]};
 const weekday = new Intl.DateTimeFormat("en-US", {weekday: "long", timeZone: "UTC"});
 const previewSize = 5;
 
@@ -47,7 +46,9 @@ function ReleaseDay({ date, releases, today, next }: {
 }
 
 export default function MarketCalendar({ revision = 0 }: { revision?: number }) {
-  const [data, setData] = useState<Schedule | null>(null);
+  const cache = useTabCache();
+  const [data, setData] = useState<Schedule | null>(() =>
+    cache.calendar?.day === todayEastern() ? cache.calendar.data : null);
   const [failed, setFailed] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState("");
@@ -56,11 +57,16 @@ export default function MarketCalendar({ revision = 0 }: { revision?: number }) 
   const easternDay = todayEastern(now);
   const easternTime = timeEastern(now);
   useEffect(() => pollVisible(async signal => {
+    const saved = cache.calendar;
+    if (saved?.revision === revision && saved.day === todayEastern() && recentlyLoaded(saved.received)) return;
     try {
       const schedule = await fetchJson<Schedule>("/api/calendar", signal);
-      if (!signal.aborted) { setData(schedule); setFailed(false); }
+      if (signal.aborted) return;
+      cache.calendar = { data: schedule, received: Date.now(), revision, day: todayEastern() };
+      setData(schedule);
+      setFailed(false);
     } catch { if (!signal.aborted) setFailed(true); }
-  }), [revision]);
+  }), [cache, revision]);
   const upcoming = (data?.events ?? []).filter(event => event.date > easternDay ||
     (event.date === easternDay && (!event.time_et || event.time_et >= easternTime)));
   const types = [...new Set(upcoming.map(event => event.title))].sort();

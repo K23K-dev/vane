@@ -20,6 +20,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field, ValidationError
 from yfinance.data import YfData
 
+from quantdesk import USER_AGENT
 from quantdesk.cache import DiskCache
 from quantdesk.calendar_api import EASTERN
 from quantdesk.settings import Settings
@@ -208,7 +209,7 @@ def _constituents(client: httpx.Client, url: str, count: int) -> set[str] | None
     """Unusable or incomplete tables mean unknown membership, never an empty index."""
     try:
         response = client.get(url, headers={
-            "User-Agent": "Disclosed/0.1 (https://github.com/K23K-dev/disclosed)",
+            "User-Agent": f"{USER_AGENT} (https://github.com/K23K-dev/vane)",
             "Accept": "text/html",
         }, timeout=3)
         response.raise_for_status()
@@ -349,7 +350,7 @@ class EarningsService:
         try:
             # Certificate loading dominates HTTPX setup on Windows. Only a refresh needs a client.
             with (nullcontext(client) if client is not None else httpx.Client(
-                timeout=3.5, headers={"User-Agent": "Disclosed/0.1 earnings calendar", "Accept": "application/json"},
+                timeout=3.5, headers={"User-Agent": f"{USER_AGENT} earnings calendar", "Accept": "application/json"},
             )) as http:
                 events, capped = _download(http, today, end)
                 if capped:

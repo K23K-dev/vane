@@ -16,6 +16,7 @@ from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from quantdesk.cache import DiskCache
+from quantdesk.feed_http import calendar_client
 from quantdesk.settings import Settings
 
 EASTERN = ZoneInfo("America/New_York")
@@ -462,7 +463,7 @@ class CalendarService:
                 add([row for row in backup if row.date > last_claim], {CLAIMS})
         return results
 
-    def upcoming(self, client: httpx.Client, now: datetime) -> EconomicCalendar:
+    def upcoming(self, client: httpx.Client | None, now: datetime) -> EconomicCalendar:
         local = now.astimezone(EASTERN)
         today = local.date()
         end = today + CALENDAR_HORIZON
@@ -480,6 +481,8 @@ class CalendarService:
                       if not saved or now - saved.fetched_at >= timedelta(hours=4)
                       or not any(row.date >= today for row in saved.events)}
             if needed:
+                if client is None:
+                    client = calendar_client.get()
                 updates = self._download(client, now, needed)
                 for title, rows in updates.items():
                     schedule = Schedule(events=rows, fetched_at=now)
@@ -538,9 +541,4 @@ def calendar_service() -> CalendarService:
 
 @router.get("/api/calendar", response_model=EconomicCalendar)
 def economic_calendar() -> EconomicCalendar:
-    with httpx.Client(
-        timeout=6,
-        follow_redirects=True,
-        headers={"User-Agent": "Disclosed/0.1 local research calendar"},
-    ) as client:
-        return calendar_service().upcoming(client, datetime.now(UTC))
+    return calendar_service().upcoming(None, datetime.now(UTC))

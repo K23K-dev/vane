@@ -36,11 +36,16 @@ from quantdesk.option_chain import (
 from quantdesk.settings import is_hosted, option_quote_token
 
 RESPONSE_TIMEOUT = 15
+SAVED_CHAIN_SECONDS = 15 * 60
 _MAX_FETCHES = 4
 _pool = ThreadPoolExecutor(max_workers=_MAX_FETCHES, thread_name_prefix="option-quotes")
 _slots = threading.BoundedSemaphore(_MAX_FETCHES)
 log = logging.getLogger(__name__)
 SnapshotT = TypeVar("SnapshotT", bound=OptionSnapshot)
+
+
+def _feed_key(token: str) -> str:
+    return sha256(token.encode()).hexdigest()[:16] if token else "yahoo"
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -143,36 +148,46 @@ def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: yf.Ticker) -> None:
         return
     settle = regular_close(snapshot.expiry)
     earliest = snapshot.fetched_at - timedelta(days=8)
-    candidates = [row for row in snapshot.puts if row.last_price and row.last_trade_at
-                  and earliest < row.last_trade_at < min(settle, snapshot.fetched_at)]
+    # _rows keeps provider IV only on usable two-sided quotes. The chain and
+    # pinned bids use that IV directly, so a trade estimate would go unused.
+    candidates = [
+        row for row in snapshot.puts
+        if row.iv is None and row.last_price is not None and 0 < row.last_price < row.strike
+        and row.last_trade_at and earliest < row.last_trade_at < min(settle, snapshot.fetched_at)
+    ]
     if not candidates:
         return
-    # Fetch only while a fresh option chain is being assembled. Exact minutes only.
     minutes = instrument.history(period="5d", interval="1m", prepost=True, actions=False,
                                  auto_adjust=False, timeout=8, raise_errors=True)
-    distributions = instrument.history(period="2y", interval="1d", actions=True,
-                                       auto_adjust=False, timeout=8, raise_errors=True)
-    bills = yf.Ticker("^IRX").history(period="1mo", interval="1d", auto_adjust=False,
-                                     actions=False, timeout=8, raise_errors=True)
-    if distributions.empty:
-        return
     closes = {stamp.to_pydatetime().astimezone(UTC): value for stamp, value in minutes["Close"].items()}
-    history_start = distributions.index.min().date()
-    payments = [(stamp.date(), value) for stamp, value in distributions["Dividends"].items() if value > 0]
-    rates = sorted((stamp.date(), value) for stamp, value in bills["Close"].items() if quote_number(value) is not None)
+    matched = []
     for row in candidates:
-        trade = row.last_trade_at
-        trade_minute = trade.replace(second=0, microsecond=0)
+        trade_minute = row.last_trade_at.replace(second=0, microsecond=0)
         if trade_minute not in closes:
             continue
         # The current bar can contain underlying trades later than the option execution.
         # Require consecutive exact minutes and take only the completed bar.
         minute_spot = quote_number(closes.get(trade_minute - timedelta(minutes=1)), positive=True)
+        if minute_spot is not None:
+            matched.append((row, minute_spot))
+    if not matched:
+        return
+    distributions = instrument.history(period="2y", interval="1d", actions=True,
+                                       auto_adjust=False, timeout=8, raise_errors=True)
+    if distributions.empty:
+        return
+    bills = yf.Ticker("^IRX").history(period="1mo", interval="1d", auto_adjust=False,
+                                     actions=False, timeout=8, raise_errors=True)
+    history_start = distributions.index.min().date()
+    payments = [(stamp.date(), value) for stamp, value in distributions["Dividends"].items() if value > 0]
+    rates = sorted((stamp.date(), value) for stamp, value in bills["Close"].items() if quote_number(value) is not None)
+    for row, minute_spot in matched:
+        trade = row.last_trade_at
         trade_day = trade.astimezone(EASTERN).date()
         year_ago = trade_day - timedelta(days=365)
         rate = next((value / 100 for day, value in reversed(rates)
                      if trade_day - timedelta(days=7) <= day < trade_day), None)
-        if minute_spot is None or rate is None or history_start > year_ago:
+        if rate is None or history_start > year_ago:
             continue
         # Ex-dividend dates and payments through the trade day only.
         dividend = sum(value for day, value in payments if year_ago < day <= trade_day) / minute_spot
@@ -368,16 +383,46 @@ class OptionMonitor(Generic[SnapshotT]):
             return self._fallback(key, result, feed, expiry)
         return result
 
-    def snapshot(self, expiry: date | None = None, *, refresh: bool = False) -> SnapshotT:
-        now = datetime.now(UTC)
+    def _session_key(self, now: datetime, feed: str, expiry: date | None) -> str:
         local = now.astimezone(EASTERN)
         # Refresh at the open and drop same-day expirations at the option close.
         session = "pre" if local.time() < time(9, 30) else "regular"
         if local >= options_close(local.date(), self.ticker):
             session = "post"
+        return f"v7:{feed}:{local.date()}:{session}:{expiry or 'default'}"
+
+    def saved_snapshot(self, expiry: date | None = None) -> SnapshotT | None:
+        """Read a recent session snapshot without joining or starting a provider request."""
+        now = datetime.now(UTC)
         token = option_quote_token()
-        feed = sha256(token.encode()).hexdigest()[:16] if token else "yahoo"
-        key = f"v7:{feed}:{local.date()}:{session}:{expiry or 'default'}"
+        feed = _feed_key(token)
+        source = option_opcalc.SOURCE if token else YAHOO_SOURCE
+        best = None
+        # A default load can also satisfy a pinned expiry if the contracts match.
+        # Use atomic reads without the refresh lock or the older outage fallback.
+        for requested in ((expiry, None) if expiry else (None,)):
+            key = self._session_key(now, feed, requested)
+            cached = self._cached(key, SAVED_CHAIN_SECONDS, expiry)
+            if (not cached or not cached.rows or not cached.expiry or cached.source != source
+                    or cached.fetched_at.tzinfo is None
+                    or not 0 <= (now - cached.fetched_at).total_seconds() <= SAVED_CHAIN_SECONDS
+                    or self._session_key(cached.fetched_at, feed, requested) != key):
+                continue
+            cached.expirations = [day for day in cached.expirations if now < options_close(day, self.ticker)]
+            if cached.expiry not in cached.expirations:
+                continue
+            if best is None or cached.fetched_at > best.fetched_at:
+                best = cached
+        if best is not None:
+            best.quote_cached = True
+            best.dte = (best.expiry - now.astimezone(EASTERN).date()).days
+        return best
+
+    def snapshot(self, expiry: date | None = None, *, refresh: bool = False) -> SnapshotT:
+        now = datetime.now(UTC)
+        token = option_quote_token()
+        feed = _feed_key(token)
+        key = self._session_key(now, feed, expiry)
         with self._lock:
             cached = self._cached(key, 15 if refresh else 180, expiry)
             if cached is not None:

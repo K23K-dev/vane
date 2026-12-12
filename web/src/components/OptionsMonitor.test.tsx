@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OptionsMonitor from "./OptionsMonitor";
+import { TabCacheProvider } from "../lib/tabCache";
 import { daysToExpiration, expirationPosition, selectStrike, twoSided, type CallChain, type PutChain, type OptionQuote } from "../lib/options";
 
 const putMode = { side: "put", onStrategy: vi.fn() } as const;
@@ -36,6 +37,129 @@ function chainFor(ticker: string) {
     ...row, symbol: row.symbol.replace("QQQ", ticker.replace("-", "")),
   })) };
 }
+
+describe("Option chain tab cache", () => {
+  const options = <TabCacheProvider><OptionsMonitor {...putMode}/></TabCacheProvider>;
+  const away = <TabCacheProvider>{null}</TabCacheProvider>;
+  const response = (data: PutChain) => ({ ok: true, json: async () => data });
+
+  it("paints a saved chain during a slow first fetch, then replaces it with fresh quotes", async () => {
+    vi.useFakeTimers();
+    let finish!: (data: ReturnType<typeof response>) => void;
+    const live = new Promise<ReturnType<typeof response>>(resolve => { finish = resolve; });
+    const load = vi.fn((url: string) => url.endsWith("/saved")
+      ? response({ ...payload, quote_cached: true }) : live);
+    vi.stubGlobal("fetch", load);
+    render(options);
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(load.mock.calls[1][0]).toBe("/api/puts/QQQ/saved");
+    expect(screen.getByText(/^Saved bid \/ ask · Oct 16, 2030/)).toBeVisible();
+    expect(screen.getByText("$490.00")).toBeVisible();
+    await act(async () => { finish(response({ ...payload, puts: [{...quote, bid: 5}] })); });
+    expect(screen.queryByText(/^Saved bid/)).toBeNull();
+    expect(screen.getByText("$500.00", {selector: ".pm-metrics dd"})).toBeVisible();
+  });
+
+  it("does not let a late disk response overwrite the current chain", async () => {
+    vi.useFakeTimers();
+    let live!: (data: ReturnType<typeof response>) => void;
+    let disk!: (data: ReturnType<typeof response>) => void;
+    vi.stubGlobal("fetch", (url: string) => new Promise<ReturnType<typeof response>>(resolve => {
+      if (url.endsWith("/saved")) disk = resolve;
+      else live = resolve;
+    }));
+    render(options);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    await act(async () => { live(response(payload)); });
+    await act(async () => { disk(response({ ...payload, quote_cached: true, puts: [{...quote, bid: 5}] })); });
+    expect(screen.queryByText(/^Saved bid/)).toBeNull();
+    expect(screen.getByText("$490.00")).toBeVisible();
+  });
+
+  it("restores a matching chain synchronously, honors Refresh and isolates new App sessions", async () => {
+    const load = vi.fn().mockResolvedValueOnce(response(payload))
+      .mockResolvedValueOnce(response(chainFor("SPY")))
+      .mockResolvedValueOnce(response({ ...payload, puts: [{ ...quote, bid: 5 }] }))
+      .mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", load);
+    const view = render(options);
+    await screen.findByRole("table");
+    switchTo("SPY");
+    await screen.findByRole("table", { name: /SPY puts/ });
+    switchTo("QQQ");
+    expect(screen.getByRole("table", { name: /QQQ puts/ })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Pin contract" }));
+    view.rerender(away);
+    view.rerender(options);
+    expect(screen.getByText(/^Saved bid \/ ask · Oct 16, 2030/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Pinned" })).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(screen.getByText("$490.00")).toBeVisible();
+    expect(load.mock.calls.at(-1)![0]).toBe("/api/puts/QQQ?expiry=2030-11-15&refresh=true");
+    await screen.findByText("$500.00", { selector: ".pm-metrics dd" });
+    view.unmount();
+    render(options);
+    expect(screen.getByText(/Loading QQQ option chain/)).toBeVisible();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(4);
+  });
+
+  it("rechecks old quotes in place, marks failed updates and bounds how long they can be reused", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-10-16T22:00:00Z"));
+    const load = vi.fn().mockResolvedValueOnce(response(payload)).mockRejectedValue(new Error("offline"));
+    vi.stubGlobal("fetch", load);
+    const view = render(options);
+    await screen.findByRole("table");
+    view.rerender(away);
+    vi.setSystemTime(Date.now() + 61_000);
+    view.rerender(options);
+    expect(screen.getByRole("table")).toBeVisible();
+    expect(await screen.findByText(/^Refresh failed · Saved bid \/ ask/)).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+    view.rerender(away);
+    vi.setSystemTime(Date.now() + 15 * 60_000);
+    view.rerender(options);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(await screen.findByText("The option chain is unavailable.")).toBeVisible();
+  });
+
+  it("does not reuse same-day contracts or display an expired response", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2030-11-15T18:00:00Z"));
+    install({ ...payload, dte: 0 });
+    const view = render(options);
+    await screen.findByRole("table");
+    view.rerender(away);
+    view.rerender(options);
+    expect(screen.queryByRole("table")).toBeNull();
+    await screen.findByRole("table");
+    view.rerender(away);
+    vi.setSystemTime(new Date("2030-11-16T18:00:00Z"));
+    view.rerender(options);
+    expect(await screen.findByText("The option chain is unavailable.")).toBeVisible();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("discards a previously valid expiration once the provider stops listing it", async () => {
+    const load = vi.fn().mockResolvedValueOnce(response(payload))
+      .mockResolvedValueOnce(response({ ...payload, expiry: null, dte: null, puts: [], expirations: ["2030-12-20"] }))
+      .mockReturnValue(new Promise(() => {}));
+    vi.stubGlobal("fetch", load);
+    const view = render(options);
+    await screen.findByRole("table");
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByText("No contracts available");
+    view.rerender(away);
+    view.rerender(options);
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("Covered calls", () => {
   const callMode = { side: "call", onStrategy: vi.fn() } as const;
@@ -95,7 +219,7 @@ describe("Covered calls", () => {
       const ticker = url.split("/")[3].split("?")[0];
       return { ok: true, json: async () => url.includes("/calls/") ? callsFor(ticker) : chainFor(ticker) };
     }));
-    const view = render(<OptionsMonitor {...putMode}/>);
+    const view = render(<OptionsMonitor {...putMode}/>, { wrapper: TabCacheProvider });
     fireEvent.click(await screen.findByRole("button", { name: "Pin contract" }));
     expect(view.container.querySelector(".pm-quote-status")).toBeNull();
     view.rerender(<OptionsMonitor {...callMode}/>);
@@ -112,6 +236,7 @@ describe("Covered calls", () => {
     expect(await screen.findByRole("heading", { name: "QQQ $475 put" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Pinned" })).toBeVisible();
     expect(screen.queryByLabelText("Cost basis / share")).toBeNull();
+    expect(fetch).toHaveBeenCalledTimes(3);
   });
 
   it("does not display a put response in covered call mode", async () => {
@@ -410,6 +535,10 @@ describe("Put decisions", () => {
     resolveChain({ ...initial, expiry: alternate, puts: [{ ...quote, symbol: "QQQ301220P00475000", bid: 5 }] });
     const updated = await screen.findByRole("slider", { name: "QQQ price at expiration" });
     expect(updated.getAttribute("aria-valuetext")).toContain("+$500");
+    fireEvent.click(screen.getByRole("combobox", { name: "Expiration" }));
+    fireEvent.click(screen.getByRole("option", { name: /Nov 15/ }));
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toContain("+$490");
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
   it("distinguishes delayed quotes and quotes from a prior session", async () => {
     const today = new Date();

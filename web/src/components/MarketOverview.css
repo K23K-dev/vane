@@ -2,6 +2,7 @@
 .market-title-row, .market-panel-head, .market-history-top {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
 }
+.market-saved { margin-left: auto; font: 460 12px/1.3 var(--sans); color: var(--muted); }
 .market-refresh {
   display: flex; align-items: center; justify-content: center; gap: 8px; height: 36px;
   padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-control);
@@ -149,7 +150,7 @@ strong.highlight-value, .highlight-value strong { font: 565 27px/1.12 var(--disp
 }
 .market-chart-grid { stroke: var(--line-strong); stroke-dasharray: 3 5; stroke-width: .85; vector-effect: non-scaling-stroke; }
 .market-chart-line { fill: none; stroke: var(--chart-color); stroke-width: 1.9; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
-.market-crosshair { stroke: #cdc3ff; stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
+.market-crosshair { stroke: color-mix(in srgb, var(--chart-color) 65%, white); stroke-width: 1; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }
 .market-point {
   pointer-events: none; position: absolute; width: 8px; height: 8px;
   transform: translate(-50%, -50%); background: var(--chart-color); border-radius: 50%;

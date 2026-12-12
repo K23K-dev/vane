@@ -5,6 +5,7 @@ from time import time
 import httpx
 import pytest
 
+from quantdesk import calendar_api
 from quantdesk.cache import DiskCache
 from quantdesk.calendar_api import (
     BEA,
@@ -190,6 +191,64 @@ def test_fed_uses_end_of_meeting_and_ignores_minutes_and_strategy_meetings():
     assert [(e.date, e.time_et) for e in _fed_schedule(html)] == [
         (date(2027, 2, 1), None)
     ]
+
+
+def test_calendar_route_reads_disk_without_initializing_httpx(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    cache = DiskCache(tmp_path)
+    with httpx.Client(transport=httpx.MockTransport(published)) as client:
+        expected = CalendarService(cache).upcoming(client, now)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr(calendar_api, "datetime", Clock)
+    monkeypatch.setattr(calendar_api, "calendar_service", lambda: CalendarService(cache))
+    monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("cache hit initialized HTTPX"))
+    assert calendar_api.economic_calendar() == expected
+
+
+def test_feed_clients_reused_until_lifespan_shutdown(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from quantdesk import __version__
+    from quantdesk.app import create_app
+    from quantdesk.feed_http import close_feed_clients
+    from quantdesk.market import MarketService
+
+    close_feed_clients()
+    created = []
+    original = httpx.Client
+
+    def factory(**kwargs):
+        assert kwargs.get("verify", True) is True
+        assert kwargs["timeout"] == 6 and kwargs["follow_redirects"]
+        client = original(transport=httpx.MockTransport(published), **kwargs)
+        created.append(client)
+        return client
+
+    monkeypatch.setattr("quantdesk.app.is_hosted", lambda: False)
+    app = create_app()
+    monkeypatch.setattr(httpx, "Client", factory)
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    calendar = CalendarService(DiskCache(tmp_path))
+    with TestClient(app):
+        assert not created
+        for hour in (0, 5):
+            stamp = now + timedelta(hours=hour)
+            assert MarketService(DiskCache(tmp_path)).snapshot(now=stamp).warnings
+            assert calendar.upcoming(None, stamp).events
+        assert [c.headers["User-Agent"] for c in created] == [
+            f"Vane/{__version__} market overview", f"Vane/{__version__} local research calendar",
+        ]
+        assert all(not c.is_closed for c in created)
+    assert all(c.is_closed for c in created)
+    with TestClient(app):
+        assert calendar.upcoming(None, now + timedelta(hours=10)).events
+        assert len(created) == 3 and not created[-1].is_closed
+    assert created[-1].is_closed
 
 
 def test_calendar_sources_are_cached_and_upcoming_filter_uses_eastern_time(tmp_path):

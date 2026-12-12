@@ -14,7 +14,7 @@ function response(payload: unknown, status = 200) {
 function installFetch(earnings?: (url: string) => Promise<Response>) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input);
-    if (url === "/api/market") return response({indicators: [], sectors: [], warnings: [], as_of: "2026-12-09T21:00:00Z"});
+    if (url === "/api/market/summary") return response({indicators: [], sectors: [], warnings: [], as_of: "2026-12-09T21:00:00Z"});
     if (url === "/api/calendar") return response({events: [], warnings: [], fetched_at: "2026-12-09T21:00:00Z"});
     if (earnings && url.startsWith("/api/earnings")) return earnings(url);
     if (url === "/api/earnings") return response({
@@ -39,9 +39,10 @@ function earningsReport(symbol: string, refreshing = false) {
   };
 }
 
-describe("Disclosed", () => {
+describe("Vane", () => {
   afterEach(() => {
     cleanup();
+    localStorage.clear();
     vi.unstubAllGlobals();
     vi.useRealTimers();
   });
@@ -63,7 +64,77 @@ describe("Disclosed", () => {
     expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
       "/", "/?view=options", "/?view=earnings",
     ]);
-    expect(fetchMock).toHaveBeenCalledWith("/api/market", expect.anything());
+    expect(fetchMock).toHaveBeenCalledWith("/api/market/summary", expect.anything());
+  });
+
+  it("downloads only selected charts, reuses them for drawdowns and keeps histories across tabs", async () => {
+    // Start on Monday and skip weekends, as the ETF source does.
+    const history = Array.from({length: 500}, (_, i) => ({
+      date: new Date(Date.UTC(2024, 0, 1 + i + 2 * Math.floor(i / 5))).toISOString().slice(0, 10), value: 110 + i / 10,
+      open: 110 + i / 10, high: 111 + i / 10, low: 109 + i / 10,
+    }));
+    const spy = { id: "spy", label: "SPY", unit: "usd", history, value: history.at(-1)!.value, as_of: history.at(-1)!.date,
+      change: 1, change_pct: 1, source: "Test", source_url: "https://example.com", note: null };
+    const cape = { ...spy, id: "cape", label: "CAPE", unit: "multiple",
+      history: history.map(({date, value}) => ({date, value})) };
+    const brief = { as_of: "2026-06-01T21:00:00Z", warnings: [], sectors: [], partial_history: ["spy", "cape"],
+      indicators: [{...spy, history: cape.history.slice(-340)}, {...cape, history: cape.history.slice(-28)}] };
+    const load = vi.fn((url: string) => {
+      if (url === "/api/market/summary") return response(brief);
+      if (url === "/api/market/history/cape") return response(cape);
+      if (url === "/api/market/history/spy") return response(spy);
+      if (url === "/api/calendar") return response({events: []});
+      return response({detail: "Unexpected route"}, 404);
+    });
+    vi.stubGlobal("fetch", load);
+    const user = userEvent.setup();
+    window.history.replaceState({}, "", "/?view=options");
+    render(<App/>);
+    const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
+    const requested = () => load.mock.calls.map(([path]) => path).filter(s => s.startsWith("/api/market"));
+    expect(requested()).toEqual(["/api/market/summary"]);
+    await user.click(nav.getByRole("link", {name: "Market"}));
+    expect(await screen.findByRole("img", {name: /CAPE history/})).toBeVisible();
+    expect(requested()).toEqual(["/api/market/summary", "/api/market/history/cape"]);
+    await user.click(screen.getByRole("button", {name: "View S&P 500 history"}));
+    expect(await screen.findByRole("button", {name: "Candlestick chart"})).toBeVisible();
+    await user.click(screen.getByRole("button", {name: /SPY drawdown/}));
+    expect(screen.getByLabelText("Drawdown details")).toBeVisible();
+    await user.click(nav.getByRole("link", {name: "Options"}));
+    await user.click(nav.getByRole("link", {name: "Market"}));
+    expect(screen.getByRole("img", {name: /CAPE history/})).toBeVisible();
+    expect(requested()).toEqual(["/api/market/summary", "/api/market/history/cape", "/api/market/history/spy"]);
+  });
+
+  it("restores a recent overview and chart while refreshing, and discards expired data", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-11T21:00:00Z"));
+    const cape = { id: "cape", label: "CAPE", unit: "multiple", value: 34, change: 1, change_pct: 3,
+      as_of: "2026-12-01", history: [{date: "2026-11-01", value: 33}, {date: "2026-12-01", value: 34}] };
+    const saved = { as_of: new Date().toISOString(), partial_history: ["cape"], warnings: [],
+      indicators: [{...cape, history: cape.history.slice(-1)}],
+      sectors: [{ticker: "XLK", name: "Technology", day_pct: 1, month_pct: 2, ytd_pct: 3}] };
+    const market = vi.fn().mockResolvedValueOnce(await response(saved)).mockReturnValue(new Promise(() => {}));
+    const history = vi.fn(() => response(cape));
+    vi.stubGlobal("fetch", (url: string) => {
+      if (url === "/api/market/summary") return market();
+      if (url === "/api/market/history/cape") return history();
+      return response({events: []});
+    });
+    const initial = render(<App/>);
+    await screen.findByRole("img", {name: /CAPE history/});
+    initial.unmount();
+    const next = render(<App/>);
+    expect(screen.getByText("+1.00%")).toBeVisible();
+    expect(screen.getByText("Saved overview")).toBeVisible();
+    expect(screen.getByRole("img", {name: /CAPE history/})).toBeVisible();
+    expect(history).toHaveBeenCalledTimes(1);
+    expect(market).toHaveBeenCalledTimes(2);
+    next.unmount();
+    vi.setSystemTime(new Date("2026-12-12T21:01:00Z"));
+    render(<App/>);
+    expect(screen.queryByText("+1.00%")).toBeNull();
+    expect(screen.queryByRole("img", {name: /CAPE history/})).toBeNull();
   });
 
   it("opens old put links and switches to a shareable covered call view", async () => {
@@ -88,7 +159,7 @@ describe("Disclosed", () => {
     const market = vi.fn()
       .mockImplementationOnce(() => response({ detail: "Source unavailable" }, 502))
       .mockResolvedValue({ok: false, status: 503, json: async () => { throw new SyntaxError(); }});
-    vi.stubGlobal("fetch", (url: string) => url === "/api/market" ? market() : response({events: [], warnings: []}));
+    vi.stubGlobal("fetch", (url: string) => url === "/api/market/summary" ? market() : response({events: [], warnings: []}));
     render(<App/>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Source unavailable");
     await user.click(screen.getByRole("button", {name: "Refresh market data"}));
@@ -166,7 +237,7 @@ describe("Disclosed", () => {
     expect(await screen.findByRole("heading", { name: "Earnings calendar", level: 1 })).toBeVisible();
     expect(await screen.findByRole("link", { name: /TEST0/ })).toBeVisible();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe("/?view=earnings");
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/market", expect.anything());
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/market/summary", expect.anything());
   });
 
   it("sorts day shortcuts and reports by market cap and keeps a matching date when filtering", async () => {
@@ -377,7 +448,7 @@ describe("Disclosed", () => {
       let closeDate = "2026-12-08";
       let dailyReturn = 1;
       const fetchMock = vi.fn((input: RequestInfo | URL) => {
-        if (String(input) === "/api/market") return response({
+        if (String(input) === "/api/market/summary") return response({
           indicators: [], warnings: [], as_of: closeDate,
           sectors: [{ ticker: "XLK", name: "Technology", as_of: closeDate, day_pct: dailyReturn, month_pct: 2, ytd_pct: 3 }],
         });
@@ -409,7 +480,9 @@ describe("Disclosed", () => {
     installFetch();
     const user = userEvent.setup();
     render(<App />);
-    await user.click(screen.getByRole("link", {name: /Disclosed.*open Market overview/}));
+    const brand = screen.getByRole("link", {name: "Vane — open Market overview"});
+    expect(brand).toHaveTextContent("Vane");
+    await user.click(brand);
     expect(await screen.findByRole("heading", {name: "Market overview"})).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe("/");
   });
@@ -420,7 +493,7 @@ describe("Disclosed", () => {
     render(<App />);
     expect(await screen.findByRole("heading", {name: "Market overview"})).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe("/");
-    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(["/api/calendar", "/api/market"]);
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(["/api/calendar", "/api/market/summary"]);
   });
 
   it("syncs navigation when a legacy ticker URL appears in browser history", async () => {

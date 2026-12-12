@@ -44,6 +44,6 @@ class ChartResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
-    service: str = "disclosed-api"
+    service: str = "vane-api"
     version: str
     time: datetime

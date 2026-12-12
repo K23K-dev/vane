@@ -47,6 +47,9 @@ def test_health_is_local_and_reports_version(tmp_path) -> None:
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
     assert response.json()["version"]
+    assert response.json()["service"] == "vane-api"
+    assert client.get("/").json()["service"] == "Vane API"
+    assert client.get("/openapi.json").json()["info"]["title"] == "Vane API"
 
 
 def test_frontend_revalidates_entry_and_caches_versioned_assets(tmp_path):

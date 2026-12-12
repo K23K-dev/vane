@@ -2,7 +2,7 @@ from datetime import date
 from functools import lru_cache
 from typing import Annotated
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import AfterValidator
 
 from quantdesk.cache import DiskCache
@@ -39,3 +39,22 @@ def put_chain(ticker: Ticker, expiry: date | None = None, refresh: bool = False)
 @router.get("/api/calls/{ticker}", response_model=CallSnapshot)
 def call_chain(ticker: Ticker, expiry: date | None = None, refresh: bool = False) -> CallSnapshot:
     return _public_snapshot(_monitor(ticker, "call").snapshot(expiry, refresh=refresh))
+
+
+def _saved_chain(monitor: OptionMonitor[SnapshotT], expiry: date | None, response: Response) -> SnapshotT:
+    snapshot = monitor.saved_snapshot(expiry)
+    headers = {"Cache-Control": "private, no-store"}
+    if snapshot is None:
+        raise HTTPException(status_code=404, detail="No recent option chain available.", headers=headers)
+    response.headers.update(headers)
+    return _public_snapshot(snapshot)
+
+
+@router.get("/api/puts/{ticker}/saved", response_model=PutSnapshot)
+def saved_put_chain(ticker: Ticker, response: Response, expiry: date | None = None) -> PutSnapshot:
+    return _saved_chain(_monitor(ticker), expiry, response)
+
+
+@router.get("/api/calls/{ticker}/saved", response_model=CallSnapshot)
+def saved_call_chain(ticker: Ticker, response: Response, expiry: date | None = None) -> CallSnapshot:
+    return _saved_chain(_monitor(ticker, "call"), expiry, response)

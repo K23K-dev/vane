@@ -13,9 +13,10 @@ from typing import Literal, NamedTuple
 from zoneinfo import ZoneInfo
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from quantdesk.cache import DiskCache
+from quantdesk.feed_http import market_client
 
 EASTERN = ZoneInfo("America/New_York")
 # XLC, the newest of the eleven funds, has no observations before 2018.
@@ -29,6 +30,11 @@ CBOE_VXN_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VXN_Hist
 CBOE_HISTORIES = {"VIXCLS": CBOE_VIX_CSV, "VXNCLS": CBOE_VXN_CSV}
 CHART_ETFS = {"SPY", "QQQ"}
 NYFED_EFFR_CSV = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.csv"
+EFFR_NOTICE = (
+    "The EFFR is subject to the Terms of Use posted at newyorkfed.org. "
+    "The New York Fed is not responsible for Vane’s publication of the EFFR, "
+    "does not endorse any republication and accepts no liability for your use."
+)
 TREASURY_RATES = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates"
 TREASURY_CSV = TREASURY_RATES + "/daily-treasury-rates.csv/all/all"
 SECTORS = {
@@ -85,6 +91,12 @@ class MarketIndicator(BaseModel):
     source_url: str
     note: str | None
     rating: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @field_validator("note")
+    @classmethod
+    def current_attribution(cls, note: str | None, info: ValidationInfo) -> str | None:
+        # Hosted snapshots may predate the current publisher name.
+        return EFFR_NOTICE if info.data.get("id") == "effr" else note
 
 
 class SectorReturn(BaseModel):
@@ -195,9 +207,7 @@ INDICATORS = (
         "fred",
         "Federal Reserve Bank of New York via FRED",
         "https://fred.stlouisfed.org/series/EFFR",
-        "The EFFR is subject to the Terms of Use posted at newyorkfed.org. "
-        "The New York Fed is not responsible for Disclosed’s publication of the EFFR, "
-        "does not endorse any republication and accepts no liability for your use.",
+        EFFR_NOTICE,
     ),
     SeriesInfo(
         "cape",
@@ -507,16 +517,9 @@ class MarketService:
             sectors = [_equity(ticker, name) for ticker, name in SECTORS.items()]
             sources = [info for info in INDICATORS if info.provider != "derived"] + sectors
             self._curves = None
-            with (
-                httpx.Client(
-                    timeout=6,
-                    follow_redirects=True,
-                    headers={"User-Agent": "Disclosed/0.1 market overview"},
-                ) as client,
-                ThreadPoolExecutor(max_workers=6) as workers,
-            ):
+            with ThreadPoolExecutor(max_workers=6) as workers:
                 results = list(
-                    workers.map(lambda info: self._published_series(info, client, now), sources)
+                    workers.map(lambda info: self._published_series(info, None, now), sources)
                 )
             histories = {info.id: (info, history) for info, history, _ in results}
             warnings = [warning for _, _, warning in results if warning]
@@ -546,7 +549,7 @@ class MarketService:
             self._valid_until = now + timedelta(seconds=60 if warnings else 300)
             return self._snapshot
 
-    def _published_series(self, info: SeriesInfo, client: httpx.Client, now: datetime):
+    def _published_series(self, info: SeriesInfo, client: httpx.Client | None, now: datetime):
         if info.provider != "fred":
             return info, *self._series(info, client, now)
         if info.symbol in CBOE_HISTORIES:
@@ -570,7 +573,7 @@ class MarketService:
         return publisher, history, warning
 
     def _series(
-        self, info: SeriesInfo, client: httpx.Client, now: datetime
+        self, info: SeriesInfo, client: httpx.Client | None, now: datetime
     ) -> tuple[SeriesHistory, str | None]:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
@@ -659,7 +662,9 @@ class MarketService:
             return history, f"{info.label}: latest source observation is dated {history[-1][0]}."
         return history, None
 
-    def _download(self, info: SeriesInfo, client: httpx.Client, now: datetime) -> SeriesHistory:
+    def _download(self, info: SeriesInfo, client: httpx.Client | None, now: datetime) -> SeriesHistory:
+        if client is None:
+            client = market_client.get()
         today = now.astimezone(EASTERN).date()
         if info.provider == "cnn":
             response = client.get(FEAR_GREED_CSV)

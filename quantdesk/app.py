@@ -19,6 +19,7 @@ from quantdesk.cache import DiskCache
 from quantdesk.calendar_api import router as calendar_router
 from quantdesk.earnings_api import router as earnings_router
 from quantdesk.errors import SecurityNotFoundError, UpstreamDataError
+from quantdesk.feed_http import close_feed_clients
 from quantdesk.market_api import router as market_router
 from quantdesk.put_api import router as put_router
 from quantdesk.models import (
@@ -62,12 +63,15 @@ def create_app(
         try:
             yield
         finally:
-            if refresh_task is not None:
-                stop.set()
-                await refresh_task
+            try:
+                if refresh_task is not None:
+                    stop.set()
+                    await refresh_task
+            finally:
+                close_feed_clients()
 
     application = FastAPI(
-        title="Disclosed API",
+        title="Vane API",
         version=__version__,
         description="Market indicators, earnings calendars, cash-secured puts and covered calls.",
         lifespan=lifespan,
@@ -77,7 +81,7 @@ def create_app(
     application.include_router(earnings_router)
     application.include_router(market_router)
     application.include_router(put_router)
-    application.add_middleware(GZipMiddleware, minimum_size=64 * 1024, compresslevel=4)
+    application.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
     application.add_middleware(
         CORSMiddleware,
         allow_origins=[
@@ -125,7 +129,7 @@ def create_app(
         @application.get("/", include_in_schema=False)
         def backend_only() -> dict[str, str]:
             return {
-                "service": "Disclosed API",
+                "service": application.title,
                 "status": "ok",
                 "ui": "Build web/dist to serve the chart interface.",
             }

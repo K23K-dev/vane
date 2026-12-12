@@ -1,17 +1,17 @@
 :root {
   color-scheme: dark;
-  --canvas: #0d0e10;
-  --surface: #141518;
-  --surface-soft: #1d1e22;
-  --ink: #f3f3f5;
-  --muted: #b0b1bc;
-  --subtle: #9496a2;
-  --line: #2c2d33;
-  --line-strong: #3b3d45;
+  --canvas: #0d1010;
+  --surface: #141718;
+  --surface-soft: #1c2222;
+  --ink: #f3f6f5;
+  --muted: #b0bcb9;
+  --subtle: #94a19e;
+  --line: #2a3231;
+  --line-strong: #3b4745;
   --row-line: #ffffff0f;
-  --accent: #b1a1ff;
-  --accent-soft: #262336;
-  --purchase: #50ddb1;
+  --accent: #7cebc7;
+  --accent-soft: #19312b;
+  --purchase: #50da91;
   --sale: #ff7e90;
   --sale-soft: #361f2a;
   --sans: "Geist Variable", "Segoe UI", sans-serif;
@@ -24,6 +24,7 @@
   --radius-small: 2px;
   --gap: 14px;
   font-family: var(--sans);
+  accent-color: var(--accent);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   background: var(--canvas);
@@ -43,7 +44,7 @@ button, a, input, select, summary {
 a { color: inherit; }
 button:enabled, select:enabled, summary { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-::selection { background: #564a93; color: white; }
+::selection { background: #27624e; color: white; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 :where(.panel) {
   min-width: 0;
@@ -107,6 +108,7 @@ button:enabled, select:enabled, summary { cursor: pointer; }
 .global-nav svg, .nav-collapse svg { width: 16px; height: 16px; flex: none; stroke-width: 1.8; }
 .global-nav a:hover { color: var(--ink); }
 .global-nav a[aria-current=page] { color: var(--ink); }
+.global-nav a[aria-current=page] svg { color: var(--accent); }
 .global-nav a[aria-current=page]::after {
   content: ""; position: absolute; inset: auto 0 -1px;
   height: 2px; background: var(--accent);
@@ -139,16 +141,20 @@ button:enabled, select:enabled, summary { cursor: pointer; }
 }
 @media (max-width: 550px) {
   :root { --gutter: 14px; }
-  .wordmark strong { display: none; }
+  .wordmark { gap: 6px; }
+  .wordmark strong { font-size: 19px; }
   .global-nav { width: 100%; justify-content: space-evenly; gap: 6px; }
   .global-nav a { padding-inline: 4px; font-size: 12.5px; }
   .app-shell > main h1 { font-size: 23px; }
 }
-@media (max-width: 370px) {
+@media (max-width: 379px) {
   :root { --gutter: 10px; }
   .site-bar { gap: 6px; }
   .global-nav svg { display: none; }
   .global-nav a { font-size: 12px; }
+}
+@media (max-width: 319px) {
+  .wordmark strong { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }

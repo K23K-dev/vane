@@ -14,7 +14,7 @@ from quantdesk import cloud_snapshots
 from quantdesk.calendar_api import EconomicCalendar, economic_calendar
 from quantdesk.earnings_api import EarningsCalendar, earnings_calendar
 from quantdesk.market import MarketSnapshot
-from quantdesk.market_api import market_service
+from quantdesk.market_api import market_service, market_snapshot, router as market_router
 
 
 def create_hosted_app(dashboard: FastAPI) -> FastAPI:
@@ -53,10 +53,12 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
-    @app.get("/api/market", response_model=MarketSnapshot)
-    def market():
+    def hosted_market() -> MarketSnapshot:
         saved = cloud_snapshots.read_snapshot("market")
-        return saved if saved is not None else market_service().snapshot()
+        return MarketSnapshot.model_validate(saved) if saved is not None else market_service().snapshot()
+
+    app.dependency_overrides[market_snapshot] = hosted_market
+    app.include_router(market_router)
 
     @app.get("/api/calendar", response_model=EconomicCalendar)
     def calendar():

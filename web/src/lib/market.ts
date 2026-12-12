@@ -26,7 +26,13 @@ export type Sector = {
   ticker: string; name: string; as_of: string | null;
   day_pct: number | null; month_pct: number | null; ytd_pct: number | null;
 };
-export type MarketSnapshot = { as_of: string; indicators: Indicator[]; sectors: Sector[]; warnings: string[] };
+export type MarketSnapshot = {
+  as_of: string;
+  indicators: Indicator[];
+  sectors: Sector[];
+  warnings: string[];
+  partial_history?: string[];
+};
 
 export function sentimentLabel(rating?: string) {
   return rating ? rating.charAt(0).toUpperCase() + rating.slice(1) : "—";

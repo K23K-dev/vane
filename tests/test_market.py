@@ -350,8 +350,7 @@ def test_backfill_preserves_newer_saved_close_and_requires_matching_price(tmp_pa
     monkeypatch.setattr(service, "_download", lambda *_: [
         earlier, (saved[0][0], overlap), (date(2026, 12, 10), 103),
     ])
-    with httpx.Client() as client:
-        rows, warning = service._series(info, client, now)
+    rows, warning = service._series(info, None, now)
     assert rows == ([earlier] + saved if overlap == 100 else saved)
     assert "older session" in warning
 
@@ -419,6 +418,24 @@ def test_breadth_counts_only_complete_50_session_windows_and_excludes_ties():
     # A skipped close in one ETF cannot silently shift its baseline back a day.
     histories[1].pop(30)
     assert _sector_breadth(histories) == []
+
+
+def test_first_snapshot_from_disk_needs_no_http_client(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    cache = DiskCache(tmp_path)
+    source = MarketService(cache)
+
+    def download(info, *_):
+        if info == FEAR_GREED:
+            return [(now.date(), 40.0, "fear")]
+        return [(now.date(), 100.0)]
+
+    monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("cache hit initialized HTTPX"))
+    monkeypatch.setattr(source, "_download", download)
+    expected = source.snapshot(now=now)
+    fresh = MarketService(cache)
+    assert fresh.snapshot(now=now) == expected
+    assert fresh.snapshot(now=now + timedelta(minutes=10)).indicators == expected.indicators
 
 
 def test_market_cache_supplies_breadth_without_refetching_sector_prices(tmp_path, monkeypatch):
@@ -493,15 +510,14 @@ def test_bounded_stale_fallback_after_source_error(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service, "_download", offline)
     source = next(info for info in INDICATORS if info.id == "vxn")
-    with httpx.Client() as client:
-        history, warning = service._series(source, client, now)
-        assert history == [(day, 24.3)]
-        assert "saved" in warning
-        expired = time() - 8 * 86400
-        os.utime(saved, (expired, expired))
-        history, warning = service._series(source, client, now)
-        assert history == []
-        assert "unavailable" in warning
+    history, warning = service._series(source, None, now)
+    assert history == [(day, 24.3)]
+    assert "saved" in warning
+    expired = time() - 8 * 86400
+    os.utime(saved, (expired, expired))
+    history, warning = service._series(source, None, now)
+    assert history == []
+    assert "unavailable" in warning
 
 
 @pytest.mark.parametrize(
@@ -614,7 +630,6 @@ def test_equity_feed_cannot_replace_newer_verified_close_with_older_day(
     monkeypatch.setattr(
         service, "_download", lambda *_: [(latest - timedelta(days=1), 85.0)]
     )
-    with httpx.Client() as client:
-        rows, warning = service._series(info, client, now)
+    rows, warning = service._series(info, None, now)
     assert rows == [(latest, 90.0)]
     assert "older session" in warning

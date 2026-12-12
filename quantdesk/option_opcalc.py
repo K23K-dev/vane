@@ -12,6 +12,7 @@ from typing import TypeVar
 
 import httpx
 
+from quantdesk import USER_AGENT
 from quantdesk.cache import DiskCache
 from quantdesk.option_chain import (
     EASTERN,
@@ -59,7 +60,7 @@ def _request(cache: DiskCache, token: str, key: str, endpoint: str, params: dict
     _recent_requests.append(time.monotonic())
     cache.put_json(NAMESPACE, budget_key, {"date": day, "daily": daily + 1, "monthly": monthly + 1})
     headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
-               "User-Agent": "Disclosed/0.1 options monitor"}
+               "User-Agent": f"{USER_AGENT} options monitor"}
     try:
         response = httpx.get(f"{BASE}/{endpoint}", params=params, headers=headers, timeout=3.5,
                              follow_redirects=False)

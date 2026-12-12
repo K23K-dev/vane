@@ -1,12 +1,14 @@
-import { useEffect, useState, type MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { CalendarDays, ChartCandlestick, Layers3, PanelTopClose, PanelTopOpen } from "lucide-react";
 import EarningsCalendar, { type SavedEarnings } from "./components/EarningsCalendar";
 import MarketOverview from "./components/MarketOverview";
 import OptionsMonitor from "./components/OptionsMonitor";
 import { fetchJson } from "./lib/api";
 import type { MarketSnapshot } from "./lib/market";
+import { rememberMarket, savedMarket } from "./lib/marketPreview";
 import type { OptionSide } from "./lib/options";
 import { pollVisible } from "./lib/refresh";
+import { recentlyLoaded, TabCacheProvider } from "./lib/tabCache";
 
 const views = [
   { id: "market", label: "Market", icon: ChartCandlestick },
@@ -46,11 +48,17 @@ function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: ()
 }
 
 export default function App() {
+  return <TabCacheProvider><Dashboard/></TabCacheProvider>;
+}
+
+function Dashboard() {
   const [{ view, side = "put" }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem("disclosed.compact-nav") === "true"; } catch { return false; }
   });
-  const [market, setMarket] = useState<MarketSnapshot | null>(null);
+  const [market, setMarket] = useState<MarketSnapshot | null>(savedMarket);
+  const [showingSaved, setShowingSaved] = useState(!!market);
+  const lastMarket = useRef<{ received: number; revision: number } | null>(null);
   const [marketError, setMarketError] = useState("");
   const [marketBusy, setMarketBusy] = useState(false);
   const [marketRevision, setMarketRevision] = useState(0);
@@ -59,11 +67,18 @@ export default function App() {
   useEffect(() => {
     if (!marketActive) return;
     return pollVisible(async (signal) => {
+      const last = lastMarket.current;
+      if (last?.revision === marketRevision && recentlyLoaded(last.received)) return;
       setMarketBusy(true);
       setMarketError("");
       try {
-        const next = await fetchJson<MarketSnapshot>("/api/market", signal);
-        if (!signal.aborted) setMarket(next);
+        const next = await fetchJson<MarketSnapshot>("/api/market/summary", signal);
+        if (signal.aborted) return;
+        lastMarket.current = { received: Date.now(), revision: marketRevision };
+        // Replace the browser preview on first load, even if only source notes changed.
+        setMarket(previous => last && previous?.as_of === next.as_of ? previous : next);
+        setShowingSaved(false);
+        rememberMarket(next);
       } catch (reason) {
         if (!signal.aborted) setMarketError(reason instanceof Error ? reason.message : "Market data unavailable.");
       } finally {
@@ -71,8 +86,8 @@ export default function App() {
       }
     });
   }, [marketActive, marketRevision]);
-  const vxn = market?.indicators.find(indicator => indicator.id === "vxn");
-  const vix = market?.indicators.find(indicator => indicator.id === "vix");
+  const vxn = !showingSaved ? market?.indicators.find(indicator => indicator.id === "vxn") : null;
+  const vix = !showingSaved ? market?.indicators.find(indicator => indicator.id === "vix") : null;
 
   useEffect(() => {
     function syncFromLocation() {
@@ -99,11 +114,11 @@ export default function App() {
           <a
             className="wordmark"
             href="/"
-            aria-label="Disclosed — open Market overview"
+            aria-label="Vane — open Market overview"
             onClick={(event) => handleClientNavigation(event, () => openView("market"))}
           >
-            <img src="/favicon.svg" alt="" width="32" height="32"/>
-            <strong>Disclosed</strong>
+            <img src="/favicon.svg?vane" alt="" width="28" height="28"/>
+            <strong>Vane</strong>
           </a>
 
           <nav className="global-nav" aria-label="Primary navigation">
@@ -125,7 +140,7 @@ export default function App() {
       </header>
 
       {view === "market" && (
-        <MarketOverview data={market} loading={marketBusy} error={marketError} revision={marketRevision}
+        <MarketOverview data={market} loading={marketBusy} saved={showingSaved} error={marketError} revision={marketRevision}
           onRefresh={() => setMarketRevision(value => value + 1)} />
       )}
       {view === "options" && (

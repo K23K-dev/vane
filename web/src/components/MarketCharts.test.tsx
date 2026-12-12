@@ -45,6 +45,9 @@ it("shows chart history and source links without captions and opens the exact Tr
   render(<MarketOverview data={data} loading={false} error="" onRefresh={() => {}}/>);
   expect(screen.queryByText("Federal funds rate notice")).not.toBeInTheDocument();
   expect(screen.queryByText("EFFR attribution")).not.toBeInTheDocument();
+  const metrics = screen.getByRole("region", { name: "Market indicators" });
+  expect(within(metrics).getAllByRole("button")).toHaveLength(9);
+  expect(metrics.querySelector("[title], svg title")).toBeNull();
   for (const [id, label, symbol] of indicators) {
     fireEvent.click(screen.getByRole("button", { name: `View ${label} history` }));
     const panel = within(screen.getByRole("region", { name: `${label} history` }));
@@ -148,7 +151,7 @@ it("dates a lagging sentiment score and hides expired scores without disabling p
   expect(screen.getByRole("button", { name: "View S&P 500 history" })).toBeEnabled();
 });
 
-it("opens independent drawdowns with the peak, high date and close for the selected day across zoom levels", () => {
+it("opens independent drawdowns with the peak, high date and close for the selected day across chart periods", () => {
   const history = weekdayHistory("2023-01-03", "2026-12-11");
   history.at(-3)!.value = 250;
   history.at(-2)!.value = 225;
@@ -274,6 +277,10 @@ it("defaults daily history to five years with distinct year labels and keeps eac
   expect(screen.getByText("Dec 14, 2021")).toBeVisible();
   fireEvent.click(periods.getByRole("button", {name: "2Y"}));
   expect(screen.getByText("Dec 11, 2026")).toBeVisible();
+  expect(fireEvent.wheel(chart, {deltaY: -300, clientX: 20, cancelable: true})).toBe(true);
+  expect(fireEvent.keyDown(chart, {key: "+", cancelable: true})).toBe(true);
+  fireEvent.doubleClick(chart);
+  expect(periods.getByRole("button", {name: "2Y", pressed: true})).toBeVisible();
   firstPoint();
   expect(screen.getByText("Dec 11, 2024")).toBeVisible();
   fireEvent.click(periods.getByRole("button", {name: "All"}));

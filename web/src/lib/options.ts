@@ -45,14 +45,20 @@ export function normalizeTicker(value: string) {
   return /^[A-Za-z]{1,5}(?:[.-][A-Za-z])?$/.test(symbol) ? symbol.toUpperCase().replace(".", "-") : "";
 }
 
-export async function loadChain(side: OptionSide, ticker: string, expiry: string, signal: AbortSignal, refresh = false): Promise<OptionChain> {
+export async function loadChain(
+  side: OptionSide, ticker: string, expiry: string, signal: AbortSignal, mode: "normal" | "refresh" | "saved" = "normal",
+): Promise<OptionChain> {
   const query = new URLSearchParams();
   if (expiry) query.set("expiry", expiry);
-  if (refresh) query.set("refresh", "true");
-  const url = "/api/" + side + "s/" + encodeURIComponent(ticker) + (query.size ? "?" + query : "");
+  if (mode === "refresh") query.set("refresh", "true");
+  const path = "/api/" + side + "s/" + encodeURIComponent(ticker) + (mode === "saved" ? "/saved" : "");
+  const url = path + (query.size ? "?" + query : "");
   const { calls, puts, ...chain } = await fetchJson<PutChain | CallChain>(url, signal);
   const rows = side === "call" ? calls : puts;
   if (chain.ticker !== ticker || !Array.isArray(rows)) throw new Error("Mismatched option chain.");
+  if (rows.length && (!chain.expiry || (expiry && chain.expiry !== expiry)
+    || daysToExpiration(chain.expiry) === null || !chain.expirations.includes(chain.expiry)
+    || chain.dte == null || chain.dte < 0)) throw new Error("Invalid option expiration.");
   return { ...chain, rows, side };
 }
 

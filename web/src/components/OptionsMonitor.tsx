@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Bookmark, Check, RefreshCw, Search } from "lucide-react";
 import { formatDate, formatDateTime, money, signed, todayEastern } from "../lib/format";
 import { pollVisible } from "../lib/refresh";
+import { recentlyLoaded, useTabCache } from "../lib/tabCache";
 import { tradingViewChart, tradingViewStockChart } from "../lib/tradingView";
 import Payoff from "./Payoff";
 import QuoteSelect from "./QuoteSelect";
@@ -189,6 +190,7 @@ type WorkspaceProps = MonitorProps & {
 };
 
 function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customCost, onCostChange }: WorkspaceProps) {
+  const cache = useTabCache();
   const covered = side === "call";
   const index = ticker === "QQQ" ? "VXN" : ticker === "SPY" ? "VIX" : null;
   const volatility = index === "VXN" ? vxn : vix;
@@ -198,8 +200,9 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
   const [pin, setPin] = useState<Pin | null>(() => readPin(ticker, side));
   const [expiry, setExpiry] = useState(() => pin && pin.expiry >= today ? pin.expiry : "");
   const [symbol, setSymbol] = useState<string | null>(pin?.symbol ?? null);
-  const [data, setData] = useState<OptionChain | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<OptionChain | null>(() => cache.chain(ticker, side, expiry)?.data ?? null);
+  const [loading, setLoading] = useState(!data);
+  const [saved, setSaved] = useState(!!data);
   const [error, setError] = useState("");
   const [version, setVersion] = useState(0);
   const [fillChoice, setFillChoice] = useState("bid");
@@ -211,38 +214,70 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     setVersion(value => value + 1);
   }
 
+  const loadedTicker = data?.rows.length ? data.ticker : null;
   useEffect(() => {
-    let lastResult: OptionChain | null = null;
-    setLoading(true);
+    if (loadedTicker) {
+      try { localStorage.setItem(tickerKey, loadedTicker); } catch { /* Storage is optional. */ }
+    }
+  }, [loadedTicker]);
+
+  useEffect(() => {
+    let lastExpiry = cache.chain(ticker, side, expiry)?.data.expiry ?? null;
     setError("");
     return pollVisible(async (signal, background) => {
-      const today = todayEastern();
-      const requested = expiry || (lastResult?.expiry && lastResult.expiry >= today ? lastResult.expiry : "");
-      try {
-        const result = await loadChain(side, ticker, requested, signal, !background && version > 0);
+      const requested = expiry || (background && lastExpiry && lastExpiry >= todayEastern() ? lastExpiry : "");
+      const manual = !background && version > 0;
+      const hit = cache.chain(ticker, side, requested);
+      if (!manual && hit && recentlyLoaded(hit.received)) {
+        setLoading(false);
+        return;
+      }
+      setLoading(true);
+      setData(hit?.data ?? null);
+      setSaved(!!hit);
+      // A fresh disk hit usually finishes in milliseconds. Only race slower provider
+      // requests against the server's saved chain, and never let it replace a new quote.
+      let pending = true;
+      let preview: OptionChain | undefined;
+      const timer = hit ? undefined : window.setTimeout(async () => {
         if (signal.aborted) return;
-        // Keep the previous chain on temporary provider failures until its expiration retires.
-        const retiring = requested && (requested < today || (result.expirations.length > 0 && !result.expirations.includes(requested)));
-        if (background && lastResult?.rows.length && !result.rows.length && !retiring && lastResult.expiry && lastResult.expiry >= today) return;
-        if (!lastResult?.rows.length && result.rows.length) {
-          try { localStorage.setItem(tickerKey, ticker); } catch { /* Storage is optional. */ }
+        try {
+          const cached = await loadChain(side, ticker, requested, signal, "saved");
+          if (signal.aborted || !pending || !cached.quote_cached || !cached.rows.length) return;
+          preview = cached;
+          setData(cached);
+          setSaved(true);
+        } catch { /* A matching recent chain may not exist. */ }
+      }, 90);
+      try {
+        const result = await loadChain(side, ticker, requested, signal, manual ? "refresh" : "normal");
+        if (signal.aborted) return;
+        // Keep a matching prior chain on temporary failure, never a retired expiry.
+        const prior = hit?.data ?? preview;
+        if (!result.rows.length && prior?.expiry && (!result.expirations.length || result.expirations.includes(prior.expiry))) {
+          throw new Error("No updated quotes.");
         }
-        lastResult = result;
+        cache.remember(result, requested);
+        lastExpiry = result.expiry;
         setData(result);
+        setSaved(false);
         setSymbol(previous => selectStrike(result.rows, result.spot, previous, side)?.symbol ?? previous);
         setError("");
       } catch {
-        if (!signal.aborted && (!lastResult?.rows.length || (lastResult.expiry && lastResult.expiry < today))) {
-          setData(null);
-          setError("The option chain is unavailable.");
-        }
+        if (signal.aborted) return;
+        const fallback = cache.chain(ticker, side, requested)?.data ?? preview;
+        setData(fallback ?? null);
+        setSaved(!!fallback);
+        setError(fallback ? "Refresh failed" : "The option chain is unavailable.");
       } finally {
+        pending = false;
+        window.clearTimeout(timer);
         if (!signal.aborted) setLoading(false);
       }
     });
-  }, [side, ticker, expiry, version]);
+  }, [cache, side, ticker, expiry, version]);
 
-  const chain = loading || error ? null : data;
+  const chain = data?.expiry && data.expiry >= today ? data : null;
   const contract = useMemo(() => chain ? selectStrike(chain.rows, chain.spot, symbol, side) : undefined, [chain, symbol, side]);
   const { strike, bid, ask } = contract ?? {};
   const spot = chain?.spot;
@@ -271,7 +306,12 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     setExpiry(next);
     setVersion(0);
     selectContract(nextSymbol);
-    if (next !== expiry) setLoading(true);
+    if (next !== expiry) {
+      const hit = cache.chain(ticker, side, next);
+      setData(hit?.data ?? null);
+      setSaved(!!hit);
+      setLoading(!hit);
+    }
   }
   function selectContract(next: string | null) {
     setSymbol(next);
@@ -296,8 +336,17 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
   if (eod) bidAskLabel = "End-of-day bid / ask" + (session ? " · " + formatDate(session) : "");
   else if (quoteDay && quoteDay < today) bidAskLabel = "Prior-session bid / ask · " + observed;
   else if (chain?.quote_kind === "delayed") bidAskLabel = "Delayed bid / ask" + (observed ? " · " + observed : "");
-  if (chain?.quote_cached) bidAskLabel = "Saved bid / ask · " + (observed || formatDateTime(chain.fetched_at));
-  const status = !contract ? "" : historical ? "Historical last trade" : hasQuote ? bidAskLabel : "Quote unavailable";
+  let status = !contract ? "" : historical ? "Historical last trade" : hasQuote ? bidAskLabel : "Quote unavailable";
+  if (chain && contract && (saved || chain.quote_cached)) {
+    const asOf = observed || formatDateTime(chain.fetched_at);
+    if (historical) status = "Saved last trade · " + formatDateTime(contract.last_trade_at ?? undefined);
+    else if (!hasQuote) status = "Saved chain · " + asOf;
+    else if (eod || chain.quote_kind === "delayed" || (quoteDay && quoteDay < today)) {
+      status = "Saved · " + bidAskLabel + (observed ? "" : " · " + asOf);
+    }
+    else status = "Saved bid / ask · " + asOf;
+    if (error) status = error + " · " + status;
+  }
   const availableExpirations = data?.expirations ?? [];
   const expiryOptions = availableExpirations.map(day => {
     const days = daysToExpiration(day, today);
@@ -327,8 +376,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           <QuoteSelect label="Expiration" value={displayedExpiry} options={expiryOptions} onChange={selectExpiry}/>
           <button className="pm-secondary" type="button" disabled={loading} onClick={refresh}><RefreshCw aria-hidden="true"/>Refresh</button>
         </div>
-        {loading ? <p className="pm-empty" role="status">Loading {ticker} option chain…</p>
-          : data?.rows.length ? <QuoteTable chain={data} selected={contract?.symbol} onSelect={selectContract}/>
+        {loading && !data ? <p className="pm-empty" role="status">Loading {ticker} option chain…</p>
+          : chain?.rows.length ? <QuoteTable chain={chain} selected={contract?.symbol} onSelect={selectContract}/>
           : <div className="pm-empty" role="status"><h3>{error || "No contracts available"}</h3>
             {data?.quote_issue && <p>{data.quote_issue}</p>}
             {expiry && <button type="button" className="pm-secondary" onClick={() => selectExpiry("")}>Load default expiration</button>}

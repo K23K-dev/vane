@@ -1,6 +1,6 @@
 import os
 import time
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -90,6 +90,103 @@ def test_setup_prompt_only_appears_on_desktop(api, monkeypatch):
     put_api._monitor.cache_clear()
     assert not api.client.get(URL).json()["quote_setup_required"]
     assert put_api.get_puts("QQQ").quote_setup_required
+
+
+@pytest.mark.parametrize("url", [URL, CALL_URL])
+def test_saved_chain_reads_only_the_requested_ticker_side_and_expiry(api, url):
+    saved = url + "/saved"
+    missing = api.client.get(saved)
+    assert missing.status_code == 404 and "no-store" in missing.headers["cache-control"]
+    assert api.client.get(saved + "?expiry=invalid").status_code == 422
+    assert api.client.get(saved.replace("QQQ", "TOOLONG")).status_code == 422
+    initial = api.client.get(url).json()
+    api.config["now"] = NOW + timedelta(minutes=14)
+    for params in ({}, {"expiry": initial["expiry"]}):
+        response = api.client.get(saved.replace("QQQ", "qqq"), params=params)
+        assert response.status_code == 200 and "no-store" in response.headers["cache-control"]
+        assert response.json() == {**initial, "quote_cached": True}
+    assert api.client.get(saved, params={"expiry": JAN_15.isoformat()}).status_code == 404
+    assert api.client.get(saved.replace("QQQ", "SPY")).status_code == 404
+    opposite = URL if url == CALL_URL else CALL_URL
+    assert api.client.get(opposite + "/saved").status_code == 404
+    api.config["token"] = "different-feed"
+    assert api.client.get(saved).status_code == 404
+    assert api.yahoo.call_count + api.yahoo_calls.call_count == 1
+    api.opc.assert_not_called()
+    api.opc_calls.assert_not_called()
+
+
+def test_saved_call_reads_specific_expiry_preserving_quote_times_and_provider_scope(api):
+    api.config["token"] = "first-token"
+    params = {"expiry": JAN_15.isoformat()}
+    initial = api.client.get(CALL_URL, params=params).json()
+    api.config["now"] += timedelta(minutes=5)
+    assert api.client.get(CALL_URL + "/saved", params=params).json() == {**initial, "quote_cached": True}
+    assert api.client.get(CALL_URL + "/saved").status_code == 404
+    api.config["token"] = "second-token"
+    assert api.client.get(CALL_URL + "/saved", params=params).status_code == 404
+    api.opc_calls.assert_called_once()
+    api.yahoo_calls.assert_not_called()
+
+
+def test_saved_chain_suppresses_hosted_setup_and_never_waits_on_pending_refresh(api, monkeypatch):
+    assert api.client.get(URL).json()["quote_setup_required"]
+    monkeypatch.setenv("QUANTDESK_HOSTED", "true")
+    put_api._monitor.cache_clear()
+    assert api.client.get(URL + "/saved").status_code == 404
+    hosted = api.client.get(URL).json()
+    assert not hosted["quote_setup_required"]
+    monitor = put_api._monitor("QQQ")
+    api.config["now"] += timedelta(minutes=5)
+    pending = Mock()
+    monitor._pending[monitor._session_key(NOW, "yahoo", None)] = pending
+    assert api.client.get(URL + "/saved").json() == {**hosted, "quote_cached": True}
+    pending.result.assert_not_called()
+    assert api.yahoo.call_count == 2
+
+
+def test_saved_chain_checks_both_disk_age_and_snapshot_time(api):
+    initial = api.client.get(CALL_URL).json()
+    saved = CALL_URL + "/saved"
+    api.config["now"] = NOW + timedelta(seconds=900)
+    assert api.client.get(saved).json() == {**initial, "quote_cached": True}
+    for offset in (-1, 901):
+        api.config["now"] = NOW + timedelta(seconds=offset)
+        assert api.client.get(saved).status_code == 404
+    api.config["now"] = NOW
+    aged = time.time() - 901
+    for path in api.monitor.cache.root.rglob("*.cache"):
+        os.utime(path, (aged, aged))
+    assert api.client.get(saved).status_code == 404
+    api.yahoo_calls.assert_called_once()
+
+
+def test_saved_chain_rejects_session_crossover_even_if_provider_reused_an_earlier_fetch(api):
+    before_open = datetime(2026, 12, 10, 14, 29, tzinfo=UTC)
+    api.config["now"] = before_open
+    initial = api.client.get(URL).json()
+    api.config["now"] += timedelta(minutes=1)
+    assert api.client.get(URL + "/saved").status_code == 404
+    key = api.monitor._session_key(api.config["now"], "yahoo", None)
+    api.monitor.cache.put_json(api.monitor.quote_namespace, key, initial)
+    assert api.client.get(URL + "/saved").status_code == 404
+    api.yahoo.assert_called_once()
+
+
+def test_saved_chain_filters_retired_dates_and_rejects_invalid_selected_contracts(api):
+    now = datetime(2027, 1, 8, 21, 15, tzinfo=UTC)
+    api.config["now"] = now
+    key = api.monitor._session_key(now, "yahoo", None)
+    valid = snapshot(YAHOO_SOURCE, JAN_15, now, two_sided=False).model_dump(mode="json")
+    retired = snapshot(YAHOO_SOURCE, JAN_8, now, two_sided=False).model_dump(mode="json")
+    for invalid in (retired, {**valid, "expirations": []}, {**valid, "ticker": "SPY"}, {**valid, "puts": []},
+                    {**valid, "source": option_opcalc.SOURCE}, {**valid, "fetched_at": "2027-01-08T21:15:00"}):
+        api.monitor.cache.put_json(api.monitor.quote_namespace, key, invalid)
+        assert api.client.get(URL + "/saved").status_code == 404
+    api.monitor.cache.put_json(api.monitor.quote_namespace, key, valid)
+    result = api.client.get(URL + "/saved").json()
+    assert result["expirations"] == [JAN_15.isoformat()] and result["dte"] == 7
+    api.yahoo.assert_not_called()
 
 
 def test_symbol_routes_normalize_before_caching_and_validate_before_fetch(api):

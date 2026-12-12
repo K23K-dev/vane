@@ -3,6 +3,7 @@ from concurrent.futures import Future
 from datetime import UTC, date, datetime, timedelta
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pandas as pd
 import pytest
@@ -75,15 +76,57 @@ def test_option_close_depends_on_underlying_and_short_sessions(day, hour):
     assert options_close(expiry, "AAPL") == datetime(2026, 12, day, hour, tzinfo=UTC)
 
 
-def test_trade_iv_uses_exact_minute_and_pretrade_bill_rate(monkeypatch):
+def test_quoted_yahoo_ivs_skip_trade_history_and_solver(monkeypatch):
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    chain = SimpleNamespace(
+        puts=pd.DataFrame([_record(), _record(96), _record(97, lastTradeDate=None, impliedVolatility=None)]),
+        underlying={"symbol": "QQQ", "currency": "USD", "regularMarketPrice": 100, "regularMarketTime": now.timestamp()},
+    )
+    instrument = SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain, history=Mock())
+    ticker = Mock(return_value=instrument)
+    solve = Mock()
+    monkeypatch.setattr(put_monitor.yf, "Ticker", ticker)
+    monkeypatch.setattr(put_monitor, "_implied_vol", solve)
+    result = put_monitor.load_yahoo_puts(None, now)
+    ticker.assert_called_once_with("QQQ")
+    instrument.history.assert_not_called()
+    solve.assert_not_called()
+    assert [row.iv for row in result.puts] == [.23, .23, None]
+    assert result.puts[0].last_price == 2.11
+    assert all(row.trade_iv_estimate is None for row in result.puts)
+
+
+def test_history_failure_keeps_quotes_and_trades_separate(monkeypatch):
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    chain = SimpleNamespace(
+        puts=pd.DataFrame([_record(), _record(96, bid=0, ask=0)]),
+        underlying={"symbol": "QQQ", "currency": "USD", "regularMarketPrice": 100, "regularMarketTime": now.timestamp()},
+    )
+    instrument = SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain,
+                                 history=Mock(side_effect=TimeoutError))
+    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: instrument)
+    snapshot = put_monitor.load_yahoo_puts(None, now)
+    instrument.history.assert_called_once()
+    quoted, historical = snapshot.puts
+    assert quoted.bid == 2 and quoted.iv == .23 and quoted.trade_iv_estimate is None
+    assert historical.last_price == 2.11 and historical.bid is historical.iv is historical.trade_iv_estimate is None
+    assert any("historical IV estimates" in warning for warning in snapshot.warnings)
+
+
+def test_trade_iv_only_fills_missing_ivs_using_exact_minute_and_pretrade_bill_rate(monkeypatch):
     expiry = date(2027, 1, 8)
     trade = datetime(2026, 12, 9, 15, 0, 13, tzinfo=UTC)
     now = datetime(2026, 12, 10, tzinfo=UTC)
     days = (datetime(2027, 1, 8, 21, tzinfo=UTC) - trade).total_seconds() / 86400
     premium = put_monitor._american_put(100, 95, days / 365, 0.27, 0.04, 0.006)
-    first = PutRow(symbol="A", strike=95, last_trade_at=trade, last_price=premium)
-    unmatched = first.model_copy(update={"symbol": "B", "last_trade_at": trade.replace(minute=2)})
-    snapshot = PutSnapshot(fetched_at=now, expiry=expiry, dte=29, puts=[first, unmatched])
+    rows = put_monitor._rows([
+        _record(95, bid=0, ask=0, lastPrice=premium),
+        _record(96, lastTradeDate=trade.replace(minute=2), impliedVolatility=None),
+        _record(97, impliedVolatility=0.00001),
+        _record(98),
+    ], 100, expiry, now)
+    snapshot = PutSnapshot(fetched_at=now, expiry=expiry, dte=29, puts=rows)
+    first, unmatched, missing_iv, quoted = snapshot.puts
     minutes = pd.DataFrame({"Close": [100.0, 110.0]}, index=pd.to_datetime([
         "2026-12-09T14:59:00Z", "2026-12-09T15:00:00Z",
     ]))
@@ -92,12 +135,34 @@ def test_trade_iv_uses_exact_minute_and_pretrade_bill_rate(monkeypatch):
                                  index=pd.to_datetime(["2024-12-01", "2026-09-01", "2026-12-10"]))
     instrument = SimpleNamespace(history=lambda **kwargs: minutes if kwargs["interval"] == "1m" else distributions)
     monkeypatch.setattr(put_monitor.yf, "Ticker", lambda symbol: SimpleNamespace(history=lambda **kwargs: bills))
+    solve = Mock(wraps=put_monitor._implied_vol)
+    monkeypatch.setattr(put_monitor, "_implied_vol", solve)
     put_monitor._estimate_trade_ivs(snapshot, instrument)
+    assert [call.args[1] for call in solve.call_args_list] == [95, 97]
+    assert quoted.iv == .23 and quoted.trade_iv_estimate is None
+    assert missing_iv.bid == 2 and missing_iv.iv is None and missing_iv.trade_iv_estimate is not None
+    assert first.bid is None and first.iv is None
     assert first.trade_iv_estimate == pytest.approx(0.27, abs=0.0001)
     assert first.trade_spot == 100 and first.trade_dte == pytest.approx(days)
     assert first.trade_rate == 0.04 and first.trade_dividend == 0.006
     assert unmatched.trade_iv_estimate is None and unmatched.trade_spot is None
     assert put_monitor._implied_vol(100, 110, 10, 3, 0.04, 0.006) is None
+
+
+def test_missing_pretrade_minute_skips_dividend_and_bill_requests(monkeypatch):
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    expiry = date(2027, 1, 8)
+    rows = put_monitor._rows([_record(bid=0, ask=0)], 100, expiry, now)
+    snapshot = PutSnapshot(fetched_at=now, expiry=expiry, dte=29, puts=rows)
+    minutes = pd.DataFrame({"Close": [110.0]}, index=pd.to_datetime(["2026-12-09T15:00:00Z"]))
+    instrument = SimpleNamespace(history=Mock(return_value=minutes))
+    ticker = Mock()
+    monkeypatch.setattr(put_monitor.yf, "Ticker", ticker)
+    put_monitor._estimate_trade_ivs(snapshot, instrument)
+    instrument.history.assert_called_once()
+    assert instrument.history.call_args.kwargs["interval"] == "1m"
+    ticker.assert_not_called()
+    assert snapshot.puts[0].trade_iv_estimate is None and snapshot.puts[0].last_price == 2.11
 
 
 def test_expiry_selection_and_distinct_timestamps(monkeypatch):
