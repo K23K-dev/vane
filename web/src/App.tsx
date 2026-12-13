@@ -1,36 +1,56 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { CalendarDays, ChartCandlestick, Layers3, PanelTopClose, PanelTopOpen } from "lucide-react";
-import EarningsCalendar, { type SavedEarnings } from "./components/EarningsCalendar";
-import MarketOverview from "./components/MarketOverview";
-import OptionsMonitor from "./components/OptionsMonitor";
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+import { Activity, Bitcoin, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Layers3, ListFilter, PanelTopClose, PanelTopOpen } from "lucide-react";
+import CryptoOverview from "./features/crypto/CryptoOverview";
+import EarningsCalendar, { type SavedEarnings } from "./features/earnings/EarningsCalendar";
+import MarketOverview from "./features/market/MarketOverview";
+import OptionsMonitor from "./features/options/OptionsMonitor";
 import { fetchJson } from "./lib/api";
 import type { MarketSnapshot } from "./lib/market";
 import { rememberMarket, savedMarket } from "./lib/marketPreview";
-import type { OptionSide } from "./lib/options";
+import type { OptionSide } from "./features/options/options";
+import { normalizeTicker } from "./lib/ticker";
 import { pollVisible } from "./lib/refresh";
 import { recentlyLoaded, TabCacheProvider } from "./lib/tabCache";
 
-const views = [
+const MarketSignals = lazy(() => import("./features/signals/MarketSignals"));
+const StockScreener = lazy(() => import("./features/screener/StockScreener"));
+const Backtest = lazy(() => import("./features/backtest/Backtest"));
+const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+const views = ([
   { id: "market", label: "Market", icon: ChartCandlestick },
+  { id: "signals", label: "Signals", icon: Activity },
+  { id: "screener", label: "Screener", icon: ListFilter },
+  { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
   { id: "options", label: "Options", icon: Layers3 },
   { id: "earnings", label: "Earnings", icon: CalendarDays },
-] as const;
+  { id: "crypto", label: "Crypto", icon: Bitcoin },
+] as const).filter(item => local || (item.id !== "screener" && item.id !== "backtest"));
 type AppView = typeof views[number]["id"];
 
-function viewUrl(view: AppView, side?: OptionSide) {
-  if (view === "options" && side === "call") return "/?view=options&strategy=covered-call";
-  return view === "market" ? "/" : "/?view=" + view;
+function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
+  if (view === "market") return "/";
+  const params = new URLSearchParams({view});
+  if (view === "options" && side === "call") params.set("strategy", "covered-call");
+  if (view === "options" && symbol) params.set("symbol", symbol);
+  return "/?" + params;
 }
 
-function readLocation(): { view: AppView; side?: OptionSide; replace?: string } {
+function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; replace?: string } {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get("view");
   if (requested === "puts" && !params.has("ticker")) return { view: "options", replace: viewUrl("options") };
   const view = views.find(item => item.id === requested)?.id;
   if (params.has("ticker") || (requested && !view)) return { view: "market", replace: "/" };
-  if (view === "options") return { view, side: params.get("strategy") === "covered-call" ? "call" : "put" };
-  if (window.location.hash === "#earnings") {
-    return { view: "earnings", replace: viewUrl("earnings") };
+  if (view === "market" && params.get("study") === "conditions") {
+    return { view: "signals", replace: viewUrl("signals") };
+  }
+  if (view === "options") {
+    const symbol = normalizeTicker(params.get("symbol") ?? "") || undefined;
+    return { view, side: params.get("strategy") === "covered-call" ? "call" : "put", symbol };
+  }
+  const hash = window.location.hash.slice(1);
+  if (!view && (hash === "earnings" || hash === "crypto" || (local && hash === "backtest"))) {
+    return { view: hash, replace: viewUrl(hash) };
   }
   return { view: view ?? "market" };
 }
@@ -52,7 +72,7 @@ export default function App() {
 }
 
 function Dashboard() {
-  const [{ view, side = "put" }, setPage] = useState(readLocation);
+  const [{ view, side = "put", symbol }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem("disclosed.compact-nav") === "true"; } catch { return false; }
   });
@@ -62,8 +82,9 @@ function Dashboard() {
   const [marketError, setMarketError] = useState("");
   const [marketBusy, setMarketBusy] = useState(false);
   const [marketRevision, setMarketRevision] = useState(0);
+  const [cryptoRevision, setCryptoRevision] = useState(0);
   const [lastEarnings, setLastEarnings] = useState<SavedEarnings | null>(null);
-  const marketActive = view === "market" || view === "options";
+  const marketActive = view === "market" || view === "signals" || view === "options";
   useEffect(() => {
     if (!marketActive) return;
     return pollVisible(async (signal) => {
@@ -91,26 +112,31 @@ function Dashboard() {
 
   useEffect(() => {
     function syncFromLocation() {
-      const { view, side, replace } = readLocation();
+      const { replace, ...page } = readLocation();
       if (replace) window.history.replaceState(window.history.state, "", replace);
-      setPage({ view, side });
+      setPage(page);
     }
     syncFromLocation();
     window.addEventListener("popstate", syncFromLocation);
     return () => window.removeEventListener("popstate", syncFromLocation);
   }, []);
 
-  function openView(nextView: AppView, nextSide?: OptionSide) {
+  function openView(nextView: AppView, nextSide?: OptionSide, symbol?: string) {
     if (view === nextView && (!nextSide || side === nextSide)) return;
-    window.history.pushState({}, "", viewUrl(nextView, nextSide));
-    setPage({ view: nextView, side: nextSide });
+    window.history.pushState({}, "", viewUrl(nextView, nextSide, symbol));
+    setPage({ view: nextView, side: nextSide, symbol });
     document.documentElement.scrollTop = 0;
   }
+
+  const marketProps = {
+    data: market, loading: marketBusy, saved: showingSaved, error: marketError, revision: marketRevision,
+    onRefresh: () => setMarketRevision(value => value + 1),
+  };
 
   return (
     <div className={"app-shell" + (compact ? " compact-nav" : "")}>
       <header className="site-header">
-        <div className="site-bar">
+        <div className={local ? "site-bar local-nav" : "site-bar"}>
           <a
             className="wordmark"
             href="/"
@@ -139,16 +165,35 @@ function Dashboard() {
         </div>
       </header>
 
-      {view === "market" && (
-        <MarketOverview data={market} loading={marketBusy} saved={showingSaved} error={marketError} revision={marketRevision}
-          onRefresh={() => setMarketRevision(value => value + 1)} />
+      {view === "market" && <MarketOverview {...marketProps} onSignals={() => openView("signals")}/>}
+      {view === "signals" && (
+        <Suspense fallback={<main role="status">Loading market signals…</main>}>
+          <MarketSignals {...marketProps}/>
+        </Suspense>
+      )}
+      {view === "screener" && (
+        <Suspense fallback={<main role="status">Loading screener…</main>}>
+          <StockScreener onOptions={ticker => openView("options", "put", ticker)}/>
+        </Suspense>
+      )}
+      {view === "backtest" && (
+        <Suspense fallback={<main role="status">Loading backtest…</main>}>
+          <Backtest/>
+        </Suspense>
       )}
       {view === "options" && (
-        <OptionsMonitor side={side} onStrategy={next => openView("options", next)}
+        <OptionsMonitor side={side} symbol={symbol} onStrategy={next => openView("options", next, symbol)}
+          onSymbolChange={ticker => {
+            window.history.replaceState(window.history.state, "", viewUrl("options", side, ticker));
+            setPage({ view, side, symbol: ticker });
+          }}
           vxn={vxn?.as_of ? vxn.value : null} vix={vix?.as_of ? vix.value : null} />
       )}
 
       {view === "earnings" && <EarningsCalendar saved={lastEarnings} onUpdate={setLastEarnings} />}
+      {view === "crypto" && (
+        <CryptoOverview revision={cryptoRevision} onRefresh={() => setCryptoRevision(value => value + 1)} />
+      )}
     </div>
   );
 }

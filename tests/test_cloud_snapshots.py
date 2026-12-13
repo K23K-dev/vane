@@ -95,7 +95,8 @@ def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
     clock, store, data = deployed
     day = cloud._slot(clock.now)
     for section, body in data.items():
-        key = f"disclosed-dashboard/v1/{section}/{date.max.toordinal() - day.toordinal():07}.json.gz"
+        version = "v2" if section == "market" else "v1"
+        key = f"disclosed-dashboard/{version}/{section}/{date.max.toordinal() - day.toordinal():07}.json.gz"
         store.put(key, gzip.compress(json.dumps(body).encode()))
     originals = store.files.copy()
     assert cloud.read_snapshot("market") is None
@@ -174,6 +175,26 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     recovered = cloud.read_snapshot("market")
     assert recovered["indicators"][1]["as_of"] == "2026-12-18" and not recovered["warnings"]
+
+
+def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(deployed):
+    clock, _, data = deployed
+    market = data["market"]
+    point = {"date": "2026-11-30", "value": 1_360_714_000_000}
+    debt = {**market["indicators"][0], "id": "margin_debt", "label": "Margin debt",
+            "value": point["value"], "as_of": point["date"], "history": [point]}
+    market["indicators"].append(debt)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    market["warnings"] = ["Margin debt: data unavailable from FINRA."]
+    market["indicators"][0]["value"] = 555
+    market["indicators"][1] = {**debt, "as_of": None, "value": None, "history": []}
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    spy, saved = cloud.read_snapshot("market")["indicators"]
+    assert spy["value"] == 555 and saved["history"] == [point]
+    clock.now = datetime(2027, 2, 9, 23, tzinfo=UTC)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    assert cloud.read_snapshot("market")["indicators"][1]["value"] is None
 
 
 def test_optional_sentiment_never_weakens_market_health_checks(deployed):

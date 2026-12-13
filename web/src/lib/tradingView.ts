@@ -1,6 +1,9 @@
+import { displayTicker } from "./ticker";
+
 const indicators = new Map<string, string>([
   ["spy", "AMEX:SPY"],
   ["qqq", "NASDAQ:QQQ"],
+  ["btc", "KRAKEN:BTCUSD"],
   ["vix", "CBOE:VIX"],
   ["vxn", "CBOE:VXN"],
   ["effr", "FRED:EFFR"],
@@ -16,7 +19,7 @@ function chartUrl(symbol: string): string {
 }
 
 export function tradingViewStockChart(ticker: string, exchange?: string | null): string {
-  const symbol = ticker.replace(/-([A-Z])$/, ".$1");
+  const symbol = displayTicker(ticker);
   return chartUrl(exchange ? `${exchange}:${symbol}` : symbol);
 }
 

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from quantdesk.cache import DiskCache
 from quantdesk.feed_http import market_client
+from quantdesk.finra import margin_debt
 
 EASTERN = ZoneInfo("America/New_York")
 # XLC, the newest of the eleven funds, has no observations before 2018.
@@ -122,7 +123,7 @@ class SeriesInfo:
     symbol: str
     label: str
     unit: Unit
-    provider: Literal["yahoo", "fred", "shiller", "cboe", "treasury", "nyfed", "cnn", "derived"]
+    provider: Literal["yahoo", "fred", "shiller", "finra", "cboe", "treasury", "nyfed", "cnn", "derived"]
     source: str
     source_url: str
     note: str | None = None
@@ -175,6 +176,21 @@ FEAR_GREED = SeriesInfo(
     "https://github.com/whit3rabbit/fear-greed-data",
 )
 
+MARGIN_DEBT = SeriesInfo(
+    "margin_debt",
+    "MARGIN_DEBT",
+    "Margin debt",
+    "usd",
+    "finra",
+    "FINRA",
+    "https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics",
+)
+
+# Delayed or missing supplemental feeds should not freeze a day's equity data.
+OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, MARGIN_DEBT)}
+OPTIONAL_WARNINGS = tuple(info.label + ": " for info in OPTIONAL_INDICATORS.values())
+MONTHLY_MAX_AGE = timedelta(days=70)
+
 INDICATORS = (
     _equity("SPY", "S&P 500 · SPY"),
     _equity("QQQ", "Nasdaq-100 · QQQ"),
@@ -219,6 +235,7 @@ INDICATORS = (
         "https://datahub.io/core/s-and-p-500",
         "Monthly observations. The current month's reading is provisional.",
     ),
+    MARGIN_DEBT,
     SECTOR_BREADTH,
     FEAR_GREED,
 )
@@ -465,6 +482,8 @@ def _sector_breadth(histories: list[History]) -> History:
 def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
     day, value = history[-1][:2] if history else (None, None)
     previous = history[-2][1] if len(history) > 1 else None
+    if info == MARGIN_DEBT and previous is not None and history[-2][0] != day.replace(day=1) - timedelta(days=1):
+        previous = None
     change_pct = None
     if info.unit == "count" or info.provider == "cnn":
         if len(history) > 1 and history[-1][0] - history[-2][0] > timedelta(days=7):
@@ -577,13 +596,15 @@ class MarketService:
     ) -> tuple[SeriesHistory, str | None]:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
+        monthly = info.provider in {"shiller", "finra"}
         candles = info.provider == "cboe" or (equity and info.symbol in CHART_ETFS)
         # A warm close-only cache should not delay fetching the first OHLC series.
         # Keep its closes available if the source is offline during the upgrade.
-        version = 3 if candles else 1 if info.provider == "shiller" else 2
+        version = 3 if candles else 1 if monthly else 2
         keys = [f"v{v}:{series_key}" for v in range(version, 0, -1)]
         today = now.astimezone(EASTERN).date()
-        fresh_seconds = 6 * 3600 if info.provider == "shiller" else 900
+        fresh_seconds = 6 * 3600 if monthly else 900
+        fallback_seconds = (45 if monthly else 7) * 86400
         close_check = _latest_close_check(now)
         session_bound = equity or info.provider == "cboe"
 
@@ -620,6 +641,11 @@ class MarketService:
         if equity and today.weekday() >= 5:
             fresh_seconds = 3600
         history = cached(fresh_seconds, current_window=session_bound)
+        if not history and info == MARGIN_DEBT:
+            # Once the latest completed month has arrived, no newer month is possible yet.
+            saved = cached(fallback_seconds)
+            if saved and saved[-1][0] == today.replace(day=1) - timedelta(days=1):
+                return saved, None
         if equity and history and history[-1][0] < today and 300 < close_age <= 7200:
             # Check a lagging daily feed every five minutes around closing time.
             history = cached(300, current_window=True)
@@ -631,12 +657,12 @@ class MarketService:
                 if info.provider == "cnn" and not is_current_sentiment(history[-1][0], today):
                     raise ValueError("Outdated sentiment feed")
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, csv.Error):
-                saved = cached((45 if info.provider == "shiller" else 7) * 86400, allow_legacy=True)
+                saved = cached(fallback_seconds, allow_legacy=True)
                 if saved:
                     return saved, f"{info.label}: source unavailable; showing saved observations."
                 return [], f"{info.label}: data unavailable from {info.source}."
 
-            saved = cached(7 * 86400, allow_legacy=True)
+            saved = cached(fallback_seconds, allow_legacy=True)
             if saved and saved[-1][0] > history[-1][0]:
                 # A longer response can still be missing the latest close. Only join
                 # at an identical observation so a split cannot splice two price scales.
@@ -648,7 +674,7 @@ class MarketService:
                     f"{info.label}: source returned an older session. "
                     f"Showing the saved close for {saved[-1][0]}."
                 )
-            if info.provider == "cnn" and saved:
+            if info.provider in {"cnn", "finra"} and saved:
                 # A partial file with a current last row must not truncate prior history.
                 by_date = {row[0]: row for row in saved}
                 by_date.update((row[0], row) for row in history)
@@ -657,8 +683,8 @@ class MarketService:
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
             self.cache.put_json("market", keys[0], data)
 
-        tolerance = 70 if info.provider == "shiller" else 7
-        if today - history[-1][0] > timedelta(days=tolerance):
+        tolerance = MONTHLY_MAX_AGE if monthly else timedelta(days=7)
+        if today - history[-1][0] > tolerance:
             return history, f"{info.label}: latest source observation is dated {history[-1][0]}."
         return history, None
 
@@ -666,6 +692,8 @@ class MarketService:
         if client is None:
             client = market_client.get()
         today = now.astimezone(EASTERN).date()
+        if info == MARGIN_DEBT:
+            return margin_debt(client, today)
         if info.provider == "cnn":
             response = client.get(FEAR_GREED_CSV)
             response.raise_for_status()

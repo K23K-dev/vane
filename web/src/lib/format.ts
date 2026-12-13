@@ -13,9 +13,19 @@ const wholeDollars = new Intl.NumberFormat("en-US", { style: "currency", currenc
 export const todayEastern = (now = new Date()) => easternDay.format(now);
 export const timeEastern = (now: Date) => easternClock.format(now);
 
+export function validDate(date: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
+    && new Date(date).toISOString().slice(0, 10) === date;
+}
+
 export function money(value?: number | null, digits: 0 | 2 = 2) {
   if (value == null || !Number.isFinite(value)) return "—";
   return (digits === 0 ? wholeDollars : dollars).format(value);
+}
+
+export function signedPct(value: number | null | undefined) {
+  if (value == null) return "—";
+  return (value > 0 ? "+" : "") + value.toFixed(2) + "%";
 }
 
 export function signed(n: number) {

@@ -14,7 +14,7 @@ from pathlib import Path
 from quantdesk.cache import atomic_write
 from quantdesk.calendar_api import EASTERN, economic_calendar
 from quantdesk.earnings_api import earnings_calendar
-from quantdesk.market import FEAR_GREED
+from quantdesk.market import OPTIONAL_INDICATORS, OPTIONAL_WARNINGS
 from quantdesk.market_api import market_service
 from quantdesk.put_api import get_puts
 from quantdesk.settings import Settings
@@ -67,11 +67,11 @@ def _write_status(path: Path, status: dict) -> None:
 def _market() -> dict:
     snapshot = market_service().snapshot()
     dates = {s.ticker: s.as_of for s in snapshot.sectors if s.day_pct is not None}
-    required = [s for s in snapshot.indicators if s.id != FEAR_GREED.id]
+    required = [s for s in snapshot.indicators if s.id not in OPTIONAL_INDICATORS]
     return {
         "ok": bool(dates) and len(dates) == len(snapshot.sectors)
               and bool(required) and all(s.value is not None for s in required)
-              and all(w.startswith(FEAR_GREED.label + ": ") for w in snapshot.warnings),
+              and all(w.startswith(OPTIONAL_WARNINGS) for w in snapshot.warnings),
         "indicators": sum(s.value is not None for s in snapshot.indicators),
         "sector_closes": dates,
         "warnings": snapshot.warnings,
@@ -145,6 +145,15 @@ def run(cache_dir: Path, *, if_due: bool = False, options_only: bool = False) ->
     daily_path = cache_dir / "daily-refresh.json"
     options_path = cache_dir / "options-refresh.json"
     daily_jobs = {"puts": _puts, "market": _market, "calendar": _calendar, "earnings": _earnings}
+    # Only refresh local installations where someone has opened the screener.
+    if not options_only and (cache_dir / "screener").is_dir():
+        from quantdesk.screener.scan import build_snapshot
+
+        def screen() -> dict:
+            snapshot = build_snapshot(cache_dir)
+            return {"ok": True, "as_of": snapshot["as_of"], "stocks": len(snapshot["stocks"])}
+
+        daily_jobs["screener"] = screen
     full = not options_only and (not if_due or _due(daily_path, evening, set(daily_jobs)))
     options = not if_due or _due(options_path, option_slot, {"puts"})
     if not full and not options:

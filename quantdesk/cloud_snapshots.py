@@ -22,6 +22,9 @@ from quantdesk.calendar_api import (
 from quantdesk.earnings_api import EarningsCalendar, earnings_calendar
 from quantdesk.market import (
     FEAR_GREED,
+    MONTHLY_MAX_AGE,
+    OPTIONAL_INDICATORS,
+    OPTIONAL_WARNINGS,
     MarketIndicator,
     MarketSnapshot,
     is_current_sentiment,
@@ -44,9 +47,8 @@ def _configured() -> bool:
 
 
 def _prefix(section: str) -> str:
-    # Daily blobs are immutable. The original market feed has only six
-    # close-only series, so it cannot supply the expanded history endpoints.
-    version = "v2" if section == "market" else "v1"
+    # Daily blobs are immutable. Market v2 predates monthly FINRA history.
+    version = "v3" if section == "market" else "v1"
     return f"{PREFIX}/{version}/{section}/"
 
 
@@ -225,25 +227,32 @@ def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: da
                             unavailable_sources=sorted(failed), warnings=warnings)
 
 
-def _with_recent_sentiment(current: MarketSnapshot, previous: dict, today: date) -> MarketSnapshot:
+def _with_saved_indicators(current: MarketSnapshot, previous: dict, today: date) -> MarketSnapshot:
     # A daily publication must not give an older observation a fresh lifetime.
-    old = next((row for row in previous["indicators"] if row["id"] == FEAR_GREED.id), None)
-    if not old:
-        return current
-    saved = MarketIndicator.model_validate(old)
-    if saved.value is None or not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
-        return current
     indicators = current.indicators.copy()
-    for i, row in enumerate(indicators):
-        if row.id == FEAR_GREED.id:
-            if row.value is not None and row.as_of and row.as_of >= saved.as_of:
-                return current
-            indicators[i] = saved
-            break
-    else:
-        indicators.append(saved)
-    note = f"{FEAR_GREED.label}: showing the saved reading from {saved.as_of}."
-    return current.model_copy(update={"indicators": indicators, "warnings": [*current.warnings, note]})
+    warnings = current.warnings.copy()
+    for old in previous["indicators"]:
+        info = OPTIONAL_INDICATORS.get(old["id"])
+        if info is None:
+            continue
+        saved = MarketIndicator.model_validate(old)
+        if saved.value is None or saved.as_of is None:
+            continue
+        if info == FEAR_GREED:
+            if not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
+                continue
+        elif saved.value <= 0 or not today - MONTHLY_MAX_AGE <= saved.as_of <= today:
+            continue
+        index = next((i for i, row in enumerate(indicators) if row.id == info.id), None)
+        if index is None:
+            indicators.append(saved)
+        else:
+            fresh = indicators[index]
+            if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
+                continue
+            indicators[index] = saved
+        warnings.append(f"{info.label}: showing the saved reading from {saved.as_of}.")
+    return current.model_copy(update={"indicators": indicators, "warnings": warnings})
 
 
 def _usable(section: str, data: dict, previous: dict | None) -> bool:
@@ -255,15 +264,15 @@ def _usable(section: str, data: dict, previous: dict | None) -> bool:
         return False
     if section == "market":
         impaired = any("unavailable" in warning.lower() or "older session" in warning.lower()
-                       for warning in data["warnings"] if not warning.startswith(FEAR_GREED.label + ": "))
+                       for warning in data["warnings"] if not warning.startswith(OPTIONAL_WARNINGS))
         if impaired:
             return False
         for group, key, value in (("indicators", "id", "value"), ("sectors", "ticker", "day_pct")):
             rows = data[group]
             prior = (previous or {}).get(group, [])
             if group == "indicators":
-                rows = [row for row in rows if row["id"] != FEAR_GREED.id]
-                prior = [row for row in prior if row["id"] != FEAR_GREED.id]
+                rows = [row for row in rows if row["id"] not in OPTIONAL_INDICATORS]
+                prior = [row for row in prior if row["id"] not in OPTIONAL_INDICATORS]
             dates = {row[key]: row["as_of"] for row in rows if row[value] is not None and row["as_of"]}
             if not rows or len(dates) != len(rows):
                 return False
@@ -281,7 +290,7 @@ def _capture(section: str, today: date, deadline: float) -> str:
     previous = saved[1] if saved else None
     result = MODELS[section].model_validate(_fetch(section))
     if section == "market" and previous:
-        result = _with_recent_sentiment(result, previous, datetime.now(EASTERN).date())
+        result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
     if section == "calendar":
         result = _calendar_snapshot(result, previous, datetime.now(UTC))
         if result is None:

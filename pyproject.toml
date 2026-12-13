@@ -23,6 +23,9 @@ dev = [
     "pytest>=8.3,<9",
     "pytest-cov>=6,<8",
 ]
+screener = [
+    "pyarrow>=18,<27",
+]
 
 [project.scripts]
 quantdesk = "quantdesk.__main__:main"

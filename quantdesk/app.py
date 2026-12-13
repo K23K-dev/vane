@@ -81,6 +81,12 @@ def create_app(
     application.include_router(earnings_router)
     application.include_router(market_router)
     application.include_router(put_router)
+    if not is_serverless():
+        from quantdesk.backtest_api import backtest_router
+        from quantdesk.screener.api import screener_router
+        cache = DiskCache(resolved_settings.cache_dir)
+        application.include_router(backtest_router(cache))
+        application.include_router(screener_router(cache))
     application.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
     application.add_middleware(
         CORSMiddleware,

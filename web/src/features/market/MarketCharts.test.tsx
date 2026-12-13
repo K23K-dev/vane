@@ -1,0 +1,398 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
+import MarketHistory, { valuationRanks, volatilityRanks } from "../../charts/MarketHistory";
+import MarketOverview from "./MarketOverview";
+
+vi.mock("./MarketCalendar", () => ({ default: () => null }));
+afterEach(() => { cleanup(); localStorage.removeItem("disclosed.market-chart.v1"); vi.useRealTimers(); });
+
+const indicators = [
+  ["spy", "S&P 500", "AMEX:SPY"], ["qqq", "Nasdaq-100", "NASDAQ:QQQ"],
+  ["vix", "S&P 500 volatility", "CBOE:VIX"], ["effr", "Fed funds rate", "FRED:EFFR"],
+  ["vxn", "Nasdaq volatility", "CBOE:VXN"], ["treasury10y", "10-year Treasury", "FRED:DGS10"],
+  ["yield_curve", "Yield curve", "FRED:T10Y2Y"], ["cape", "Shiller P/E", "MULTPL:SHILLER_PE_RATIO_MONTH"],
+];
+const sectorTickers = ["XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU"];
+
+it("keeps provider notes off the market page while reporting refresh failures", () => {
+  const data: MarketSnapshot = {
+    as_of: "2026-12-11", indicators: [], sectors: [],
+    warnings: ["SPY: showing the saved close.", "QQQ: showing the saved close."],
+  };
+  render(<MarketOverview data={data} loading={false} error="Offline" onRefresh={() => {}}/>);
+  expect(screen.queryByText(/Data notes/i)).not.toBeInTheDocument();
+  expect(screen.queryAllByText(/showing the saved close/i)).toHaveLength(0);
+  expect(screen.getByRole("alert")).toHaveTextContent("Market refresh failed. Offline");
+});
+
+it("shows chart history and source links without captions and opens the exact TradingView charts", () => {
+  const data: MarketSnapshot = {
+    as_of: "2026-12-09", warnings: [],
+    indicators: indicators.map(([id, label]) => ({
+      id, label, unit: id === "cape" ? "multiple" : "index", value: 100, change: 1, change_pct: 1,
+      as_of: id === "cape" ? "2026-12-01" : "2026-12-09",
+      history: id === "cape"
+        ? [{date: "2026-11-01", value: 99}, {date: "2026-12-01", value: 100}]
+        : [{date: "2026-12-08", value: 99}, {date: "2026-12-09", value: 100}],
+      source: "Original source", source_url: `https://example.com/${id}`,
+      note: id === "effr" ? "EFFR attribution" : "Provider methodology",
+    })),
+    sectors: sectorTickers.map((ticker, i) => ({
+      ticker, name: ticker, as_of: "2026-12-09", day_pct: i, month_pct: -i, ytd_pct: 0,
+    })),
+  };
+  render(<MarketOverview data={data} loading={false} error="" onRefresh={() => {}}/>);
+  expect(screen.queryByText("Federal funds rate notice")).not.toBeInTheDocument();
+  expect(screen.queryByText("EFFR attribution")).not.toBeInTheDocument();
+  const metrics = screen.getByRole("region", { name: "Market indicators" });
+  expect(within(metrics).getAllByRole("button")).toHaveLength(10);
+  expect(metrics.querySelector("[title], svg title")).toBeNull();
+  for (const [id, label, symbol] of indicators) {
+    fireEvent.click(screen.getByRole("button", { name: `View ${label} history` }));
+    const panel = within(screen.getByRole("region", { name: `${label} history` }));
+    expect(panel.getByRole("img")).toBeVisible();
+    expect(panel.queryByText("Provider methodology")).not.toBeInTheDocument();
+    if (id === "cape") {
+      expect(panel.getByRole("group", {name: "Historical valuation percentiles"})).toBeVisible();
+      expect(panel.queryByText("Monthly · Latest reading provisional")).not.toBeInTheDocument();
+    }
+    if (id !== "vix" && id !== "vxn") {
+      expect(panel.queryByText("Volatility percentile")).not.toBeInTheDocument();
+    }
+    if (id === "effr") {
+      expect(panel.queryByText("EFFR attribution")).not.toBeInTheDocument();
+      expect(panel.queryByRole("link", {name: "New York Fed terms"})).not.toBeInTheDocument();
+      expect(panel.getByRole("link", {name: "Original source"})).toHaveAttribute("title", "EFFR attribution");
+    }
+    const chart = panel.getByRole("link", { name: `View ${label} on TradingView` });
+    expect(chart).toHaveAttribute("href", `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}`);
+    expect(chart).toHaveAttribute("target", "_blank");
+    expect(panel.getByRole("link", { name: "Original source" })).toHaveAttribute("href", `https://example.com/${id}`);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "1M" }));
+  for (const ticker of sectorTickers) {
+    const link = screen.getByRole("link", { name: `View ${ticker} on TradingView` });
+    expect(link).toHaveAttribute("href", `https://www.tradingview.com/chart/?symbol=AMEX%3A${ticker}`);
+    expect(link.closest("[title]")).toBeNull();
+  }
+});
+
+function series(history: Observation[], id = "spy"): Indicator {
+  const latest = history[history.length - 1];
+  return {
+    id, label: indicators.find(row => row[0] === id)![1],
+    unit: id === "cape" ? "multiple" : id === "spy" ? "usd" : "index",
+    value: latest.value, as_of: latest.date, change: 1, change_pct: 1, history,
+    source: "Original source", source_url: "https://example.com", note: null,
+  };
+}
+
+function weekdayHistory(start: string, finish: string) {
+  const history: Observation[] = [];
+  const end = new Date(finish);
+  for (const day = new Date(start); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+    if (day.getUTCDay() === 0 || day.getUTCDay() === 6) continue;
+    history.push({date: day.toISOString().slice(0, 10), value: 100 + history.length / 10});
+  }
+  return history;
+}
+
+function marketData(...items: Indicator[]): MarketSnapshot {
+  return { as_of: "2026-12-11T21:00:00Z", indicators: items, sectors: [], warnings: [] };
+}
+
+function sentimentSeries(): Indicator {
+  const history = [
+    { date: "2026-11-11", value: 68, rating: "greed" },
+    { date: "2026-12-04", value: 50, rating: "neutral" },
+    { date: "2026-12-10", value: 30, rating: "fear" },
+    { date: "2026-12-11", value: 24.96, rating: "extreme fear" },
+  ];
+  return {
+    ...series(history, "vix"), id: "fear_greed", label: "CNN Fear & Greed", change: -5.04,
+    rating: "extreme fear", source: "CNN via whit3rabbit", source_url: "https://github.com/whit3rabbit/fear-greed-data",
+  };
+}
+
+it("uses the published sentiment category, even when rounding, and compares only with earlier observations", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-12T01:00:00Z"));
+  render(<MarketOverview data={marketData(sentimentSeries())} loading={false} error="" onRefresh={() => {}}/>);
+  const button = screen.getByRole("button", { name: /CNN Fear & Greed/ });
+  expect(button).toHaveTextContent("25.0Extreme fear");
+  expect(button).toHaveTextContent("-5.04 pts");
+  fireEvent.click(button);
+  const panel = within(screen.getByRole("region", { name: "CNN Fear & Greed history" }));
+  expect(panel.getByRole("link", {name: "CNN via whit3rabbit"})).toHaveAttribute("href", sentimentSeries().source_url);
+  const comparisons = panel.getByLabelText("Earlier sentiment");
+  expect(comparisons).toHaveTextContent("Previous close30.0 Fear");
+  expect(comparisons).toHaveTextContent("1 week ago50.0 Neutral");
+  expect(comparisons).toHaveTextContent("30 days ago68.0 Greed");
+  fireEvent.keyDown(panel.getByRole("img"), { key: "ArrowLeft" });
+  expect(panel.getByText("Dec 10, 2026")).toBeVisible();
+  expect(comparisons).toHaveTextContent("Previous close—");
+  expect(panel.queryByText("Extreme fear")).toBeNull();
+});
+
+it("dates a lagging sentiment score and hides expired scores without disabling price history", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-14T21:30:00Z"));
+  const prices = series([{ date: "2026-12-14", value: 101 }]);
+  const props = { data: marketData(prices, sentimentSeries()), loading: false, error: "", onRefresh: () => {} };
+  const view = render(<MarketOverview {...props}/>);
+  const button = screen.getByRole("button", { name: /CNN Fear & Greed/ });
+  expect(button).toHaveTextContent("As of Dec 11");
+  expect(screen.getByRole("button", {name: /SPY drawdown/})).toBeDisabled();
+  vi.setSystemTime(new Date("2026-12-19T21:30:00Z"));
+  view.rerender(<MarketOverview {...props}/>);
+  expect(button).toBeDisabled();
+  expect(button).not.toHaveTextContent("Extreme fear");
+  expect(screen.getByRole("button", { name: "View S&P 500 history" })).toBeEnabled();
+});
+
+it("opens independent drawdowns with the peak, high date and close for the selected day across chart periods", () => {
+  const history = weekdayHistory("2023-01-03", "2026-12-11");
+  history.at(-3)!.value = 250;
+  history.at(-2)!.value = 225;
+  history.at(-1)!.value = 200;
+  const spy = series(history);
+  const qqq = series([...history.slice(0,-1), {date: "2026-12-11", value: 255}], "qqq");
+  qqq.unit = "usd";
+  render(<MarketOverview data={marketData(spy, qqq)} loading={false} error="" onRefresh={() => {}}/>);
+  const button = screen.getByRole("button", { name: /SPY drawdown/ });
+  expect(button).toHaveTextContent("-20.00%");
+  fireEvent.click(button);
+  const panel = within(screen.getByRole("region", {name: "SPY drawdown history"}));
+  fireEvent.click(panel.getByRole("button", {name: "1Y"}));
+  const details = panel.getByLabelText("Drawdown details");
+  expect(details).toHaveTextContent("Close$200.0052-week high$250.00High dateDec 9, 2026");
+  fireEvent.keyDown(panel.getByRole("img"), {key: "ArrowLeft"});
+  expect(panel.getByText("-10.00%")).toBeVisible();
+  expect(details).toHaveTextContent("Close$225.00");
+  const other = screen.getByRole("button", {name: /QQQ drawdown/});
+  expect(other).toHaveTextContent("0.00%");
+  fireEvent.click(other);
+  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("52-week high$255.00High dateDec 11, 2026");
+  expect(button).toHaveAttribute("aria-pressed", "false");
+});
+
+it("shows real monthly OHLC by default and switches to daily candles with pointer and keyboard controls", () => {
+  const history = weekdayHistory("2018-12-11", "2026-12-11").map(point => ({
+    date: point.date, open: 100, high: 104, low: 99, value: 102,
+  }));
+  Object.assign(history.at(-2)!, { open: 110, high: 111, low: 95, value: 99 });
+  Object.assign(history.at(-1)!, { open: 102, high: 106, low: 101, value: 105 });
+  render(<MarketHistory indicator={series(history)}/>);
+  expect(screen.getByRole("button", { name: "Candlestick chart", pressed: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: "5Y", pressed: true })).toBeVisible();
+  const chart = screen.getByRole("img", { name: /Monthly candlesticks/ });
+  expect(chart.querySelectorAll("rect")).toHaveLength(61);
+  const details = screen.getByRole("group", {name: "Candle prices"});
+  expect(details).toHaveTextContent("MonthlyO100.00H111.00L95.00C105.00");
+  expect(screen.getByText("Dec 1 – Dec 11, 2026")).toBeVisible();
+  expect(screen.getByText("+5.00%")).toBeVisible();
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  expect(screen.getByText("Nov 2 – Nov 30, 2026")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "1M"}));
+  expect(details).toHaveTextContent("DailyO102.00H106.00L101.00C105.00");
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  expect(details).toHaveTextContent("DailyO110.00H111.00L95.00C99.00");
+  expect(screen.getByText("-10.00%")).toBeVisible();
+  vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 500, 200));
+  fireEvent(chart, new MouseEvent("pointermove", {clientX: 20, bubbles: true}));
+  expect(screen.getByText("Nov 11, 2026")).toBeVisible();
+  fireEvent(chart, Object.assign(new MouseEvent("pointerout", { bubbles: true }), { pointerType: "touch" }));
+  expect(screen.getByText("Nov 11, 2026")).toBeVisible();
+  fireEvent.pointerOut(chart);
+  expect(screen.getByText("Dec 11, 2026")).toBeVisible();
+  fireEvent(chart, new MouseEvent("pointerdown", {clientX: 20, bubbles: true}));
+  expect(screen.getByText("Nov 11, 2026")).toBeVisible();
+  fireEvent(chart, new MouseEvent("pointerdown", {clientX: 520, bubbles: true}));
+  expect(screen.getByText("Dec 11, 2026")).toBeVisible();
+});
+
+it("remembers the chart style and keeps all daily closes accessible in the area view", () => {
+  const history = weekdayHistory("2025-01-01", "2026-03-31").map(point => ({
+    ...point, open: point.value, high: point.value + 1, low: point.value - 1,
+  }));
+  const view = render(<MarketHistory indicator={series(history)}/>);
+  fireEvent.click(screen.getByRole("button", {name: "1M"}));
+  expect(screen.getByRole("img").querySelectorAll("rect")).toHaveLength(22);
+  fireEvent.click(screen.getByRole("button", {name: "Area chart"}));
+  expect(screen.queryByLabelText("Candle prices")).toBeNull();
+  expect(screen.getByRole("button", {name: "1M", pressed: true})).toBeVisible();
+  fireEvent.keyDown(screen.getByRole("img"), {key: "ArrowLeft"});
+  expect(screen.getByText("Mar 30, 2026")).toBeVisible();
+  view.unmount();
+  render(<MarketHistory indicator={series(history, "vix")}/>);
+  expect(screen.getByRole("button", {name: "Area chart", pressed: true})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "Candlestick chart"}));
+  expect(screen.getByLabelText("Candle prices")).toBeVisible();
+  expect(screen.getByText("Volatility percentile")).toBeVisible();
+});
+
+it("keeps the axis date when a candle is unavailable and skips the empty slot on key presses", () => {
+  const history = [
+    {date: "2026-12-09", open: 99, low: 98, high: 101, value: 100},
+    {date: "2026-12-10", value: 103},
+    {date: "2026-12-11", open: 102, low: 100, high: 105, value: 105},
+  ];
+  render(<MarketHistory indicator={series(history, "vxn")}/>);
+  const chart = screen.getByRole("img", {name: /Daily candlesticks/});
+  expect(chart.querySelectorAll("rect")).toHaveLength(2);
+  expect(screen.getByText("Dec 10")).toBeVisible();
+  fireEvent.keyDown(chart, { key: "ArrowLeft" });
+  expect(screen.getByText("Dec 9, 2026")).toBeVisible();
+});
+
+it("falls back to the latest close when the last candle has incomplete prices", () => {
+  const history = [
+    {date: "2026-12-09", open: 99, low: 98, high: 101, value: 100},
+    {date: "2026-12-10", open: 99, low: 98, high: 104, value: 103},
+    {date: "2026-12-11", open: 102, value: 105},
+  ];
+  render(<MarketHistory indicator={series(history)}/>);
+  expect(screen.queryByLabelText("Chart type")).toBeNull();
+  expect(screen.getByText("$105.00")).toBeVisible();
+  expect(screen.getByRole("img").querySelector("path")).toBeInTheDocument();
+});
+
+it("defaults daily history to five years with distinct year labels and keeps each trading day selectable", () => {
+  const history = weekdayHistory("2018-12-11", "2026-12-11");
+  render(<MarketHistory indicator={series(history)}/>);
+  expect(screen.queryByRole("group", {name: "Chart type"})).toBeNull();
+  const periods = within(screen.getByRole("group", {name: "Chart period"}));
+  expect(periods.getAllByRole("button").map(button => button.textContent)).toEqual(["1Y", "2Y", "5Y", "All"]);
+  expect(periods.getByRole("button", {name: "5Y", pressed: true})).toBeVisible();
+  expect(screen.getAllByText(/^\d{4}$/).map(tick => tick.textContent)).toEqual(["2021", "2022", "2023", "2024", "2025", "2026"]);
+
+  const chart = screen.getByRole("img");
+  vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 500, 200));
+  const firstPoint = () => fireEvent(chart, new MouseEvent("pointermove", {clientX: 20, bubbles: true}));
+  firstPoint();
+  // The five-year anniversary was a Saturday, so the first session is Monday.
+  expect(screen.getByText("Dec 13, 2021")).toBeVisible();
+  fireEvent.keyDown(chart, {key: "ArrowRight"});
+  expect(screen.getByText("Dec 14, 2021")).toBeVisible();
+  fireEvent.click(periods.getByRole("button", {name: "2Y"}));
+  expect(screen.getByText("Dec 11, 2026")).toBeVisible();
+  expect(fireEvent.wheel(chart, {deltaY: -300, clientX: 20, cancelable: true})).toBe(true);
+  expect(fireEvent.keyDown(chart, {key: "+", cancelable: true})).toBe(true);
+  fireEvent.doubleClick(chart);
+  expect(periods.getByRole("button", {name: "2Y", pressed: true})).toBeVisible();
+  firstPoint();
+  expect(screen.getByText("Dec 11, 2024")).toBeVisible();
+  fireEvent.click(periods.getByRole("button", {name: "All"}));
+  firstPoint();
+  expect(screen.getByText("Dec 11, 2018")).toBeVisible();
+});
+
+it("starts long monthly CAPE history on All and keeps 10Y and 30Y selectable", () => {
+  const history = Array.from({length: 146 * 12}, (_, i) => ({
+    date: new Date(Date.UTC(1881, i, 1)).toISOString().slice(0, 10), value: 10 + i / 100,
+  }));
+  render(<MarketHistory indicator={series(history, "cape")}/>);
+  const periods = within(screen.getByRole("group", {name: "Chart period"}));
+  expect(periods.getAllByRole("button").map(button => button.textContent)).toEqual(["1Y", "2Y", "5Y", "10Y", "30Y", "All"]);
+  expect(periods.getByRole("button", {name: "All", pressed: true})).toBeVisible();
+  expect(screen.getByText("1881")).toBeVisible();
+  fireEvent.click(periods.getByRole("button", {name: "30Y"}));
+  expect(screen.getByText("1996")).toBeVisible();
+  fireEvent.click(periods.getByRole("button", {name: "10Y"}));
+  expect(screen.getByText("2016")).toBeVisible();
+  expect(screen.getByText("Since 1881")).toBeVisible();
+});
+
+it("defaults shorter history to All and omits a period that would duplicate it", () => {
+  const history = ["2024-12-11", "2025-12-11", "2026-12-11"].map((date, i) => ({date, value: 100 + i}));
+  render(<MarketHistory indicator={series(history)}/>);
+  const periods = within(screen.getByRole("group", {name: "Chart period"}));
+  expect(periods.getAllByRole("button").map(button => button.textContent)).toEqual(["1Y", "All"]);
+  expect(periods.getByRole("button", {name: "All", pressed: true})).toBeVisible();
+});
+
+it("ranks the selected valuation against only prior months and omits incomplete periods", () => {
+  const history = Array.from({length: 361}, (_, i) => ({
+    date: new Date(Date.UTC(1990, i, 1)).toISOString().slice(0,10),
+    value: i < 240 ? 10 : 30,
+  }));
+  history[360].value = 20;
+  expect(valuationRanks(history, history[360]).map(v => v.rank)).toEqual([0, 67, 67]);
+  expect(valuationRanks(history, history[240]).map(v => v.rank)).toEqual([100, null, 100]);
+  expect(valuationRanks(history, history[0]).map(v => v.rank)).toEqual([null, null, null]);
+});
+
+it("counts ties in the volatility denominator and excludes the selected day and all later closes", () => {
+  const history = [
+    {date: "2026-12-07", value: 12}, {date: "2026-12-08", value: 20},
+    {date: "2026-12-09", value: 20}, {date: "2026-12-10", value: 8},
+    {date: "2026-12-10", value: 20}, {date: "2026-12-11", value: 10},
+  ];
+  expect(volatilityRanks(history, history[4]).map(item => item.rank)).toEqual([null, null, 33]);
+  expect(volatilityRanks(history, history[0]).map(item => item.rank)).toEqual([null, null, null]);
+});
+
+it("allows a weekend anniversary but omits incomplete or sparse volatility windows", () => {
+  const history = weekdayHistory("2021-12-13", "2026-12-11");
+  const current = history[history.length - 1];
+  expect(volatilityRanks(history, current).map(item => item.rank)).toEqual([100, 100, 100]);
+  expect(volatilityRanks(history.slice(10), current).map(item => item.rank)).toEqual([100, null, 100]);
+  const sparse = history.filter((_, i) => i % 5 === 0);
+  expect(volatilityRanks(sparse, current).map(item => item.rank)).toEqual([null, null, 100]);
+});
+
+it.each(["vix", "vxn"])("updates %s percentiles using history outside the visible range", id => {
+  const history = weekdayHistory("2016-12-12", "2026-12-11");
+  for (const point of history) {
+    point.value = point.date < "2021-12-10" || point.date >= "2025-12-10" ? 10 : 30;
+  }
+  history[history.length - 2].value = 20;
+  history[history.length - 1].value = 40;
+  render(<MarketHistory indicator={series(history, id)}/>);
+  const ranks = within(screen.getByRole("group", {name: "Historical volatility percentiles"}));
+  expect(ranks.getByText("Volatility percentile")).toHaveAttribute("title", expect.stringContaining(id.toUpperCase()));
+  expect(ranks.getAllByText("100%")).toHaveLength(3);
+  fireEvent.click(screen.getByRole("button", {name: "1Y"}));
+  const chart = screen.getByRole("img");
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  expect(screen.getByText("Dec 10, 2026")).toBeVisible();
+  expect(ranks.getByText("1 year").parentElement).toHaveTextContent("100%");
+  expect(ranks.getByText("5 years").parentElement).toHaveTextContent("20%");
+  expect(ranks.getByText("Since 2016").parentElement).toHaveTextContent("60%");
+  vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 500, 200));
+  fireEvent(chart, new MouseEvent("pointermove", {clientX: 20, bubbles: true}));
+  expect(screen.getByText("Dec 11, 2025")).toBeVisible();
+  expect(ranks.getAllByText("0%")).toHaveLength(3);
+});
+
+it("shows the sector count and updates participating sectors with the selected period", () => {
+  const data: MarketSnapshot = {
+    as_of: "2026-12-09", warnings: [],
+    indicators: [{id: "sector_breadth", label: "Sector breadth", unit: "count", value: 7, as_of: "2026-12-09",
+      change: 1, change_pct: null, history: [{date:"2026-12-08",value:6},{date:"2026-12-09",value:7}],
+      source: "Sector ETF closes", source_url: "https://example.com", note: "Above 50-session average"}],
+    sectors: sectorTickers.map((ticker, i) => ({ticker, name: ticker, as_of: "2026-12-09", day_pct: i-5,
+      month_pct: 1, ytd_pct: -1})),
+  };
+  render(<MarketOverview data={data} loading={false} error="" onRefresh={() => {}}/>);
+  const button = screen.getByRole("button", {name: "View Sector breadth history"});
+  expect(button).toHaveTextContent("7/11+1 sector");
+  fireEvent.click(button);
+  expect(screen.queryByText("Above 50-session average")).not.toBeInTheDocument();
+  const chart = screen.getByRole("img", {name: /Sector breadth history/});
+  const history = within(screen.getByRole("region", {name: "Sector breadth history"}));
+  expect(history.getByText("+1 sector")).toBeVisible();
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  expect(screen.getByText("6/11")).toBeVisible();
+  expect(history.queryByText("+1 sector")).toBeNull();
+  fireEvent.keyDown(chart, {key: "ArrowRight"});
+  expect(screen.queryByText("6/11")).toBeNull();
+  expect(history.getByText("+1 sector")).toBeVisible();
+  expect(screen.getByText("5 up")).toBeVisible();
+  expect(screen.getByText("1 flat")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "1M"}));
+  expect(screen.getByText("11 up")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "YTD"}));
+  expect(screen.getByText("11 down")).toBeVisible();
+});

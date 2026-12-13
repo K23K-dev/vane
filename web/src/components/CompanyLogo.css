@@ -1,0 +1,9 @@
+.company-logo {
+  display: grid; place-items: center; flex: none; width: 23px; height: 23px; padding: 2px;
+  border-radius: var(--radius-small); background: #fafafa; overflow: hidden;
+}
+.company-logo img { width: 100%; height: 100%; min-width: 0; min-height: 0; object-fit: contain; }
+.company-logo[data-fallback=true] {
+  background: var(--surface-soft); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line-strong);
+  font: 550 10px/1 var(--mono);
+}

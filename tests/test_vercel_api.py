@@ -36,6 +36,8 @@ def test_public_dashboard_returns_uncached_data_and_redirects_old_sign_in(hosted
     signed = hosted.get("/api/sign-in?view=earnings", follow_redirects=False)
     assert signed.status_code == 303 and signed.headers["location"] == "/?view=earnings"
     assert "www-authenticate" not in signed.headers
+    crypto = hosted.get("/api/sign-in?view=crypto", follow_redirects=False)
+    assert crypto.status_code == 303 and crypto.headers["location"] == "/?view=crypto"
     invalid_view = hosted.get("/api/sign-in?view=https://example.com", follow_redirects=False)
     assert invalid_view.headers["location"] == "/"
     assert hosted.get("/api/sign-in?view=discover", follow_redirects=False).headers["location"] == "/"

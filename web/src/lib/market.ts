@@ -1,4 +1,4 @@
-import { formatDate } from "./format";
+import { formatDate, signedPct } from "./format";
 
 export type Observation = {
   date: string;
@@ -36,11 +36,6 @@ export type MarketSnapshot = {
 
 export function sentimentLabel(rating?: string) {
   return rating ? rating.charAt(0).toUpperCase() + rating.slice(1) : "—";
-}
-
-export function signedPct(value: number | null | undefined): string {
-  if (value == null) return "—";
-  return (value > 0 ? "+" : "") + value.toFixed(2) + "%";
 }
 
 export function changeLabel(series: Indicator) {

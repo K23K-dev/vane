@@ -1,0 +1,28 @@
+.bt-entry {
+  display: grid; gap: 10px; color: var(--muted); font: 450 12px/1.3 var(--sans);
+  padding: 5px 0 7px; min-width: 0; grid-template-columns: minmax(0,1fr);
+}
+.bt-entry-grid, .bt-schedule { display: grid; grid-template-columns: 1.45fr 1fr; gap: 10px; }
+.bt-entry label:not(.dropdown label), .bt-schedule > div { min-width: 0; display: grid; gap: 6px; }
+.bt-entry .dropdown-trigger, .bt-entry input { min-height: 33px; height: 33px; border-color: var(--line); font-size: 13px; }
+.bt-entry .dropdown-trigger:hover { border-color: var(--line-strong); }
+.bt-entry .dropdown-trigger[aria-expanded=true] { border-color: var(--accent); }
+.bt-entry .bt-money, .bt-percent { display: flex; align-items: center; min-width: 0; position: relative; }
+.bt-entry .bt-money input { padding-left: 24px; }
+.bt-percent::after { content: "%"; position: absolute; right: 10px; pointer-events: none; color: var(--subtle); }
+.bt-percent input { padding-right: 25px; }
+.bt-orders { min-width: 0; }
+.bt-order, .bt-order-head { display: grid; grid-template-columns: minmax(0,.7fr) minmax(0,1.2fr) 26px; gap: 8px; align-items: center; }
+.bt-order { margin-top: 6px; }
+.bt-schedule { grid-template-columns: minmax(65px, .7fr) minmax(0,1.3fr); }
+.bt-orders + .bt-schedule { margin-top: -5px; }
+.bt-schedule > div { text-align: right; }
+.bt-schedule strong { color: var(--ink); font: 550 14px/33px var(--sans); }
+.bt-breakdown { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--subtle); }
+.bt-breakdown b { color: var(--ink); font-weight: 510; margin-left: 3px; }
+.bt-order-gap { color: #f4c485; }
+@container bt-editor (max-width: 309px) {
+  .bt-entry-grid { gap: 7px; grid-template-columns: minmax(0,1fr) 86px; }
+  .bt-entry .dropdown-trigger { padding-inline: 6px; gap: 3px; font-size: 12px; }
+  .bt-entry .bt-money input { padding-inline: 20px 4px; }
+}

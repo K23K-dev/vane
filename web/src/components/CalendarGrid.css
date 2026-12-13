@@ -1,0 +1,23 @@
+.calendar-grid { color: var(--ink); font: 480 13px/1.2 var(--sans); font-variant-numeric: tabular-nums; }
+.calendar-grid button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border: 0; border-radius: var(--radius-control); background: none; padding: 0; color: inherit;
+}
+.calendar-grid button:hover:enabled { background: var(--surface-soft); }
+.calendar-grid button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.calendar-nav { display: flex; align-items: center; gap: 2px; margin-bottom: 6px; font-weight: 570; }
+.calendar-nav button { min-width: 30px; height: 30px; padding: 0 5px; }
+.calendar-nav span { padding-left: 5px; }
+.calendar-nav button:nth-last-child(2) { margin-left: auto; }
+.calendar-nav svg { color: var(--muted); }
+.calendar-nav button:enabled:hover svg { color: var(--accent); }
+.calendar-grid table { width: 100%; height: 228px; table-layout: fixed; border-spacing: 0; }
+.calendar-grid th { height: 24px; font-size: 11px; color: var(--subtle); font-weight: 490; }
+.calendar-grid td { text-align: center; padding: 1px; }
+.calendar-grid td button { display: flex; margin-inline: auto; width: 100%; height: 40px; }
+.calendar-grid thead + tbody button { max-width: 32px; height: 32px; }
+.calendar-grid [data-outside=true] { color: var(--subtle); }
+.calendar-grid button:disabled { color: var(--subtle); opacity: .4; }
+.calendar-grid [aria-current=date] { color: var(--accent); background: var(--accent-soft); }
+.calendar-grid [aria-selected=true] button:enabled { color: var(--canvas); background: var(--accent); font-weight: 620; }
+.calendar-grid [aria-selected=true] button:focus-visible { outline-color: var(--canvas); outline-offset: -3px; }

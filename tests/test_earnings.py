@@ -145,6 +145,8 @@ def test_rejects_mismatched_range_instead_of_overwriting():
     ({"exchange": "NGM"}, "NASDAQ"),
     ({"exchange": "NCM"}, "NASDAQ"),
     ({"exchange": "ASE"}, "AMEX"),
+    ({"exchange": "BTS"}, "CBOE"),
+    ({"fullExchangeName": "Cboe US"}, "CBOE"),
     ({"fullExchangeName": "NasdaqGM"}, "NASDAQ"),
     ({"fullExchangeName": "NYSE American"}, "AMEX"),
     ({"exchange": "PNK", "fullExchangeName": "OTC Markets"}, None),

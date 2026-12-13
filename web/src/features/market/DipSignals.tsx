@@ -1,0 +1,83 @@
+import { ArrowUpRight, Check } from "lucide-react";
+import type { DrawdownPoint } from "../../charts/drawdown";
+import { validDate } from "../../lib/format";
+import type { Indicator } from "../../lib/market";
+import { useTabCache } from "../../lib/tabCache";
+import { matchesThreshold } from "../signals/conditions";
+import { matchingPreset, presets } from "../signals/signalPresets";
+import { AddSize } from "../signals/DipSizing";
+import "./DipSignals.css";
+
+type Preset = typeof presets[number];
+
+type Props = {
+  spy?: DrawdownPoint;
+  vix?: Indicator;
+  today: string;
+  marketDate: string;
+  onOpen?: () => void;
+};
+
+// Distances are moves from the latest close to the cutoff at the current 52-week high.
+// Matching uses unrounded values and the same strict comparisons as the historical study.
+function remaining(preset:Preset, spy:DrawdownPoint, vix:number | null) {
+  const moves:string[] = [];
+  if (!matchesThreshold(spy.value, {metric:"drawdown", op:"below", value:-preset.drop})) {
+    const target = spy.peak * (1 - preset.drop / 100);
+    const gap = 100 * (spy.close - target) / spy.close;
+    moves.push(gap < .005 ? "lower SPY" : "SPY −" + gap.toFixed(2) + "%");
+  }
+  if (preset.vix != null) {
+    if (vix === null) moves.push("VIX unavailable");
+    else if (!matchesThreshold(vix, {metric:"vix", op:"above", value:preset.vix})) {
+      const gap = preset.vix - vix;
+      moves.push(gap < .005 ? "higher VIX" : "VIX +" + gap.toFixed(2) + " pts");
+    }
+  }
+  return moves;
+}
+
+export default function DipSignals({spy, vix, today, marketDate, onOpen}:Props) {
+  const cache = useTabCache();
+  const current = spy && validDate(spy.date) && spy.date === marketDate && spy.date <= today
+    && Date.parse(today) - Date.parse(spy.date) <= 4 * 86_400_000 ? spy : undefined;
+  const volatility = vix?.as_of === current?.date && vix?.value != null && Number.isFinite(vix.value)
+    && vix.value > 0 ? vix.value : null;
+  const signals = presets.map(preset => {
+    const missing = !current || (preset.vix != null && volatility == null);
+    const moves = current ? remaining(preset, current, volatility) : ["—"];
+    return {preset, moves, missing, active:!missing && !moves.length};
+  });
+  // The plain and VIX-filtered versions of each dip share one illustrative size.
+  const deepest = signals.filter(s => s.active).at(-1)?.preset.tier;
+
+  function open(preset:Preset) {
+    const previous = cache.study;
+    cache.study = {
+      filters:preset.filters,
+      skipOverlaps:previous?.skipOverlaps ?? true,
+      lastCustom:previous && !matchingPreset(previous.filters) ? previous.filters : previous?.lastCustom,
+    };
+    onOpen?.();
+  }
+
+  return <section className="market-panel dip-signals" aria-label="SPY dip signals">
+    <div className="dip-summary">
+      <h2>Dip signals</h2>
+      <div className="dip-level" aria-live="polite">
+        {!current ? "Unavailable" : deepest ? <AddSize tier={deepest}/> : "Waiting"}
+      </div>
+    </div>
+    {signals.map(({preset, moves, missing, active}) =>
+      <button type="button" key={preset.value} className="dip-preset" disabled={!onOpen}
+        data-state={active ? "active" : missing ? "missing" : "waiting"} onClick={() => open(preset)}>
+        <span className="dip-name">{preset.label}<ArrowUpRight size={13} aria-hidden="true"/></span>
+        <span className="dip-status">
+          {active ? <><Check size={14} aria-hidden="true"/>Triggered</> :
+            <>{!missing && <span>Needs </span>}{moves.join(" · ")}</>}
+        </span>
+        <span className="sr-only">Open in Signals</span>
+      </button>
+    )}
+  </section>;
+}

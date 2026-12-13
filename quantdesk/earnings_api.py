@@ -42,6 +42,7 @@ LISTING_EXCHANGES = {
     "NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ",
     "NasdaqGS": "NASDAQ", "NasdaqGM": "NASDAQ", "NasdaqCM": "NASDAQ",
     "ASE": "AMEX", "NYSE American": "AMEX",
+    "BTS": "CBOE", "Cboe US": "CBOE",
 }
 router = APIRouter()
 
@@ -158,6 +159,13 @@ def _fetch_quotes(symbols: list[str]) -> tuple[dict[str, dict], bool]:
     return quotes, any(not batch for batch in results)
 
 
+def listing_exchange(quote: dict) -> str | None:
+    for name in (quote.get("exchange"), quote.get("fullExchangeName")):
+        if isinstance(name, str) and name in LISTING_EXCHANGES:
+            return LISTING_EXCHANGES[name]
+    return None
+
+
 def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[EarningsEvent], bool]:
     if not events:
         return [], False
@@ -167,10 +175,9 @@ def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[E
         quote = quotes.get(event.symbol, {})
         if quote and (quote.get("market") != "us_market" or quote.get("quoteType") != "EQUITY"):
             continue
-        venue = LISTING_EXCHANGES.get(quote.get("exchange")) or LISTING_EXCHANGES.get(quote.get("fullExchangeName"))
         cap = _number(quote.get("marketCap")) if quote.get("currency") == "USD" else None
         event = event.model_copy(update={
-            "exchange": venue, "market_cap": cap if cap is not None and cap > 0 else None,
+            "exchange": listing_exchange(quote), "market_cap": cap if cap is not None and cap > 0 else None,
         })
         first = _eastern_stamp(quote.get("earningsTimestampStart"))
         last = _eastern_stamp(quote.get("earningsTimestampEnd"))

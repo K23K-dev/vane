@@ -1,0 +1,23 @@
+.date-field > span { position: relative; display: flex; align-items: center; }
+.date-field > span > input { padding-right: 35px; }
+.date-field > span > button {
+  position: absolute; right: 2px; display: grid; place-items: center;
+  width: 32px; height: 32px; background: none; border: 0; border-radius: var(--radius-small);
+  color: var(--subtle); outline-offset: -2px;
+}
+.date-field > span > button:is(:hover, [aria-expanded=true]) { color: var(--accent); }
+.date-field > span:has([aria-expanded=true]) input {
+  border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.date-field > span > input[aria-invalid=true]:not(:focus) { border-color: var(--sale); }
+.date-picker { width: 300px; padding: 12px 12px 8px; }
+.date-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--line);
+}
+.date-actions button {
+  background: none; color: var(--muted); font: 510 12px/1.3 var(--sans);
+  border: 0; border-radius: var(--radius-control); padding: 7px;
+}
+.date-actions button:last-child { color: var(--accent); }
+.date-actions button:hover { background: var(--surface-soft); }

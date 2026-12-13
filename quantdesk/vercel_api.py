@@ -38,7 +38,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
 
     @app.get("/api/sign-in", include_in_schema=False)
     def sign_in(view: str = "market") -> RedirectResponse:
-        target = f"/?view={view}" if view in {"puts", "earnings"} else "/"
+        target = f"/?view={view}" if view in {"puts", "earnings", "crypto"} else "/"
         return RedirectResponse(target, status_code=303)
 
     @app.get("/api/cron/refresh", include_in_schema=False)

@@ -1,0 +1,11 @@
+.add-size {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  color: var(--muted); font: 500 12px/1.35 var(--sans); letter-spacing: -.01em;
+}
+.add-meter { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
+.add-meter i { height: 5px; width: 3px; background: var(--line-strong); }
+.add-meter i:nth-child(2) { height: 8px; }
+.add-meter i:nth-child(3) { height: 11px; }
+.add-meter i[data-lit=true] { background: var(--accent); }
+.dropdown-list .add-size { min-width: 87px; }
+[aria-selected=true] .add-size { color: var(--accent); }
