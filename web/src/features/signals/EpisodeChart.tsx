@@ -1,8 +1,8 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { holdingPlot, pricePlot } from "./signalPlot";
-import { formatDate, money, signedPct } from "../../lib/format";
-import type { Observation } from "../../lib/market";
+import { formatDate, signedPct } from "../../lib/format";
+import { level, type Observation } from "../../lib/market";
 import type { Episode, Horizon, Outcome } from "./conditions";
 import "./EpisodeChart.css";
 
@@ -41,7 +41,7 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
     const point = byDate.get(row.date)!;
     const f = row.forward[period];
     const status = !f ? "incomplete" : f.excluded ? "overlapping" : label + " return " + signedPct(f.returnPct);
-    return {point, color:tone(f), name:formatDate(row.date) + ", SPY " + money(point.value) + ", " + status};
+    return {point, color:tone(f), name:formatDate(row.date) + ", SPX " + level(point.value, "index") + ", " + status};
   }), [rows, period, label, byDate]);
 
   const gains = markers.filter(m => m.color === "market-up").length;
@@ -112,7 +112,7 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
           </svg>
           {exit && <i aria-hidden="true" className={"hc-exit " + tone(outcome)}
             style={{left:exit.x+"%", top:exit.y+"%"}}/>}
-          <div role="group" aria-label="First matching SPY closes" className="hc-markers"
+          <div role="group" aria-label="First matching SPX closes" className="hc-markers"
             data-dense={rows.length > 25}
             onPointerDown={e => {
               // A click rounds coordinates to whole pixels. Preserve the precise hit for nearby dates.
@@ -137,23 +137,23 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
           </div>
         </div>
         <div className="market-y-labels" aria-hidden="true">
-          {ticks.map(t => <span key={t.value} style={{top:t.top+"%"}}>{money(t.value, Number.isInteger(t.value) ? 0 : 2)}</span>)}
+          {ticks.map(t => <span key={t.value} style={{top:t.top+"%"}}>{t.value.toLocaleString("en-US", {maximumFractionDigits:2})}</span>)}
         </div>
       </div>
-      <div className="hc-time-axis" aria-hidden="true">
-        {dates.map(d => <span key={d.left} style={{left:"clamp(15px," + d.left + "%,100% - 15px)"}}>{d.label}</span>)}
+      <div className="hc-time-axis" aria-hidden="true" data-months={dates[0]?.label.length > 4}>
+        {dates.map(d => <span key={d.left} style={{left:d.left+"%"}}>{d.label}</span>)}
         <em>Log</em>
       </div>
     </div>
     <div className="hc-readout">
-      <dl aria-label="Selected SPY episode" aria-live="polite" aria-atomic="true">
+      <dl aria-label="Selected SPX episode" aria-live="polite" aria-atomic="true">
         <div className="hc-entry">
           <dt><span className="sr-only">First match </span>{formatDate(entry.date)}</dt>
-          <dd> {money(entry.value)}</dd>
+          <dd> {level(entry.value, "index")}</dd>
         </div>
         <div className="hc-close">
           <dt><ArrowRight aria-hidden="true" size={15}/><span className="sr-only">{label} close </span>{exit ? formatDate(exit.date) : "—"}</dt>
-          <dd> {exit ? money(exit.value) : "—"}</dd>
+          <dd> {level(exit?.value ?? null, "index")}</dd>
         </div>
         <div className="hc-performance">
           <dt>{label} return</dt>

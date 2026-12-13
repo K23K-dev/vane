@@ -1,4 +1,5 @@
 import type { Indicator, Observation } from "../lib/market";
+import { hasSessionCoverage, hasSessionGap } from "./equitySessions";
 
 export type DrawdownPoint = Observation & { peak: number; peakDate: string; close: number };
 export type Drawdown = Omit<Indicator, "unit" | "history"> & { unit: "drawdown"; history: DrawdownPoint[] };
@@ -15,7 +16,7 @@ export function bitcoinAllTime(btc?: Indicator): Drawdown | undefined {
 }
 
 function buildSeries(series: Indicator | undefined, basis: PeakBasis): Drawdown | undefined {
-  if (!series || series.unit !== "usd" || series.value === null) return;
+  if (!series || (series.unit !== "usd" && series.id !== "spx") || series.value === null) return;
   const history = drawdownHistory(series.history, basis);
   const latest = history.at(-1);
   if (!latest || latest.date !== series.as_of) return;
@@ -45,6 +46,7 @@ export function drawdownHistory(history: Observation[], basis: PeakBasis = "equi
   let start = 0;
   let head = 0;
   let previous = -Infinity;
+  let coverageStart = -Infinity;
 
   for (const { date, value: close, high } of history) {
     if (!Number.isFinite(close) || close <= 0 || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
@@ -56,9 +58,10 @@ export function drawdownHistory(history: Observation[], basis: PeakBasis = "equi
     if (day <= previous) continue;
     // An all-time high requires the full BTC-USD archive, including its first day.
     if (allTime && (days.length ? day - previous > 1 : date > "2014-09-17")) break;
-    if (day - previous > (bitcoin ? 1 : 7)) {
+    if (bitcoin ? day - previous > 1 : hasSessionGap(previous * dayMs, timestamp)) {
       start = days.length;
       head = highs.length;
+      coverageStart = day;
     }
     previous = day;
     const cutoff = allTime ? -Infinity : day - windowDays;
@@ -71,7 +74,8 @@ export function drawdownHistory(history: Observation[], basis: PeakBasis = "equi
     highs.push({ day, date, value: candidate });
 
     if (basis === "bitcoin" && days.length - start < windowDays) continue;
-    if (!bitcoin && (days.length - start < 240 || days[start] > cutoff + 4)) continue;
+    if (!bitcoin && (coverageStart > cutoff + 4 ||
+      !hasSessionCoverage(days.length - start, 240, cutoff * dayMs, timestamp))) continue;
     const { date: peakDate, value: peak } = highs[head];
     result.push({ date, close, peak, peakDate, value: (close - peak) / peak * 100 });
   }

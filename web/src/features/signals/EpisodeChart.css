@@ -36,6 +36,8 @@
 .hc-time-axis span {
   position: absolute; top: 5px; white-space: nowrap; transform: translateX(-50%);
 }
+.hc-time-axis span:first-of-type { transform: none; }
+.hc-time-axis span:last-of-type { transform: translateX(-100%); }
 .hc-time-axis em { position: absolute; top: 5px; right: calc(0px - var(--axis)); font-style: normal; }
 .hc-flat { color: var(--ink); }
 .hc-omitted { color: var(--subtle); }
@@ -84,7 +86,7 @@
   .hc-holding-line { width: calc(88% - 77px); right: 6%; }
   .hc-close { padding-left: 10px; }
   .hc-close svg { left: -11px; }
-  .hc-time-axis span:nth-child(even) { display: none; }
+  .hc-time-axis span:nth-of-type(even):not(:last-of-type) { display: none; }
 }
 @container study (max-width: 565px) {
   .hc-history { --inset: 14px; --axis: 37px; }
@@ -100,6 +102,7 @@
   .hc-legend span { gap: 4px; }
   .hc-plot .market-chart-layout { height: clamp(185px, 55cqw, 245px); min-height: 0; }
   .hc-plot .market-y-labels, .hc-time-axis { font-size: 10px; }
+  .hc-time-axis span:nth-last-of-type(2):not(:first-of-type) { display: none; }
   .hc-readout { position: relative; padding-block: 12px; }
   .hc-readout dl { grid-template-columns: 1.2fr 1fr; gap: 12px; }
   .hc-entry { grid-column: 1; grid-row: 1; }
@@ -122,6 +125,9 @@
 }
 @container study (max-width: 330px) {
   .hc-history { --inset: 10px; }
+  .hc-readout dl { grid-template-columns: 40% 1fr; }
+  .hc-close svg { left: -20px; }
+  .hc-time-axis[data-months=true] span:not(:first-of-type,:last-of-type) { display: none; }
   .hc-legend { gap: 6px; }
   .hc-legend span { gap: 3px; }
   .hc-step button { width: 24px; }

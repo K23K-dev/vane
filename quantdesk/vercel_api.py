@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from quantdesk import cloud_snapshots
@@ -25,6 +26,8 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None,
                   exception_handlers=dashboard.exception_handlers)
+    # The full market response now includes a century of daily index levels.
+    app.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
 
     @app.middleware("http")
     async def response_policy(request: Request, call_next):

@@ -3,7 +3,7 @@ import type { Rule } from "./conditions";
 export type Filter = Omit<Rule, "value"> & {enabled:boolean; value:string};
 export type StudySetup = {filters:Filter[]; skipOverlaps:boolean; lastCustom?:Filter[]};
 
-// The two volatility variants share the same step as the corresponding SPY dip.
+// The two volatility variants share the same step as the corresponding SPX dip.
 export const dipTiers = [
   {drop:5, size:"Small add", units:1},
   {drop:10, size:"Regular add", units:2},

@@ -14,6 +14,7 @@ from quantdesk.market import (
     MarketService,
     NYFED_EFFR_CSV,
     SECTORS,
+    SPX,
     _equity,
     _fear_greed,
     _indicator,
@@ -247,6 +248,28 @@ def test_series_dates_missing_values_and_cape_history():
         (date(2026, 12, 1), -0.4),
         (date(2026, 12, 3), 0),
     ]
+
+
+def test_spx_requests_daily_index_closes_back_to_1928_and_keeps_pre_epoch_dates(tmp_path):
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    first = datetime(1928, 1, 3, 9, 30, tzinfo=EASTERN)
+    service = MarketService(DiskCache(tmp_path))
+
+    def response(request):
+        assert request.url.path.endswith("/^GSPC")
+        assert int(request.url.params["period1"]) <= first.timestamp() < 0
+        assert request.url.params["interval"] == "1d"
+        return httpx.Response(200, json={"chart": {"result": [{
+            "meta": {"symbol": "^GSPC", "currency": "USD", "dataGranularity": "1d"},
+            "timestamp": [first.timestamp(), now.timestamp()],
+            "indicators": {"quote": [{"close": [17.76, 7066.17]}]},
+        }]}})
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        series, warning = service._series(SPX, client, now)
+        assert warning is None and series == [(first.date(), 17.76), (now.date(), 7066.17)]
+        assert service._series(SPX, None, now) == (series, None)
+        assert _indicator(SPX, series).unit == "index"
 
 
 @pytest.mark.parametrize("symbol", ["SPY", "QQQ", "XLC"])

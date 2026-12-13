@@ -95,7 +95,7 @@ def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
     clock, store, data = deployed
     day = cloud._slot(clock.now)
     for section, body in data.items():
-        version = "v2" if section == "market" else "v1"
+        version = "v3" if section == "market" else "v1"
         key = f"disclosed-dashboard/{version}/{section}/{date.max.toordinal() - day.toordinal():07}.json.gz"
         store.put(key, gzip.compress(json.dumps(body).encode()))
     originals = store.files.copy()
@@ -175,6 +175,22 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     recovered = cloud.read_snapshot("market")
     assert recovered["indicators"][1]["as_of"] == "2026-12-18" and not recovered["warnings"]
+
+
+def test_spx_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed):
+    clock, _, data = deployed
+    market = data["market"]
+    spx = {**market["indicators"][0], "id": "spx", "unit": "index", "as_of": "2026-12-09"}
+    market["indicators"].append(spx)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    market["warnings"] = ["S&P 500 · SPX: data unavailable from Yahoo Finance."]
+    market["indicators"][1] = {**spx, "as_of": None, "value": None, "history": []}
+    clock.now = datetime(2026, 12, 16, 23, tzinfo=UTC)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    assert cloud.read_snapshot("market")["indicators"][1]["as_of"] == "2026-12-09"
+    clock.now += timedelta(days=1)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    assert cloud.read_snapshot("market")["indicators"][1]["value"] is None
 
 
 def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(deployed):

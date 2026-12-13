@@ -27,6 +27,20 @@ it("breaks the line and fill across gaps and places years on calendar boundaries
   expect(tick?.left).toBeCloseTo(plot.byDate.get("2000-01-01")!.x);
 });
 
+it.each(["1928-01-03", "1986-01-02", "1993-01-29", "2020-04-01"])(
+  "labels the first and last years of history from %s without crowding the edges", start => {
+    const {dates, ticks} = pricePlot([
+      {date:start, value:4.4},
+      {date:"2026-12-11", value:7000},
+    ]);
+    expect(dates[0]).toEqual({label:start.slice(0,4), left:0});
+    expect(dates.at(-1)).toEqual({label:"2026", left:100});
+    expect(dates.slice(1).every((tick,i) => tick.left - dates[i].left >= 9)).toBe(true);
+    expect(ticks.some(t => t.value === 1000)).toBe(true);
+    expect(ticks.every(t => t.top > 0 && t.top < 100)).toBe(true);
+  },
+);
+
 it("limits the holding line to the actual closes and marks the starting price", () => {
   const prices = [
     {date:"2024-02-29", value:800},

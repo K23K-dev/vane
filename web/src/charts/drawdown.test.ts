@@ -78,6 +78,14 @@ function bitcoin(history: Observation[]): Indicator {
   };
 }
 
+it("allows SPX index closes for overview dip signals and excludes volatility indices", () => {
+  const history = prices(365).filter((_, i) => i % 7 < 5);
+  history[20].value = 120;
+  const series = {...bitcoin(history), id:"spx", unit:"index" as const};
+  expect(drawdownSeries(series)?.history.at(-1)).toMatchObject({peak:120, close:90, value:-25});
+  expect(drawdownSeries({...series, id:"vix"})).toBeUndefined();
+});
+
 it("uses BTC candle highs on weekends and expires them after exactly 364 UTC days", () => {
   const candles = prices(364).map(point => ({ ...point, high: 100 }));
   candles[0].high = 120;

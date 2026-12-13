@@ -20,6 +20,8 @@ from quantdesk.feed_http import market_client
 from quantdesk.finra import margin_debt
 
 EASTERN = ZoneInfo("America/New_York")
+UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+SPX_START = int(datetime(1928, 1, 1, tzinfo=UTC).timestamp())
 # XLC, the newest of the eleven funds, has no observations before 2018.
 SECTOR_START = int(datetime(2018, 1, 1, tzinfo=UTC).timestamp())
 CAPE_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv"
@@ -176,6 +178,18 @@ FEAR_GREED = SeriesInfo(
     "https://github.com/whit3rabbit/fear-greed-data",
 )
 
+SPX = SeriesInfo(
+    "spx", "^GSPC", "S&P 500 · SPX", "index", "yahoo", "Yahoo Finance",
+    "https://finance.yahoo.com/quote/%5EGSPC/history/",
+    "S&P 500 price index. History before March 4, 1957 is reconstructed.",
+)
+
+VXO = SeriesInfo(
+    "vxo", "VXOCLS", "S&P 100 volatility", "index", "fred", "Cboe via FRED",
+    "https://fred.stlouisfed.org/series/VXOCLS",
+    "Signals uses VXO as a volatility proxy for 1986–1989.",
+)
+
 MARGIN_DEBT = SeriesInfo(
     "margin_debt",
     "MARGIN_DEBT",
@@ -187,13 +201,14 @@ MARGIN_DEBT = SeriesInfo(
 )
 
 # Delayed or missing supplemental feeds should not freeze a day's equity data.
-OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, MARGIN_DEBT)}
+OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, MARGIN_DEBT, SPX)}
 OPTIONAL_WARNINGS = tuple(info.label + ": " for info in OPTIONAL_INDICATORS.values())
 MONTHLY_MAX_AGE = timedelta(days=70)
 
 INDICATORS = (
     _equity("SPY", "S&P 500 · SPY"),
     _equity("QQQ", "Nasdaq-100 · QQQ"),
+    SPX,
     _volatility("VIX", "S&P 500"),
     _volatility("VXN", "Nasdaq-100"),
     SeriesInfo(
@@ -396,7 +411,8 @@ def _yahoo_closes(payload: dict, now: datetime) -> PriceHistory:
     )
     values = {}
     for i, (timestamp, price) in enumerate(zip(result["timestamp"], prices, strict=True)):
-        day = datetime.fromtimestamp(timestamp, EASTERN).date()
+        # Windows rejects negative Unix timestamps in datetime.fromtimestamp.
+        day = (UNIX_EPOCH + timedelta(seconds=timestamp)).astimezone(EASTERN).date()
         if (
             day <= last_day
             and type(price) in (int, float)
@@ -674,7 +690,7 @@ class MarketService:
                     f"{info.label}: source returned an older session. "
                     f"Showing the saved close for {saved[-1][0]}."
                 )
-            if info.provider in {"cnn", "finra"} and saved:
+            if (info.provider in {"cnn", "finra"} or info == SPX) and saved:
                 # A partial file with a current last row must not truncate prior history.
                 by_date = {row[0]: row for row in saved}
                 by_date.update((row[0], row) for row in history)
@@ -731,10 +747,11 @@ class MarketService:
             response.raise_for_status()
             return _read_csv(response.text, "observation_date", info.symbol, today)
         # Yahoo's range=max can silently change the interval to monthly.
+        start = SPX_START if info == SPX else SECTOR_START if info.symbol in SECTORS else 0
         response = client.get(
             f"https://query1.finance.yahoo.com/v8/finance/chart/{info.symbol}",
             params={
-                "period1": SECTOR_START if info.symbol in SECTORS else 0,
+                "period1": start,
                 "period2": int(now.timestamp()),
                 "interval": "1d",
             },

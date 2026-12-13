@@ -11,7 +11,7 @@ import "./DipSignals.css";
 type Preset = typeof presets[number];
 
 type Props = {
-  spy?: DrawdownPoint;
+  spx?: DrawdownPoint;
   vix?: Indicator;
   today: string;
   marketDate: string;
@@ -20,12 +20,12 @@ type Props = {
 
 // Distances are moves from the latest close to the cutoff at the current 52-week high.
 // Matching uses unrounded values and the same strict comparisons as the historical study.
-function remaining(preset:Preset, spy:DrawdownPoint, vix:number | null) {
+function remaining(preset:Preset, spx:DrawdownPoint, vix:number | null) {
   const moves:string[] = [];
-  if (!matchesThreshold(spy.value, {metric:"drawdown", op:"below", value:-preset.drop})) {
-    const target = spy.peak * (1 - preset.drop / 100);
-    const gap = 100 * (spy.close - target) / spy.close;
-    moves.push(gap < .005 ? "lower SPY" : "SPY −" + gap.toFixed(2) + "%");
+  if (!matchesThreshold(spx.value, {metric:"drawdown", op:"below", value:-preset.drop})) {
+    const target = spx.peak * (1 - preset.drop / 100);
+    const gap = 100 * (spx.close - target) / spx.close;
+    moves.push(gap < .005 ? "lower SPX" : "SPX −" + gap.toFixed(2) + "%");
   }
   if (preset.vix != null) {
     if (vix === null) moves.push("VIX unavailable");
@@ -37,10 +37,10 @@ function remaining(preset:Preset, spy:DrawdownPoint, vix:number | null) {
   return moves;
 }
 
-export default function DipSignals({spy, vix, today, marketDate, onOpen}:Props) {
+export default function DipSignals({spx, vix, today, marketDate, onOpen}:Props) {
   const cache = useTabCache();
-  const current = spy && validDate(spy.date) && spy.date === marketDate && spy.date <= today
-    && Date.parse(today) - Date.parse(spy.date) <= 4 * 86_400_000 ? spy : undefined;
+  const current = spx && validDate(spx.date) && spx.date === marketDate && spx.date <= today
+    && Date.parse(today) - Date.parse(spx.date) <= 4 * 86_400_000 ? spx : undefined;
   const volatility = vix?.as_of === current?.date && vix?.value != null && Number.isFinite(vix.value)
     && vix.value > 0 ? vix.value : null;
   const signals = presets.map(preset => {
@@ -61,9 +61,9 @@ export default function DipSignals({spy, vix, today, marketDate, onOpen}:Props) 
     onOpen?.();
   }
 
-  return <section className="market-panel dip-signals" aria-label="SPY dip signals">
+  return <section className="market-panel dip-signals" aria-label="SPX dip signals">
     <div className="dip-summary">
-      <h2>Dip signals</h2>
+      <h2>SPX dip signals</h2>
       <div className="dip-level" aria-live="polite">
         {!current ? "Unavailable" : deepest ? <AddSize tier={deepest}/> : "Waiting"}
       </div>

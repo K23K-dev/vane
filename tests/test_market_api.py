@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from quantdesk import cloud_snapshots, market_api
-from quantdesk.market import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, MarketSnapshot, _equity, _indicator
+from quantdesk.market import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, SPX, MarketSnapshot, _equity, _indicator
 from quantdesk.vercel_api import create_hosted_app
 
 
@@ -23,6 +23,7 @@ def dashboard(request, monkeypatch):
             _indicator(_equity("QQQ", "QQQ"), prices[-10:]),
             _indicator(FEAR_GREED, sentiment),
             _indicator(MARGIN_DEBT, debt),
+            _indicator(SPX, [(p.day, 10 * p.close) for p in prices]),
         ],
     )
     app = FastAPI()
@@ -39,10 +40,13 @@ def dashboard(request, monkeypatch):
 
 def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashboard):
     brief = dashboard.get("/api/market/summary").json()
-    spy, qqq, sentiment, debt = brief["indicators"]
-    assert brief["partial_history"] == ["spy", "fear_greed", "margin_debt"]
+    spy, qqq, sentiment, debt, spx = brief["indicators"]
+    assert brief["partial_history"] == ["spy", "fear_greed", "margin_debt", "spx"]
     assert brief["warnings"] == ["example"]
-    assert [len(item["history"]) for item in brief["indicators"]] == [340, 10, 28, 28]
+    assert [len(item["history"]) for item in brief["indicators"]] == [340, 10, 28, 28, 340]
+    full_spx = dashboard.get("/api/market/history/spx").json()
+    assert full_spx["unit"] == "index" and full_spx["value"] == 1040
+    assert len(full_spx["history"]) == 500 and full_spx["history"][-340:] == spx["history"]
     full_debt = dashboard.get("/api/market/history/margin_debt").json()
     assert len(full_debt["history"]) == 36 and debt["history"] == full_debt["history"][-28:]
     assert debt["value"] == 12_000_000 and debt["as_of"] == "2025-11-30"
@@ -55,6 +59,16 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     assert full_spy["as_of"] == spy["as_of"]
     assert dashboard.get("/api/market").json()["indicators"][0] == full_spy
     assert dashboard.get("/api/market/history/unknown").status_code == 404
+
+
+def test_vxo_archive_loads_independently_of_current_indicators(dashboard, monkeypatch):
+    dashboard.app.dependency_overrides[market_api.market_snapshot] = lambda: pytest.fail("equity snapshot read")
+    monkeypatch.setattr(market_api, "vxo_history", lambda cache: [(date(1987, 10, 19), 150.19)])
+    series = dashboard.get("/api/market/history/vxo").json()
+    assert series["id"] == "vxo" and series["source"] == "Cboe via FRED"
+    assert series["history"] == [{"date": "1987-10-19", "value": 150.19}]
+    monkeypatch.setattr(market_api, "vxo_history", lambda cache: [])
+    assert dashboard.get("/api/market/history/vxo").status_code == 503
 
 
 def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch):

@@ -25,6 +25,7 @@ from quantdesk.market import (
     MONTHLY_MAX_AGE,
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
+    SPX,
     MarketIndicator,
     MarketSnapshot,
     is_current_sentiment,
@@ -47,8 +48,8 @@ def _configured() -> bool:
 
 
 def _prefix(section: str) -> str:
-    # Daily blobs are immutable. Market v2 predates monthly FINRA history.
-    version = "v3" if section == "market" else "v1"
+    # Daily blobs are immutable. Market v3 predates SPX history.
+    version = "v4" if section == "market" else "v1"
     return f"{PREFIX}/{version}/{section}/"
 
 
@@ -240,6 +241,9 @@ def _with_saved_indicators(current: MarketSnapshot, previous: dict, today: date)
             continue
         if info == FEAR_GREED:
             if not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
+                continue
+        elif info == SPX:
+            if saved.value <= 0 or not today - timedelta(days=7) <= saved.as_of <= today:
                 continue
         elif saved.value <= 0 or not today - MONTHLY_MAX_AGE <= saved.as_of <= today:
             continue

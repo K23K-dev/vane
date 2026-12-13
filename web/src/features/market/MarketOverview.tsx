@@ -68,17 +68,18 @@ export default function MarketOverview({data, revision, onSignals, ...status}: M
   const {loading} = status;
   const [focus, setFocus] = useState<string>(openingIndicator);
   const today = todayEastern();
-  const { indicators, spy, qqq, marketDate } = useMemo(() => {
+  const { indicators, spy, qqq, spx, marketDate } = useMemo(() => {
     const indicators = new Map(data?.indicators.map(series => [series.id, series]));
     const spy = indicators.get("spy");
     const qqq = indicators.get("qqq");
-    const marketDate = [spy?.as_of ?? "", qqq?.as_of ?? ""].sort()[1];
+    const spx = drawdownSeries(indicators.get("spx"))?.history.at(-1);
+    const marketDate = [spy?.as_of ?? "", qqq?.as_of ?? "", spx?.date ?? ""].sort()[2];
     // A hosted snapshot can outlive the sentiment feed's seven-day fallback.
     const day = indicators.get("fear_greed")?.as_of;
     if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
       indicators.delete("fear_greed");
     }
-    return { indicators, spy: drawdownSeries(spy), qqq: drawdownSeries(qqq), marketDate };
+    return { indicators, spy: drawdownSeries(spy), qqq: drawdownSeries(qqq), spx, marketDate };
   }, [data, today]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
   const sourceId = focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
@@ -87,7 +88,7 @@ export default function MarketOverview({data, revision, onSignals, ...status}: M
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
         marketDate={marketDate} today={today}
         focus={focus} onFocusChange={setFocus}/>
-      <DipSignals spy={spy?.history.at(-1)} vix={indicators.get("vix")}
+      <DipSignals spx={spx} vix={indicators.get("vix")}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
       <section className="market-panel market-indicators" aria-label="Market indicators">
         <div className="market-indicator-head">

@@ -1,17 +1,17 @@
 import { useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { formatDate, signedPct } from "../../lib/format";
-import { horizons, type ConditionsResult, type Episode, type Horizon, type Metric, type Rule } from "./conditions";
+import { horizons, usesVxo, type ConditionsResult, type Episode, type Horizon, type Metric, type Rule } from "./conditions";
 import EpisodeChart from "./EpisodeChart";
 
 const periods = {1:"1M", 6:"6M", 12:"1Y", 60:"5Y"};
-const labels = {drawdown:"SPY drawdown", vix:"VIX", cape:"CAPE"};
+const labels = {drawdown:"SPX drawdown", vix:"Volatility", cape:"CAPE"};
 const colors = (n:number | null) => n ? (n > 0 ? "market-up" : "market-down") : "";
 const count = (n:number) => n.toLocaleString("en-US");
 
 function ReturnSummary({result, period}: {result:ConditionsResult; period:Horizon}) {
   const {episodes, matches, summary} = result;
-  return <section className="panel hc-summary" aria-label="SPY forward returns">
+  return <section className="panel hc-summary" aria-label="SPX forward returns">
     <div className="hc-head">
       <h2>Forward returns</h2>
       <div className="hc-counts">
@@ -19,7 +19,7 @@ function ReturnSummary({result, period}: {result:ConditionsResult; period:Horizo
         <span>from {count(matches)} matching {matches === 1 ? "session" : "sessions"}</span>
       </div>
     </div>
-    <table aria-label="SPY outcomes by holding period">
+    <table aria-label="SPX outcomes by holding period">
       <colgroup><col/>{horizons.map(h => <col key={h} className={h === period ? "hc-current" : undefined}/>)}</colgroup>
       <thead><tr><th scope="col">Holding period</th>
         {horizons.map(h => <th scope="col" key={h} aria-current={h === period}>{periods[h]}</th>)}
@@ -45,10 +45,10 @@ function ReturnSummary({result, period}: {result:ConditionsResult; period:Horizo
   </section>;
 }
 
-function reading(metric:Metric, value:number) {
-  if (metric === "cape") return value.toFixed(2) + "×";
-  if (metric === "vix") return value.toFixed(2);
-  return signedPct(value);
+function reading(metric:Metric, value:number, date:string, compact = false) {
+  if (metric === "vix") return (usesVxo(date) ? "VXO " : "VIX ") + value.toFixed(2);
+  if (metric === "cape") return (compact ? "CAPE " : "") + value.toFixed(2) + "×";
+  return (compact ? "SPX " : "") + signedPct(value);
 }
 
 const perPage = 8;
@@ -81,8 +81,8 @@ function Episodes({rows, rules, period, selected, select, excluded, missing}: {
           return <tr key={date} data-omitted={!f || !!f.excluded} data-active={active}
             onClick={() => select(offset + i, true)}>
             <th scope="row"><button type="button" aria-pressed={active}
-              aria-label={"View " + formatDate(date) + " on SPY chart"}>{formatDate(date)}</button></th>
-            {rules.map(r => <td key={r.metric} className="hc-condition">{reading(r.metric,readings[r.metric]!)}</td>)}
+              aria-label={"View " + formatDate(date) + " on SPX chart"}>{formatDate(date)}</button></th>
+            {rules.map(r => <td key={r.metric} className="hc-condition">{reading(r.metric,readings[r.metric]!,date)}</td>)}
             {!f || f.excluded ? <td colSpan={2}>{!f ? "Incomplete" : "Overlap"}</td> : <>
               <td className={colors(f.returnPct)}>
                 <div className="hc-return">
@@ -93,7 +93,7 @@ function Episodes({rows, rules, period, selected, select, excluded, missing}: {
               <td>{signedPct(f.drawdown)}</td>
             </>}
             <td className="hc-compact-values">{rules.map(r => <span key={r.metric}>
-              {r.metric === "drawdown" ? "SPY" : labels[r.metric]} {reading(r.metric, readings[r.metric]!)}
+              {reading(r.metric, readings[r.metric]!, date, true)}
             </span>)}</td>
           </tr>;
         })}</tbody>
@@ -111,7 +111,7 @@ function Episodes({rows, rules, period, selected, select, excluded, missing}: {
   </section>;
 }
 
-export default function ConditionResults({result,rules}: {result:ConditionsResult; rules:Rule[]}) {
+export default function ConditionResults({result,rules,archiveFailed}: {result:ConditionsResult; rules:Rule[]; archiveFailed?:boolean}) {
   const [period, setPeriod] = useState<Horizon>(12);
   const [showAll, setShowAll] = useState(false);
   const [date, setDate] = useState<string>();
@@ -132,9 +132,9 @@ export default function ConditionResults({result,rules}: {result:ConditionsResul
     if (reveal) chart.current?.scrollIntoView?.({block:"nearest"});
   }
   return <div className="hc-results">
-    <section className="panel hc-history" aria-label="SPY historical matches" ref={chart}>
+    <section className="panel hc-history" aria-label="SPX historical matches" ref={chart}>
       <div className="hc-head">
-        <h2>SPY <span>S&P 500</span></h2>
+        <h2>SPX <span>S&P 500</span></h2>
         <div className="hc-horizon">
           <span>Holding period</span>
           <div className="market-segment" role="group" aria-label="Holding period">
@@ -145,6 +145,7 @@ export default function ConditionResults({result,rules}: {result:ConditionsResul
       </div>
       <EpisodeChart prices={result.prices} rows={rows} period={period} label={periods[period]}
         selected={selected} select={select}>
+        {archiveFailed && <span role="status">VXO unavailable · VIX only</span>}
         <div className="hc-visibility">
           {(!showAll || !canToggle) && <span>{count(included)} included</span>}
           {canToggle && <button type="button" aria-pressed={showAll}

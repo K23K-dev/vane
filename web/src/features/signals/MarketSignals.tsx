@@ -15,14 +15,14 @@ import "./MarketSignals.css";
 const sizedPresets = presets.map(preset => ({...preset, detail:<AddSize tier={preset.tier}/>}));
 const fields = {
   drawdown: {
-    label:"SPY drawdown", unit:"%", category:"Pullback", description:"SPY’s drop from its highest close in 52 weeks.",
+    label:"SPX drawdown", unit:"%", category:"Pullback", description:"SPX’s drop from its highest close in 52 weeks.",
     low:"Near high", high:"Deep drop",
-    detail:"With a 10% cutoff, a 12% drop matches “Down more than” and a 5% drop matches “Down less than”. Exactly 10% matches neither. A stock index can fall and still be expensive.",
+    detail:"With a 10% cutoff, a 12% drop matches “Down more than” and a 5% drop matches “Down less than”. Exactly 10% matches neither. SPX history before March 4, 1957 is reconstructed.",
   },
   vix: {
     label:"VIX", unit:"pts", category:"Volatility", description:"Expected S&P 500 volatility over the next 30 days.",
     low:"Calm", high:"Turbulent",
-    detail:"A higher VIX means options prices imply larger swings in either direction. It doesn't tell you whether stocks are cheap.",
+    detail:"Higher readings imply larger swings in either direction. For 1986–89, the same threshold applies to VXO, a proxy based on S&P 100 options. From 1990 onward the study uses VIX.",
   },
   cape: {
     label:"Shiller P/E", unit:"×", category:"Valuation", description:"The S&P 500 price divided by ten years of average inflation-adjusted earnings.",
@@ -31,7 +31,7 @@ const fields = {
   },
 };
 const operators = [{value:"above", label:"Above"}, {value:"below", label:"Below"}] as const;
-// The engine compares signed returns. The controls express how far SPY fell.
+// The engine compares signed returns. The controls express how far SPX fell.
 const drops = [{value:"below", label:"Down more than"}, {value:"above", label:"Down less than"}] as const;
 const decimal = new Intl.NumberFormat("en-US", {maximumFractionDigits:2});
 
@@ -39,7 +39,7 @@ function filterSummary(rules:Rule[]) {
   if (!rules.length) return "None selected";
   return rules.map(({metric,op,value}) => {
     const above = op === "above";
-    if (metric === "drawdown") return "SPY down " + (above ? "< " : "> ") + Math.abs(value) + "%";
+    if (metric === "drawdown") return "SPX down " + (above ? "< " : "> ") + Math.abs(value) + "%";
     const unit = metric === "cape" ? fields[metric].unit : "";
     return fields[metric].label + (above ? " > " : " < ") + value + unit;
   }).join(" · ");
@@ -115,13 +115,13 @@ function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Fil
 
 type Props = {data:MarketSnapshot; revision?:number};
 
-function useObservations(id: "spy" | Exclude<Metric,"drawdown">, active: boolean, {data,revision}: Props) {
+function useObservations(id: "spx" | Exclude<Metric,"drawdown">, active: boolean, {data,revision}: Props) {
   const partial = active && data.partial_history?.includes(id);
   const {entry, failed} = useHistory(partial ? id : undefined, data.as_of, revision);
   if (!active) return {};
   if (partial && !failed && entry?.snapshot !== data.as_of) return {loading:true};
   const series = partial ? !failed && entry?.series : data.indicators.find(s => s.id === id);
-  return series && series.history.length ? {points:series.history} : {error: id === "spy" ? "SPY" : fields[id].label};
+  return series && series.history.length ? {points:series.history} : {error: id === "spx" ? "SPX" : fields[id].label};
 }
 
 export default function MarketSignals({data, revision, ...status}: MarketPageProps) {
@@ -148,19 +148,26 @@ function HistoricalConditions(props: Props) {
   const checked = (metric:Metric) => filters.some(f => f.enabled && f.metric === metric);
   const rules = useMemo(() => filters.filter(f => f.enabled)
     .map(({metric, op, value}) => ({metric, op, value:metric === "drawdown" ? -Number(value) : Number(value)})), [filters]);
-  const spy = useObservations("spy", true, props);
+  const spx = useObservations("spx", true, props);
   const cape = useObservations("cape", checked("cape"), props);
-  const vix = useObservations("vix", checked("vix"), props);
-  const histories = [spy, cape, vix];
+  const volatility = checked("vix");
+  const vix = useObservations("vix", volatility, props);
+  // This archive is fixed across market snapshots. A failed fetch still permits a VIX-only study.
+  const archive = useHistory(volatility ? "vxo" : undefined, "1986-1989", props.revision);
+  const vxo = archive.entry?.series.history;
+  const archiveFailed = volatility && archive.failed;
+  const loadingArchive = volatility && !vxo && !archive.failed;
+  const histories = [spx, cape, vix];
   const unavailable = histories.map(s => s.error).filter(Boolean);
   const invalid = filters.some(f => f.enabled && problem(f));
-  const ready = !invalid && !unavailable.length && !histories.some(s => s.loading) && !!rules.length;
+  const ready = !invalid && !unavailable.length && !loadingArchive && !histories.some(s => s.loading) && !!rules.length;
   // Keep the independent reference values visible while editing another field.
-  const result = useMemo(() => spy.points && rules.length ? analyzeConditions({
-    spy: spy.points, cape:cape.points, vix:vix.points,
-  }, rules, skipOverlaps) : null, [spy.points, cape.points, vix.points, rules, skipOverlaps]);
+  const result = useMemo(() => spx.points && rules.length ? analyzeConditions({
+    spx: spx.points, cape:cape.points, vix:vix.points, vxo,
+  }, rules, skipOverlaps) : null, [spx.points, cape.points, vix.points, vxo, rules, skipOverlaps]);
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
+      : spx.error ? "SPX history is unavailable. Refresh to try again."
       : unavailable.length ? "History unavailable for " + unavailable.join(", ") + ". Refresh or remove the condition."
       : !ready || !result ? "Loading market history…"
       : !result.sessions ? "No shared history for these conditions."
@@ -187,7 +194,9 @@ function HistoricalConditions(props: Props) {
         Exclude overlapping periods
       </label>
     </section>
-    {ready && result?.matches ? <ConditionResults result={result} rules={rules}/>
-      : <section className="panel hc-empty" role="status">{message}</section>}
+    {ready && result?.matches ? <ConditionResults result={result} rules={rules} archiveFailed={archiveFailed}/>
+      : <section className="panel hc-empty" role="status">
+          {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
+        </section>}
   </div>;
 }

@@ -8,8 +8,9 @@ from pydantic import BaseModel
 from quantdesk.bitcoin import bitcoin
 from quantdesk.cache import DiskCache
 from quantdesk.crypto_sentiment import crypto_sentiment
-from quantdesk.market import MarketIndicator, MarketService, MarketSnapshot, Observation
+from quantdesk.market import VXO, MarketIndicator, MarketService, MarketSnapshot, Observation, _indicator
 from quantdesk.settings import Settings
+from quantdesk.vxo import vxo_history
 
 router = APIRouter()
 
@@ -43,7 +44,7 @@ def summary(snapshot: Snapshot) -> MarketSummary:
     partial = []
     for series in snapshot.indicators:
         # Drawdown sparklines need 63 sessions, each with a prior 52-week window.
-        limit = 340 if series.id in {"spy", "qqq"} else 28
+        limit = 340 if series.id in {"spy", "qqq", "spx"} else 28
         if len(series.history) <= limit:
             indicators.append(series)
             continue
@@ -54,6 +55,15 @@ def summary(snapshot: Snapshot) -> MarketSummary:
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
         warnings=snapshot.warnings, partial_history=partial,
     )
+
+
+# Only Signals needs this fixed archive. Keep the live VIX series and its percentiles separate.
+@router.get("/api/market/history/vxo")
+def historical_volatility(service: Annotated[MarketService, Depends(market_service)]) -> MarketIndicator:
+    rows = vxo_history(service.cache)
+    if not rows:
+        raise HTTPException(status_code=503, detail="VXO history unavailable")
+    return _indicator(VXO, rows)
 
 
 @router.get("/api/market/history/{indicator_id}")

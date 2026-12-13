@@ -1,17 +1,20 @@
 import { dateTicks, logPriceTicks, priceTicks } from "../../charts/axes";
 import type { Observation } from "../../lib/market";
-import { maxGap } from "./conditions";
+import { hasSessionGap } from "../../charts/equitySessions";
 
 function timeAxis(start:number, end:number) {
   const first = new Date(start).getUTCFullYear();
-  const span = new Date(end).getUTCFullYear() - first;
+  const last = new Date(end).getUTCFullYear();
+  const span = last - first;
   if (span < 10) return dateTicks(start, end);
   const step = span > 40 ? 10 : span > 16 ? 5 : 2;
-  const dates = [];
-  for (let year = Math.ceil(first / step) * step; year <= first + span; year += step) {
+  // Keep the true coverage visible even when the first round year is several years in.
+  const dates = [{label:String(first), left:0}];
+  for (let year = Math.ceil(first / step) * step; year < last; year += step) {
     const left = 100 * (Date.UTC(year, 0, 1) - start) / (end - start);
-    if (left >= 0 && left <= 100) dates.push({label:String(year),left});
+    if (left >= 9 && left <= 91) dates.push({label:String(year),left});
   }
+  dates.push({label:String(last), left:100});
   return dates;
 }
 
@@ -42,7 +45,7 @@ export function pricePlot(prices:Observation[]) {
     byDate.set(date, {x, y:top, index, date, value});
     if (!path) left = x;
     path += (path ? "L" : "M") + x.toFixed(4) + "," + top.toFixed(3);
-    if (index === prices.length - 1 || times[index + 1] - times[index] > maxGap) {
+    if (index === prices.length - 1 || hasSessionGap(times[index], times[index + 1])) {
       parts.push(path);
       areas.push(path + "V100H" + left + "Z");
       path = "";
