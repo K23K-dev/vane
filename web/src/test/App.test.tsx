@@ -2,6 +2,8 @@ import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import ViewBoundary, { lazyView } from "../components/ViewBoundary";
+import * as Market from "../features/market/MarketOverview";
 import type { Schedule } from "../features/calendar/useCalendar";
 
 function response(payload: unknown, status = 200) {
@@ -63,11 +65,53 @@ describe("Vane", () => {
     expect(header).not.toHaveTextContent(/\b\d{1,2}:\d{2}\b/);
     const nav = within(navigation);
     expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
-      "/", "/?view=signals", "/?view=screener", "/?view=backtest", "/?view=options", "/?view=calendar",
+      "/", "/?view=signals", "/?view=backtest", "/?view=options", "/?view=calendar",
     ]);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
     expect(screen.getByRole("button", {name: /^Crypto/, expanded: false})).toBeVisible();
     expect(screen.queryByRole("region", {name: "Crypto indicators"})).toBeNull();
+  });
+
+  it("keeps all five destinations accessible after collapsing the sidebar and reloading", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    const page = render(<App/>);
+    await user.click(screen.getByRole("button", {name: "Collapse navigation"}));
+    page.unmount();
+    render(<App/>);
+    const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
+    expect(nav.getAllByRole("link")).toHaveLength(5);
+    await user.click(nav.getByRole("link", {name: "Calendar"}));
+    expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
+    await user.click(screen.getByRole("button", {name: "Expand navigation"}));
+    expect(nav.getByRole("link", {name: "Calendar", current: "page"})).toBeVisible();
+  });
+
+  it("offers a local retry after a render failure and keeps navigation usable", async () => {
+    const fetchMock = installFetch();
+    const user = userEvent.setup();
+    const crash = vi.spyOn(Market, "default").mockImplementation(() => { throw new Error("Unexpected render error"); });
+    render(<App/>, {onCaughtError: vi.fn()});
+    expect(screen.getByRole("alert")).toHaveTextContent("This tab ran into a problem");
+    const nav = within(screen.getByRole("navigation", {name:"Primary navigation"}));
+    expect(nav.getAllByRole("link")).toHaveLength(5);
+    await user.click(nav.getByRole("link", {name:"Calendar"}));
+    expect(await screen.findByRole("heading", {name:"Calendar"})).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.click(nav.getByRole("link", {name:"Market"}));
+    crash.mockRestore();
+    await user.click(screen.getByRole("button", {name:"Try again"}));
+    expect(screen.getByRole("heading", {name:"Market overview"})).toBeVisible();
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/market/summary")).toHaveLength(1);
+  });
+
+  it("offers to reload on a failed lazy import without looping", async () => {
+    const load = vi.fn(async () => { throw new Error("Missing chunk"); });
+    const Broken = lazyView(load);
+    render(<ViewBoundary label="Calendar"><Broken/></ViewBoundary>, {onCaughtError: vi.fn()});
+    expect(await screen.findByRole("button", {name:"Reload Vane"})).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent("This tab couldn’t load");
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it.each(["/#crypto", "/?view=crypto", "/?asset=btc"])("opens bookmark %s on Market even if both Crypto feeds fail", async url => {
@@ -96,10 +140,10 @@ describe("Vane", () => {
     const fear = {id: "crypto_fear_greed", label: "Crypto Fear & Greed", unit: "index", value: 30,
       rating: "fear", as_of: btc.as_of, history: [{date: btc.as_of, value: 30, rating: "fear"}]};
     const load = vi.fn((url: string) => {
-      if (url === "/api/crypto/btc") return response({series: btc, high_52w: 110, high_all: 110});
+      if (url === "/api/crypto/btc") return response({series: btc, high_all: 110});
       if (url === "/api/crypto/crypto_fear_greed") return response({series: fear});
       if (url === "/api/crypto/btc/history") return response(btc);
-      if (url === "/api/market/summary") return response({indicators: [], sectors: [], warnings: []});
+      if (url === "/api/market/summary") return response({indicators: [], sectors: [], warnings: [], as_of: btc.as_of});
       return response({detail: "Unexpected route"}, 404);
     });
     vi.stubGlobal("fetch", load);
@@ -138,12 +182,14 @@ describe("Vane", () => {
       date: new Date(Date.UTC(2024, 0, 1 + i + 2 * Math.floor(i / 5))).toISOString().slice(0, 10), value: 110 + i / 10,
       open: 110 + i / 10, high: 111 + i / 10, low: 109 + i / 10,
     }));
+    history[0] = {...history[0], value: 200, high: 202};
     const spy = { id: "spy", label: "SPY", unit: "usd", history, value: history.at(-1)!.value, as_of: history.at(-1)!.date,
       change: 1, change_pct: 1, source: "Test", source_url: "https://example.com", note: null };
     const cape = { ...spy, id: "cape", label: "CAPE", unit: "multiple",
       history: history.map(({date, value}) => ({date, value})) };
     const brief = { as_of: "2026-06-01T21:00:00Z", warnings: [], sectors: [], partial_history: ["spy", "cape"],
-      indicators: [{...spy, history: cape.history.slice(-340)}, {...cape, history: cape.history.slice(-28)}] };
+      prior_highs: {spy: cape.history[0]},
+      indicators: [{...spy, history: cape.history.slice(-63)}, {...cape, history: cape.history.slice(-28)}] };
     const load = vi.fn((url: string) => {
       if (url === "/api/market/summary") return response(brief);
       if (url === "/api/market/history/cape") return response(cape);
@@ -161,8 +207,10 @@ describe("Vane", () => {
     expect(await screen.findByRole("button", {name: "Candlestick chart"})).toBeVisible();
     expect(screen.getByRole("button", {name: "View S&P 500 history", pressed: true})).toBeVisible();
     expect(requested()).toEqual(["/api/market/summary", "/api/market/history/spy"]);
-    await user.click(screen.getByRole("button", {name: /SPY drawdown/}));
-    expect(screen.getByLabelText("Drawdown details")).toBeVisible();
+    const drawdown = screen.getByRole("button", {name: /SPY drawdown/});
+    expect(drawdown).toHaveTextContent("-20.05%ATH $200.00");
+    await user.click(drawdown);
+    expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$200.00High dateJan 1, 2024");
     await user.click(screen.getByRole("button", {name: "View Shiller P/E history"}));
     expect(await screen.findByRole("img", {name: /CAPE history/})).toBeVisible();
     await user.click(nav.getByRole("link", {name: "Options"}));
@@ -210,14 +258,14 @@ describe("Vane", () => {
     const fetchMock = installFetch();
     window.history.replaceState({}, "", "/?view=puts");
     const first = render(<App/>);
-    expect(screen.getByRole("button", { name: "Cash-secured put", pressed: true })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Cash-secured put", pressed: true })).toBeVisible();
     expect(fetchMock).toHaveBeenCalledWith("/api/puts/QQQ", expect.anything());
     await user.click(screen.getByRole("button", { name: "Covered call" }));
     expect(window.location.search).toBe("?view=options&strategy=covered-call");
     expect(fetchMock).toHaveBeenCalledWith("/api/calls/QQQ", expect.anything());
     first.unmount();
     render(<App/>);
-    expect(screen.getByRole("button", { name: "Covered call", pressed: true })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Covered call", pressed: true })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Cash-secured put" }));
     expect(window.location.search).toBe("?view=options");
   });
@@ -232,6 +280,31 @@ describe("Vane", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Source unavailable");
     await user.click(screen.getByRole("button", {name: "Refresh market data"}));
     expect(await screen.findByRole("alert")).toHaveTextContent("Request failed (503)");
+  });
+
+  it("preserves the last market summary on failed or malformed refreshes until recovery", async () => {
+    const user = userEvent.setup();
+    const summary = (as_of: string, day_pct: number) => ({
+      as_of, indicators: [], partial_history: [], warnings: [],
+      sectors: [{ticker: "XLK", name: "Technology", day_pct, month_pct: 2, ytd_pct: 3}],
+    });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(await response(summary("2026-12-08", 1)))
+      .mockResolvedValueOnce(await response({detail: "Data unavailable"}, 404))
+      .mockResolvedValueOnce(await response({indicators: null}))
+      .mockResolvedValueOnce(await response({...summary("2026-12-09", 0), sectors: []}))
+      .mockResolvedValueOnce(await response(summary("2026-12-09", 2))));
+    render(<App/>);
+    expect(await screen.findByText("+1.00%")).toBeVisible();
+    const refresh = screen.getByRole("button", {name:"Refresh market data"});
+    for (const error of ["Data unavailable", "Invalid market summary", "No market data returned"]) {
+      await user.click(refresh);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Showing earlier data. " + error);
+      expect(screen.getByText("+1.00%")).toBeVisible();
+    }
+    await user.click(refresh);
+    expect(await screen.findByText("+2.00%")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("opens Calendar on demand and selects reports across the new year", async () => {

@@ -1,6 +1,12 @@
 const checks = new Set<() => void>();
 let timer: number | undefined;
 
+// Use the same foreground cooldown across refreshes and tab changes.
+export function recentlyLoaded(received: number, maxAge = 60_000) {
+  const age = Date.now() - received;
+  return age >= 0 && age < maxAge;
+}
+
 function refreshVisible() {
   if (document.visibilityState === "visible") checks.forEach(check => check());
 }
@@ -11,10 +17,9 @@ export function pollVisible(update: (signal: AbortSignal, background: boolean) =
   let pending = false;
   let lastAttempt: number | undefined;
   function check() {
-    const now = Date.now();
-    if (pending || (lastAttempt !== undefined && now - lastAttempt < 60_000)) return;
+    if (pending || (lastAttempt !== undefined && recentlyLoaded(lastAttempt))) return;
     const background = lastAttempt !== undefined;
-    lastAttempt = now;
+    lastAttempt = Date.now();
     pending = true;
     void update(controller.signal, background).finally(() => { pending = false; });
   }

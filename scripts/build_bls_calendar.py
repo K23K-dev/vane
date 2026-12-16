@@ -1,4 +1,4 @@
-"""Publish verified BLS release dates alongside the weekly SEC snapshot."""
+"""Build the weekly backup of verified BLS release dates."""
 
 import argparse
 import logging

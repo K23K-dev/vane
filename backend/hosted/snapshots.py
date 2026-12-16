@@ -31,7 +31,6 @@ from backend.market.indicators import (
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
     SPX,
-    MarketIndicator,
     MarketSnapshot,
     is_current_sentiment,
 )
@@ -40,7 +39,10 @@ MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": Ec
 PREFIX = "disclosed-dashboard"
 MAX_BYTES = 12 * 1024 * 1024
 REFRESH_SECONDS = 225
-_memory: dict[str, tuple[float, date, tuple[date, dict] | None]] = {}
+# Cache validated models so publication checks never have to serialize histories.
+SnapshotBody = MarketSnapshot | EarningsCalendar | EconomicCalendar
+SavedSnapshot = tuple[date, SnapshotBody]
+_memory: dict[str, tuple[float, date, SavedSnapshot | None]] = {}
 _locks = {name: threading.Lock() for name in MODELS}
 _pool = ThreadPoolExecutor(max_workers=len(MODELS), thread_name_prefix="hosted-feed")
 _batch_lock = threading.Lock()
@@ -103,17 +105,17 @@ class _PrivateBlobs:
 _blobs = _PrivateBlobs()
 
 
-def _decode(section: str, raw: bytes) -> dict:
+def _decode(section: str, raw: bytes) -> SnapshotBody:
     if len(raw) > MAX_BYTES:
         raise ValueError("Oversized snapshot")
     with gzip.GzipFile(fileobj=io.BytesIO(raw)) as compressed:
         body = compressed.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("Oversized snapshot")
-    return MODELS[section].model_validate_json(body).model_dump(mode="json")
+    return MODELS[section].model_validate_json(body)
 
 
-def _read_valid(section: str, path: str) -> dict | None:
+def _read_valid(section: str, path: str) -> SnapshotBody | None:
     raw = _blobs.get(path)
     if raw is None:
         return None
@@ -125,7 +127,7 @@ def _read_valid(section: str, path: str) -> dict | None:
         return None
 
 
-def _load(section: str, today: date) -> tuple[date, dict] | None:
+def _load(section: str, today: date) -> SavedSnapshot | None:
     # Most warm requests use memory; most cold requests need just one cheap
     # private GET. Only a missed publication needs the more expensive list API.
     tried = set()
@@ -147,15 +149,18 @@ def _load(section: str, today: date) -> tuple[date, dict] | None:
     return None
 
 
-def read_snapshot(section: str) -> dict | None:
+def read_snapshot(section: str) -> SnapshotBody | None:
+    """Return a request-specific view of the validated feed, ready for FastAPI."""
     if section not in MODELS or not _configured():
         return None
     now = datetime.now(EASTERN)
-    today = now.date().isoformat()
     slot = _slot(now)
     with _locks[section]:
         cached = _memory.get(section)
-        if cached and cached[0] > time.monotonic() and cached[1] == slot:
+        # A completed daily market blob cannot change. Keep checking for a
+        # missing publication when we've only found an older day (or nothing).
+        complete = section == "market" and cached and cached[2] and cached[2][0] == slot
+        if cached and cached[1] == slot and (complete or cached[0] > time.monotonic()):
             found = cached[2]
         else:
             try:
@@ -168,25 +173,24 @@ def read_snapshot(section: str) -> dict | None:
     if not found:
         return None
     saved, body = found
-    data = dict(body)
+    warnings = body.warnings.copy()
     if saved < slot:
-        data["warnings"] = [*data["warnings"], f"Showing the dashboard snapshot from {saved.isoformat()}."]
-    if section in {"calendar", "earnings"}:
-        if section == "earnings" and data["end_date"] < today:
+        warnings.append(f"Showing the dashboard snapshot from {saved.isoformat()}.")
+    if isinstance(body, MarketSnapshot):
+        # The histories are read-only. Copy the top-level lists so request
+        # warnings and summary projections never alter the shared snapshot.
+        return body.model_copy(update={
+            "indicators": body.indicators.copy(), "sectors": body.sectors.copy(),
+            "warnings": warnings,
+        })
+    if isinstance(body, EarningsCalendar):
+        if body.end_date < now.date():
             return None
-        events = []
-        clock = now.strftime("%H:%M")
-        for event in data["events"]:
-            if event["date"] < today:
-                continue
-            if event["date"] == today:
-                if section == "calendar" and event.get("time_et") and event["time_et"] < clock:
-                    continue
-                if section == "earnings" and event.get("session") == "Before open" and clock >= "09:30":
-                    continue
-            events.append(event)
-        data["events"] = events
-    return data
+        visible = body.visible(now, refreshing=body.refreshing)
+        visible.warnings = warnings
+        return visible
+    events = [event for event in body.events if event.is_upcoming(now)]
+    return body.model_copy(update={"events": events, "warnings": warnings})
 
 
 def _fetch(section: str):
@@ -200,10 +204,11 @@ def _fetch(section: str):
     raise ValueError(f"Unknown snapshot section: {section}")
 
 
-def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: datetime) -> EconomicCalendar | None:
+def _calendar_snapshot(
+    current: EconomicCalendar, prior: EconomicCalendar | None, now: datetime,
+) -> EconomicCalendar | None:
     # Older saved responses only carried the earliest source date and warnings.
     failed = set(current.unavailable_sources)
-    prior = EconomicCalendar.model_validate(previous) if previous else None
     observed = {}
     release_stamps = {}
     missing = set(current.unavailable_releases)
@@ -250,15 +255,14 @@ def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: da
                             unavailable_sources=sorted(failed), warnings=warnings)
 
 
-def _with_saved_indicators(current: MarketSnapshot, previous: dict, today: date) -> MarketSnapshot:
+def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, today: date) -> MarketSnapshot:
     # A daily publication must not give an older observation a fresh lifetime.
     indicators = current.indicators.copy()
     warnings = current.warnings.copy()
-    for old in previous["indicators"]:
-        info = OPTIONAL_INDICATORS.get(old["id"])
+    for saved in previous.indicators:
+        info = OPTIONAL_INDICATORS.get(saved.id)
         if info is None:
             continue
-        saved = MarketIndicator.model_validate(old)
         if saved.value is None or saved.as_of is None:
             continue
         if info == FEAR_GREED:
@@ -281,32 +285,35 @@ def _with_saved_indicators(current: MarketSnapshot, previous: dict, today: date)
     return current.model_copy(update={"indicators": indicators, "warnings": warnings})
 
 
-def _usable(section: str, data: dict, previous: dict | None) -> bool:
-    if section == "calendar":
-        # _calendar_snapshot checked each source timestamp individually.
-        return bool(data["events"])
-    stamp = "as_of" if section == "market" else "fetched_at"
-    if previous and datetime.fromisoformat(data[stamp]) < datetime.fromisoformat(previous[stamp]):
+def _market_usable(current: MarketSnapshot, previous: MarketSnapshot | None) -> bool:
+    if previous and current.as_of < previous.as_of:
         return False
-    if section == "market":
-        impaired = any("unavailable" in warning.lower() or "older session" in warning.lower()
-                       for warning in data["warnings"] if not warning.startswith(OPTIONAL_WARNINGS))
-        if impaired:
-            return False
-        for group, key, value in (("indicators", "id", "value"), ("sectors", "ticker", "day_pct")):
-            rows = data[group]
-            prior = (previous or {}).get(group, [])
-            if group == "indicators":
-                rows = [row for row in rows if row["id"] not in OPTIONAL_INDICATORS]
-                prior = [row for row in prior if row["id"] not in OPTIONAL_INDICATORS]
-            dates = {row[key]: row["as_of"] for row in rows if row[value] is not None and row["as_of"]}
-            if not rows or len(dates) != len(rows):
-                return False
-            if any(row["as_of"] and dates.get(row[key], "") < row["as_of"] for row in prior):
-                return False
+    if any("unavailable" in w.lower() or "older session" in w.lower()
+           for w in current.warnings if not w.startswith(OPTIONAL_WARNINGS)):
+        return False
+    required = [row for row in current.indicators if row.id not in OPTIONAL_INDICATORS]
+    indicators = {row.id: row.as_of for row in required if row.value is not None and row.as_of}
+    sectors = {row.ticker: row.as_of for row in current.sectors if row.day_pct is not None and row.as_of}
+    # A missing reading or duplicate key must not replace a verified snapshot.
+    if not indicators or len(indicators) != len(required):
+        return False
+    if not sectors or len(sectors) != len(current.sectors):
+        return False
+    if not previous:
         return True
-    impaired = any("unavailable" in warning.lower() or "could not verify" in warning.lower() for warning in data["warnings"])
-    return not data["refreshing"] and not impaired and data["end_date"] >= (previous or {}).get("end_date", "")
+    prior_required = (row for row in previous.indicators if row.id not in OPTIONAL_INDICATORS and row.as_of)
+    if any(row.id not in indicators or indicators[row.id] < row.as_of for row in prior_required):
+        return False
+    return all(row.ticker in sectors and sectors[row.ticker] >= row.as_of
+               for row in previous.sectors if row.as_of)
+
+
+def _earnings_usable(current: EarningsCalendar, previous: EarningsCalendar | None) -> bool:
+    if previous and (current.fetched_at < previous.fetched_at or current.end_date < previous.end_date):
+        return False
+    return not current.refreshing and not any(
+        "unavailable" in warning.lower() or "could not verify" in warning.lower() for warning in current.warnings
+    )
 
 
 def _capture(section: str, today: date, deadline: float) -> str:
@@ -315,14 +322,16 @@ def _capture(section: str, today: date, deadline: float) -> str:
         return "already_saved"
     previous = saved[1] if saved else None
     result = MODELS[section].model_validate(_fetch(section))
-    if section == "market" and previous:
-        result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
-    if section == "calendar":
+    if section == "market":
+        if previous:
+            result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
+        if not _market_usable(result, previous):
+            return "upstream_partial"
+    elif section == "calendar":
         result = _calendar_snapshot(result, previous, datetime.now(UTC))
         if result is None:
             return "upstream_partial"
-    data = result.model_dump(mode="json")
-    if not _usable(section, data, previous):
+    elif not _earnings_usable(result, previous):
         return "upstream_partial"
     body = result.model_dump_json().encode()
     if len(body) > MAX_BYTES:
@@ -338,7 +347,7 @@ def _capture(section: str, today: date, deadline: float) -> str:
             return "already_saved"
         raise
     with _locks[section]:
-        _memory[section] = (time.monotonic() + 300, today, (today, data))
+        _memory[section] = (time.monotonic() + 300, today, (today, result))
     old = _blobs.list(section, 8)[3:]
     if old:
         _blobs.delete(old)

@@ -9,31 +9,23 @@ export interface OptionQuote {
   bid: number | null;
   ask: number | null;
   iv: number | null;
-  delta: number | null;
   last_price: number | null;
   last_trade_at: string | null;
   trade_iv_estimate?: number | null;
-  open_interest: number | null;
-  volume: number | null;
 }
 
 interface ChainInfo {
   ticker: string;
-  asset_type?: "ETF" | "EQUITY" | null;
   spot: number | null;
-  spot_as_of: string | null;
   fetched_at: string;
   quote_as_of: string | null;
   quote_kind?: string | null;
   quote_date?: string | null;
   quote_issue?: string | null;
   quote_cached?: boolean;
-  quote_setup_required?: boolean;
-  source: string;
   expirations: string[];
   expiry: string | null;
   dte: number | null;
-  warnings: string[];
 }
 
 export type OptionChain = ChainInfo & { side: OptionSide; rows: OptionQuote[] };

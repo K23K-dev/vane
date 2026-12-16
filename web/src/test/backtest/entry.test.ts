@@ -29,8 +29,8 @@ it("keeps old setups identical to a zero-reserve lump sum, including when compar
   expect({...lump, name: "Test"}).toEqual(legacy);
   expect(lump.cashBalances).toEqual([0,0,0,0,0]);
   expect(lump.entrySummary).toEqual({pending: 0, interest: 0, fills: [{date: dates[0], amount: 100, drop: null}]});
-  expect(dca.entrySummary?.pending).toBe(83.32);
-  expect(dca.entrySummary?.interest).toBeGreaterThan(0);
+  expect(dca.entrySummary.pending).toBe(83.32);
+  expect(dca.entrySummary.interest).toBeGreaterThan(0);
   expect(result.warnings).toEqual([]);
   expect(input).toEqual(original);
 });
@@ -41,19 +41,19 @@ it("buys each installment at a shared month’s first close and allocates separa
   });
   const result = backtest(input, {AAA: values([100,200,300,450], monthly)});
   const run = result.series[0];
-  expect(run.entrySummary?.fills).toEqual(monthly.slice(0,3).map(date => ({date, amount: 30, drop: null})));
+  expect(run.entrySummary.fills).toEqual(monthly.slice(0,3).map(date => ({date, amount: 30, drop: null})));
   expect(run.cashBalances).toEqual([70,50,30,40]);
   expect(run.balances).toEqual([100,230,420,715]);
   expect(result.invested).toBe(400);
   expect(run.dailyReturns[1]).toBeCloseTo(90/230, 10);
-  expect(run.entrySummary?.pending).toBe(0);
+  expect(run.entrySummary.pending).toBe(0);
 });
 
 it("watches the underlying before the test starts and fills crossed tiers once at the following close", () => {
   const input = config({tiers: [tier(5,20),tier(15,30),tier(25,50)]});
   const history = {AAA: values([100,85,90,75,100,60], ["2023-12-29", ...dates])};
   const run = backtest(input, history, zero).series[0];
-  expect(run.entrySummary?.fills).toEqual([
+  expect(run.entrySummary.fills).toEqual([
     {date: dates[1], amount: 20, drop: 5},
     {date: dates[1], amount: 30, drop: 15},
     {date: dates[3], amount: 50, drop: 25},
@@ -78,13 +78,13 @@ it("uses the target-weight underlying’s running peak across its own shared ses
   const result = backtest(config({}, {portfolios: [basket, {name: "Other", holdings: [{symbol:"CCC",weight:100}]}]}), {
     AAA: values([100,200,160,180,190,195,200], days), BBB: values(days.map(() => 100), days), CCC: flat.AAA,
   }, zero);
-  expect(result.series[0].entrySummary?.fills).toEqual([{date: dates[1], amount:100, drop:10}]);
+  expect(result.series[0].entrySummary.fills).toEqual([{date: dates[1], amount:100, drop:10}]);
 });
 
 it("supports scheduled and dip purchases at the same close without double counting capital", () => {
   const input = config({mode: "hybrid", tiers: [tier(5,30), tier(25,20)], reservePct:10});
   const run = backtest(input, {AAA: values([100,95,80,75,90])}, zero).series[0];
-  expect(run.entrySummary?.fills).toEqual([
+  expect(run.entrySummary.fills).toEqual([
     {date: dates[0], amount:20, drop:null},
     {date: dates[2], amount:20, drop:null},
     {date: dates[2], amount:30, drop:5},
@@ -92,7 +92,7 @@ it("supports scheduled and dip purchases at the same close without double counti
   ]);
   expect(run.cashBalances).toEqual([80,80,30,30,10]);
   expect(run.balances.at(-1)).toBeCloseTo(20*.9+50*90/80+30);
-  expect(run.entrySummary?.pending).toBe(0);
+  expect(run.entrySummary.pending).toBe(0);
 });
 
 it("protects pending principal from rebalancing and resets the reserve once all fills complete", () => {
@@ -100,9 +100,9 @@ it("protects pending principal from rebalancing and resets the reserve once all 
     start: monthly[0], end: monthly[3], rebalance: "monthly",
   });
   const run = backtest(input, {AAA: values([100,200,180,150], monthly)}).series[0];
-  expect(run.cashBalances?.slice(0,3)).toEqual([80,60,40]);
-  expect(run.entrySummary?.pending).toBe(0);
-  expect(run.cashBalances?.at(-1)).toBeCloseTo(run.balances.at(-1)!*.2);
+  expect(run.cashBalances.slice(0,3)).toEqual([80,60,40]);
+  expect(run.entrySummary.pending).toBe(0);
+  expect(run.cashBalances.at(-1)).toBeCloseTo(run.balances.at(-1)!*.2);
 });
 
 it("respects Treasury availability, compounds interest until the purchase and leaves reserve interest behind", () => {
@@ -111,10 +111,10 @@ it("respects Treasury availability, compounds interest until the purchase and le
   const result = backtest(input, {AAA: values([100,90,100,100,100])}, rates);
   const run = result.series[0];
   const growth = 1.0001*1.0002;
-  expect(run.entrySummary?.fills[0].amount).toBeCloseTo(70*growth, 10);
-  expect(run.cashBalances?.at(-1)).toBeCloseTo(30*growth*1.0003, 10);
-  expect(run.entrySummary?.interest).toBeCloseTo(100*(growth-1)+30*growth*.0003, 10);
-  expect(run.balances.at(-1)).toBeCloseTo(100+run.entrySummary!.interest, 10);
+  expect(run.entrySummary.fills[0].amount).toBeCloseTo(70*growth, 10);
+  expect(run.cashBalances.at(-1)).toBeCloseTo(30*growth*1.0003, 10);
+  expect(run.entrySummary.interest).toBeCloseTo(100*(growth-1)+30*growth*.0003, 10);
+  expect(run.balances.at(-1)).toBeCloseTo(100+run.entrySummary.interest, 10);
   expect(result.warnings).toEqual([]);
 });
 
@@ -133,8 +133,8 @@ it("validates the rounded investable budget and preserves cent-level tier alloca
   expect(entryBudget(100.01,33.33)).toBe(66.68);
   const input = config({reservePct:33.33, tiers: [tier(5,10.23), tier(25,56.45)]}, {initial:100.01});
   const run = backtest(input, {AAA:values([100,75,75,75,75])}, zero).series[0];
-  expect(run.entrySummary?.pending).toBe(0);
-  expect(run.cashBalances?.at(-1)).toBeCloseTo(33.33);
+  expect(run.entrySummary.pending).toBe(0);
+  expect(run.cashBalances.at(-1)).toBeCloseTo(33.33);
   expect(run.balances.at(-1)).toBeCloseTo(100.01);
 });
 

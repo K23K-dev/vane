@@ -1,16 +1,16 @@
-.bt-activity { --inset: 21px; }
-.bt-activity h2 { display: flex; align-items: center; gap: 9px; padding: 18px var(--inset); }
+.bt-activity { --inset: 24px; }
+.bt-activity h2 { display: flex; align-items: center; gap: 9px; padding: 21px var(--inset); }
 .bt-activity h2 svg { color: var(--accent); }
 .ea-grid {
   display: grid; grid-template-columns: minmax(0,1.4fr) .78fr repeat(3,minmax(0,1fr)) 15px;
-  align-items: center; gap: 12px; text-align: right; padding: 11px var(--inset);
+  align-items: center; gap: 12px; text-align: right; padding: 14px var(--inset);
   border-top: 1px solid var(--row-line); font-weight: 500; overflow-wrap: anywhere;
 }
-.ea-head { padding-block: 9px; color: var(--muted); background: var(--surface-soft); font-size: 12px; font-weight: 460; }
+.ea-head { padding-block: 12px; color: var(--muted); background: var(--surface-soft); font-size: 12px; font-weight: 460; }
 .ea-grid > :first-child { text-align: left; }
 summary.ea-grid { list-style: none; }
 .ea-grid::-webkit-details-marker { display: none; }
-summary.ea-grid:hover { background: #ffffff03; }
+summary.ea-grid:hover { background: #ffffff06; }
 summary.ea-grid:focus-visible { outline-offset: -2px; }
 .ea-grid svg { color: var(--muted); }
 details[open] > .ea-grid svg { transform: rotate(180deg); color: var(--accent); }
@@ -30,8 +30,8 @@ details[open] > .ea-grid svg { transform: rotate(180deg); color: var(--accent); 
 .ea-waiting td:first-child { color: #f4c485; }
 
 @container bt-results (max-width: 900px) {
-  .bt-activity { --inset: 15px; }
-  .bt-activity h2 { padding-block: 15px; }
+  .bt-activity { --inset: 19px; }
+  .bt-activity h2 { padding-block: 19px; }
   .ea-grid { gap: 9px; font-size: 12px; }
 }
 @container bt-results (max-width: 720px) {

@@ -87,10 +87,8 @@ def create_app(
     application.include_router(options_router)
     if not is_serverless():
         from backend.backtest.api import backtest_router
-        from backend.screener.api import screener_router
-        cache = DiskCache(resolved_settings.cache_dir)
-        application.include_router(backtest_router(cache))
-        application.include_router(screener_router(cache))
+
+        application.include_router(backtest_router(DiskCache(resolved_settings.cache_dir)))
     application.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
     application.add_middleware(
         CORSMiddleware,
@@ -102,6 +100,7 @@ def create_app(
         ],
         allow_methods=["GET"],
         allow_headers=["Accept", "Content-Type"],
+        expose_headers=["X-Market-Snapshot"],
     )
 
     @application.exception_handler(SecurityNotFoundError)

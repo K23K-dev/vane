@@ -1,7 +1,6 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { ChevronDown, Info, ListFilter, RotateCcw } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ChevronDown, ListFilter, RotateCcw } from "lucide-react";
 import Dropdown from "../../components/Dropdown";
-import { formatDate } from "../../lib/format";
 import { useHistory } from "../../lib/useHistory";
 import type { MarketSnapshot } from "../../lib/market";
 import { useTabCache } from "../../lib/tabCache";
@@ -15,24 +14,22 @@ import "./MarketSignals.css";
 const sizedPresets = presets.map(preset => ({...preset, detail:<AddSize tier={preset.tier}/>}));
 const fields = {
   drawdown: {
-    label:"SPX drawdown", unit:"%", category:"Pullback", description:"SPX’s drop from its highest close in 52 weeks.",
-    low:"Near high", high:"Deep drop",
-    detail:"With a 10% cutoff, a 12% drop matches “Down more than” and a 5% drop matches “Down less than”. Exactly 10% matches neither. SPX history before March 4, 1957 is reconstructed.",
+    label:"SPX drawdown", unit:"%", category:"Pullback", description:"SPX’s drop from its all-time closing high (ATH) as of each session.",
+    low:"Near ATH", high:"Deep drop",
   },
   vix: {
     label:"VIX", unit:"pts", category:"Volatility", description:"Expected S&P 500 volatility over the next 30 days.",
     low:"Calm", high:"Turbulent",
-    detail:"Higher readings imply larger swings in either direction. For 1986–89, the same threshold applies to VXO, a proxy based on S&P 100 options. From 1990 onward the study uses VIX.",
   },
   cape: {
     label:"Shiller P/E", unit:"×", category:"Valuation", description:"The S&P 500 price divided by ten years of average inflation-adjusted earnings.",
     low:"Cheaper", high:"Pricier",
-    detail:"Higher multiples mean investors pay more per dollar of earnings. The historical median alone can't establish fair value. The study uses the reading from three months earlier.",
   },
 };
-const operators = [{value:"above", label:"Above"}, {value:"below", label:"Below"}] as const;
+type Direction = {value: Rule["op"]; label:string};
+const operators: Direction[] = [{value:"above", label:"Above"}, {value:"below", label:"Below"}];
 // The engine compares signed returns. The controls express how far SPX fell.
-const drops = [{value:"below", label:"Down more than"}, {value:"above", label:"Down less than"}] as const;
+const drops: Direction[] = [{value:"below", label:"Down more than"}, {value:"above", label:"Down less than"}];
 const decimal = new Intl.NumberFormat("en-US", {maximumFractionDigits:2});
 
 function filterSummary(rules:Rule[]) {
@@ -71,9 +68,8 @@ function problem(filter: Filter) {
 
 function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Filter) => void; context?:RuleContext}) {
   const id = useId();
-  const [expanded, setExpanded] = useState(false);
   const {metric} = filter;
-  const {label, category, description, detail} = fields[metric];
+  const {label, category, description} = fields[metric];
   const drawdown = metric === "drawdown";
   const error = filter.enabled && problem(filter);
   return <div className="hc-rule" data-enabled={filter.enabled}>
@@ -83,22 +79,12 @@ function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Fil
           onChange={() => change({...filter, enabled:!filter.enabled})}/>
         {label}
       </label>
-      {filter.enabled && <button type="button" aria-label={"About " + label}
-        aria-expanded={expanded} aria-controls={id+"-detail"} onClick={() => setExpanded(!expanded)}>
-        <Info size={14} aria-hidden="true"/>
-      </button>}
       <span>{context && !error ? frequency(context) + " of days" : category}</span>
     </div>
     {filter.enabled && <>
-      <div className="hc-detail" role="note" aria-label={label + " guide"} id={id+"-detail"} hidden={!expanded}>
-        <span id={id}>{description}</span>
-        <p>{detail}</p>
-        {context && !error && <p>This rule alone matched {decimal.format(context.matches)} of {decimal.format(context.days)} trading days
-          between {formatDate(context.start)} and {formatDate(context.end)}.
-          The three values below mark the 10th, 50th and 90th percentiles.</p>}
-      </div>
+      <span id={id} hidden>{description}</span>
       <div className="hc-controls">
-        <Dropdown<Rule["op"]> label={label + " direction"} hideLabel options={drawdown ? [...drops] : [...operators]}
+        <Dropdown label={label + " direction"} hideLabel options={drawdown ? drops : operators}
           value={filter.op} onChange={op => change({...filter, op})}/>
         <label>
           <input type="number" step="any" aria-label={label + " threshold"} aria-describedby={id}
@@ -117,10 +103,11 @@ type Props = {data:MarketSnapshot; revision?:number};
 
 function useObservations(id: "spx" | Exclude<Metric,"drawdown">, active: boolean, {data,revision}: Props) {
   const partial = active && data.partial_history?.includes(id);
-  const {entry, failed} = useHistory(partial ? id : undefined, data.as_of, revision);
+  const preview = data.indicators.find(s => s.id === id);
+  const {entry, failed} = useHistory(partial ? id : undefined, data.as_of, revision, preview);
   if (!active) return {};
   if (partial && !failed && entry?.snapshot !== data.as_of) return {loading:true};
-  const series = partial ? !failed && entry?.series : data.indicators.find(s => s.id === id);
+  const series = partial ? !failed && entry?.series : preview;
   return series && series.history.length ? {points:series.history} : {error: id === "spx" ? "SPX" : fields[id].label};
 }
 
@@ -165,9 +152,19 @@ function HistoricalConditions(props: Props) {
   const invalid = filters.some(f => f.enabled && problem(f));
   const ready = !invalid && !unavailable.length && !loading && !!rules.length;
   // Skip partial runs as required feeds arrive, but keep reference ranges while editing.
-  const result = useMemo(() => !loading && spx.points && rules.length ? analyzeConditions({
+  const computed = useMemo(() => !loading && spx.points && rules.length ? analyzeConditions({
     spx: spx.points, cape:cape.points, vix:vix.points, vxo,
   }, rules, skipOverlaps) : null, [loading, spx.points, cape.points, vix.points, vxo, rules, skipOverlaps]);
+  // Never combine fresh SPX data with a previous VIX or CAPE snapshot.
+  const previous = useRef<{rules: Rule[]; skipOverlaps: boolean; result: ReturnType<typeof analyzeConditions>} | null>(null);
+  useEffect(() => {
+    if (ready && computed) previous.current = {rules, skipOverlaps, result: computed};
+  }, [ready, computed, rules, skipOverlaps]);
+  const last = previous.current;
+  const fallback = !ready && last?.rules === rules && last.skipOverlaps === skipOverlaps && last.result.episodes.length
+    ? last.result : null;
+  const result = fallback ?? computed;
+  const notice = fallback ? (unavailable.length ? "Refresh failed. Showing previous results." : "Updating history…") : archiveNotice;
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
       : spx.error ? "SPX history is unavailable. Refresh to try again."
@@ -179,14 +176,14 @@ function HistoricalConditions(props: Props) {
   return <div className="hc">
     <section className="panel hc-filters" aria-label="Market conditions" data-open={expanded}>
       <div className="hc-head">
-        <h2><ListFilter size={16} aria-hidden="true"/>Filters &amp; presets</h2>
+        <h2><ListFilter size={18} aria-hidden="true"/>Filters &amp; presets</h2>
         <button className="hc-toggle" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
           <ListFilter size={16} aria-hidden="true"/>Filters &amp; presets
-          {!expanded && <span>{invalid ? "Check thresholds" : preset?.label ?? filterSummary(rules)}</span>}
+          {!expanded && !preset && <span>{invalid ? "Check thresholds" : filterSummary(rules)}</span>}
           <ChevronDown size={15} aria-hidden="true"/>
         </button>
         <button className="hc-reset" type="button" onClick={() => { applyPreset(defaultPreset.filters); setSkip(true); }}>
-          <RotateCcw size={13} aria-hidden="true"/>Reset
+          <RotateCcw size={14} aria-hidden="true"/>Reset
         </button>
         <Dropdown label="Signal preset" hideLabel options={choices} value={preset?.value ?? "custom"}
           onChange={value => applyPreset(choices.find(choice => choice.value === value)!.filters)}/>
@@ -198,7 +195,7 @@ function HistoricalConditions(props: Props) {
         Exclude overlapping periods
       </label>
     </section>
-    {ready && result?.matches ? <ConditionResults result={result} rules={rules} archiveNotice={archiveNotice}/>
+    {(ready || fallback) && result?.episodes.length ? <ConditionResults result={result} archiveNotice={notice}/>
       : <section className="panel hc-empty" role="status">
           {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
         </section>}

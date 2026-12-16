@@ -1,11 +1,11 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useState } from "react";
 import { ArrowUpRight, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { changeLabel, level, observationDate, sentimentLabel, type Indicator, type Observation } from "../lib/market";
 import { drawdownLabel, type Drawdown, type DrawdownPoint } from "./drawdown";
 import { formatDate, money, signedPct } from "../lib/format";
 import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
-import { AveragePaths, BitcoinControls, CycleGuide, useBitcoinOverlays, useBitcoinSettings } from "./BitcoinOverlays";
+import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
 
@@ -67,7 +67,7 @@ export function Sparkline({ points, drawdown = false }: { points: Observation[];
   </svg>;
 }
 
-function historicalRanks(history: Observation[], current: Observation, kind: "valuation" | "volatility") {
+export function historicalRanks(history: Observation[], current: Observation, kind: "valuation" | "volatility") {
   const daily = kind === "volatility";
   const periods = daily ? [1, 5, null] : [10, 30, null];
   const end = firstAtOrAfter(history, Date.parse(current.date));
@@ -92,20 +92,11 @@ function historicalRanks(history: Observation[], current: Observation, kind: "va
   });
 }
 
-export function valuationRanks(history: Observation[], current: Observation) {
-  return historicalRanks(history, current, "valuation");
-}
-
-export function volatilityRanks(history: Observation[], current: Observation) {
-  return historicalRanks(history, current, "volatility");
-}
-
-// Prefer a few round reference levels over fractions of the observed high and low.
 function HistoricalPercentiles({ indicator, current }: { indicator: Indicator; current: Observation }) {
   const {id, history} = indicator;
   const isCape = id === "cape";
-  const calculate = isCape ? valuationRanks : volatilityRanks;
-  const ranks = useMemo(() => calculate(history, current), [calculate, history, current]);
+  const kind = isCape ? "valuation" : "volatility";
+  const ranks = useMemo(() => historicalRanks(history, current, kind), [history, current, kind]);
   const method = isCape
     ? "Share of earlier monthly Shiller P/E readings below the displayed value"
     : "Share of " + id.toUpperCase() + " daily closes before the selected day that were strictly below its close.";
@@ -121,10 +112,10 @@ function HistoricalPercentiles({ indicator, current }: { indicator: Indicator; c
   </div>;
 }
 
-function DrawdownDetails({ point, id, live }: { point: DrawdownPoint; id: string; live: boolean }) {
+function DrawdownDetails({ point, live }: { point: DrawdownPoint; live: boolean }) {
   return <dl className="market-context" aria-label="Drawdown details">
     <div><dt>{live ? "Latest price" : "Close"}</dt><dd>{money(point.close)}</dd></div>
-    <div><dt>{id === "btc_ath" ? "All-time high" : "52-week high"}</dt><dd>{money(point.peak)}</dd></div>
+    <div><dt>All-time high</dt><dd>{money(point.peak)}</dd></div>
     <div><dt>High date</dt><dd>{formatDate(point.peakDate)}</dd></div>
   </dl>;
 }
@@ -154,21 +145,13 @@ function chartScale(values: number[], kind: string) {
   return { min, max, ticks: priceTicks(min, max) };
 }
 
-export type LineOverlay = {
-  points: Observation[];
-  currentIndex: number;
-  left: (point: Observation) => number;
-  top: (price: number) => number;
-  select: (index: number | null) => void;
-};
-
 type Props = {
   indicator: Indicator | Drawdown;
   spy?: Indicator;
-  renderOverlay?: (plot: LineOverlay) => ReactNode;
+  notice?: string;
 };
 
-export default function MarketHistory({ indicator, spy, renderOverlay }: Props) {
+export default function MarketHistory({ indicator, spy, notice }: Props) {
   const isCape = indicator.id === "cape";
   const margin = useMemo(() => indicator.id === "margin_debt"
     ? marginSeries(indicator.history, spy?.history) : null, [indicator.id, indicator.history, spy]);
@@ -177,11 +160,9 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
   const compare = canCompare && showGrowth;
   const isCryptoSentiment = indicator.id === "crypto_fear_greed";
   const isSentiment = indicator.id === "fear_greed" || isCryptoSentiment;
-  const isBitcoin = indicator.id === "btc";
   const isDrawdown = indicator.unit === "drawdown";
-  const bitcoin = useBitcoinSettings(isBitcoin);
-  const cycle = isBitcoin && bitcoin.settings.cycle;
-  const logScale = cycle && bitcoin.settings.log;
+  const overlays = useOverlaySettings(indicator.id);
+  const { bitcoin: isBitcoin, cycle, logScale } = overlays;
   const [period, setPeriod] = useState<number | null>(isCape ? null : isBitcoin ? 3 : 60);
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const selected = cycle ? cyclePeriod : period;
@@ -195,12 +176,12 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
   const months = start === undefined ? null : selected;
   const points = useMemo(() => start ? all.slice(start) : all, [all, start]);
   const { plot, chart, available, selectMode } = useCandles(points);
-  const overlays = useBitcoinOverlays(isBitcoin ? all : undefined, points, chart, bitcoin);
-  const lines = overlays.lines;
-  const last = (chart?.bars.length ?? points.length) - 1;
+  const visible = chart?.bars ?? points;
+  const lines = useAverageLines(all, visible, overlays);
+  const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
   const candle = chart?.bars[currentIndex];
-  const current = candle ?? points[currentIndex];
+  const current = visible[currentIndex];
   const debt = current && margin?.readings.get(current.date);
   const isLatestBTC = (isBitcoin || indicator.id.startsWith("btc_")) && current?.date === new Date().toISOString().slice(0, 10);
   const rolling = isBitcoin && isLatestBTC && (!candle || hover == null);
@@ -268,6 +249,7 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
   const reading = debt?.balance ?? current?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
     data-chart={margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
+    {notice && <p className="chart-notice" role="status">{notice}</p>}
     <div className="market-history-top">
       <div className="market-history-heading">
         <h2>{isCape ? "Shiller P/E" : indicator.label}{isCape && <span aria-hidden="true">CAPE</span>}</h2>
@@ -295,8 +277,9 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
     </div>
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
-    {isBitcoin && points.length > 1 && <BitcoinControls overlays={overlays} index={currentIndex} date={current?.date}
-      onCycle={() => { bitcoin.toggle("cycle"); setHover(null); }}/>}
+    {overlays.enabled && points.length > 1 && <OverlayControls symbol={indicator.id}
+      overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
+      onCycle={() => { overlays.toggle("cycle"); setHover(null); }}/>}
     {points.length > 1 && <>
       <div className="market-chart-layout" data-cycle={cycle || undefined}>
         <div className="market-plot" ref={plot}>
@@ -311,26 +294,25 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
           </>}
           {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)} className="market-chart-grid"/>)}
           {hover != null && crosshair != null && <line x1={crosshair} x2={crosshair} y1="0" y2="145" className="market-crosshair" />}
-          {chart ? <CandleMarks chart={chart} y={y}/> : <>
-            {!isSentiment && !margin && <>
-              <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
-                <stop stopColor="var(--chart-color)" stopOpacity=".4"/>
-                <stop offset=".65" stopColor="var(--chart-color)" stopOpacity=".12"/>
-                <stop offset="1" stopColor="var(--chart-color)" stopOpacity=".015"/>
-              </linearGradient></defs>
-              <path d={path + (isDrawdown ? " L999,8 L1,8 Z" : " L999,145 L1,145 Z")} fill={"url(#" + gradient + ")"} />
+          <g className="chart-series" key={[months, !!chart, !!compare, cycle, logScale].join("-")}>
+            {chart ? <CandleMarks chart={chart} y={y}/> : <>
+              {!isSentiment && !margin && <>
+                <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
+                  <stop stopColor="var(--chart-color)" stopOpacity=".4"/>
+                  <stop offset=".65" stopColor="var(--chart-color)" stopOpacity=".12"/>
+                  <stop offset="1" stopColor="var(--chart-color)" stopOpacity=".015"/>
+                </linearGradient></defs>
+                <path d={path + (isDrawdown ? " L999,8 L1,8 Z" : " L999,145 L1,145 Z")} fill={"url(#" + gradient + ")"} />
+              </>}
+              {spyPath && <path d={spyPath} className="market-chart-line margin-spy"/>}
+              <path d={path} className="market-chart-line" />
             </>}
-            {spyPath && <path d={spyPath} className="market-chart-line margin-spy"/>}
-            <path d={path} className="market-chart-line" />
-          </>}
-          {isBitcoin && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
+            {overlays.enabled && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
+          </g>
         </svg>
         {!chart && crosshair != null && markerY != null && <i className="market-point" aria-hidden="true" style={{left: (crosshair / 10) + "%", top: (markerY / 145 * 100) + "%"}}/>}
         {compare && debt?.spy != null && crosshair != null && <i className="market-point margin-spy" aria-hidden="true"
           style={{left: (crosshair / 10) + "%", top: (y(debt.spy) / 145 * 100) + "%"}}/>}
-        {!chart && renderOverlay?.({
-          points, currentIndex, left: point => x(point) / 10, top: price => y(price) / 145 * 100, select: setHover,
-        })}
         </div>
         <div className="market-y-labels" aria-hidden="true">{ticks.map(tick =>
           <span key={tick} style={{top: (y(tick) / 145 * 100) + "%"}}>
@@ -341,7 +323,7 @@ export default function MarketHistory({ indicator, spy, renderOverlay }: Props) 
         <span key={left} style={{left: left + "%"}}>{label}</span>
       )}</div>
     </>}
-    {drawdown && <DrawdownDetails point={drawdown} id={indicator.id} live={isLatestBTC}/>}
+    {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC}/>}
     {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
     {!isDrawdown && current && (isCape || indicator.id === "vix" || indicator.id === "vxn") &&
       <HistoricalPercentiles indicator={indicator} current={current}/>}

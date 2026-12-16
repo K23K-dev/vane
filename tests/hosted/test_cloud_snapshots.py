@@ -69,26 +69,62 @@ def deployed(monkeypatch):
     return clock, store, data
 
 
+def snapshot_data(section):
+    snapshot = cloud.read_snapshot(section)
+    assert snapshot is not None
+    return snapshot.model_dump(mode="json")
+
+
 def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(deployed):
     clock, store, data = deployed
     assert cloud.refresh_snapshots()["status"] == "complete"
     assert cloud._key("market", date(2026, 12, 9)) in store.files
     assert len(store.files) == 3
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"already_saved"}
-    assert cloud.read_snapshot("earnings")["events"][0]["symbol"] == "ABC"
+    assert snapshot_data("earnings")["events"][0]["symbol"] == "ABC"
     prior_reads = len(store.reads)
-    assert cloud.read_snapshot("earnings")["refreshing"] is False
+    assert snapshot_data("earnings")["refreshing"] is False
     assert len(store.reads) == prior_reads
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     data["market"]["indicators"][0]["value"] = 555
     assert cloud.refresh_snapshots()["status"] == "complete"
     assert len(store.files) == 6
-    assert cloud.read_snapshot("market")["indicators"][0]["value"] == 555
-    assert cloud.read_snapshot("earnings")["events"] == []
-    assert [event["title"] for event in cloud.read_snapshot("calendar")["events"]] == ["FOMC policy decision"]
+    assert snapshot_data("market")["indicators"][0]["value"] == 555
+    assert snapshot_data("earnings")["events"] == []
+    assert [event["title"] for event in snapshot_data("calendar")["events"]] == ["FOMC policy decision"]
     for hour in (0, 22):
         assert cloud._slot(datetime(2026, 12, 14, hour, tzinfo=UTC)) == date(2026, 12, 11)
     assert cloud._slot(datetime(2026, 12, 12, 23, tzinfo=UTC)) == date(2026, 12, 11)
+
+
+def test_market_reuses_validated_histories_until_slot_changes_and_retries_missing_days(deployed, monkeypatch):
+    clock, store, data = deployed
+    monkeypatch.setattr(cloud, "time", SimpleNamespace(monotonic=lambda: clock.now.timestamp()))
+    day = cloud._slot(clock.now)
+    store.put(cloud._key("market", day), gzip.compress(json.dumps(data["market"]).encode()))
+    first = cloud.read_snapshot("market")
+    history = first.indicators[0].history
+    first.warnings.append("Request only")
+    first.indicators.clear()
+    first.sectors.clear()
+    clock.now += timedelta(hours=1)
+    warm = cloud.read_snapshot("market")
+    assert warm.indicators[0].history is history
+    assert warm.warnings == [] and len(warm.sectors) == 1
+    assert len(store.reads) == 1
+
+    # The new slot is temporarily missing. The fallback warning belongs to
+    # each response and must not accumulate on the saved model.
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    fallback = cloud.read_snapshot("market")
+    assert fallback.warnings == [f"Showing the dashboard snapshot from {day}."]
+    fallback.warnings.clear()
+    assert cloud.read_snapshot("market").warnings == [f"Showing the dashboard snapshot from {day}."]
+    data["market"]["indicators"][0]["value"] = 555
+    store.put(cloud._key("market", cloud._slot(clock.now)), gzip.compress(json.dumps(data["market"]).encode()))
+    clock.now += timedelta(minutes=6)
+    current = cloud.read_snapshot("market")
+    assert not current.warnings and current.indicators[0].value == 555
 
 
 def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
@@ -106,7 +142,7 @@ def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
     }
     assert all(store.files[path] == body for path, body in originals.items())
     cloud._memory.clear()
-    assert cloud.read_snapshot("market")["indicators"][0]["history"][0]["open"] == 546
+    assert snapshot_data("market")["indicators"][0]["history"][0]["open"] == 546
 
 
 def test_partial_results_keep_last_good_slots(deployed):
@@ -118,8 +154,8 @@ def test_partial_results_keep_last_good_slots(deployed):
     data["calendar"]["warnings"] = ["BLS calendar unavailable.", "Federal Reserve calendar is currently unavailable."]
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"upstream_partial"}
     assert len(store.files) == 3
-    assert cloud.read_snapshot("market")["sectors"][0]["as_of"] == "2026-12-10"
-    assert any("snapshot from" in message for message in cloud.read_snapshot("earnings")["warnings"])
+    assert snapshot_data("market")["sectors"][0]["as_of"] == "2026-12-10"
+    assert any("snapshot from" in message for message in snapshot_data("earnings")["warnings"])
     assert cloud.read_snapshot("puts") is None
     assert all("puts" not in path for path in store.files)
 
@@ -131,6 +167,17 @@ def test_informational_warnings_are_usable(deployed):
     assert cloud.refresh_snapshots()["status"] == "complete"
 
 
+def test_new_slot_rejects_older_market_and_shorter_earnings_coverage(deployed):
+    clock, _, data = deployed
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    data["market"]["as_of"] = "2026-12-10T06:59:59Z"
+    data["earnings"].update(fetched_at=clock.now.isoformat(), end_date="2027-01-08")
+    sections = cloud.refresh_snapshots()["sections"]
+    assert sections["market"] == sections["earnings"] == "upstream_partial"
+    assert snapshot_data("earnings")["end_date"] == "2027-01-09"
+
+
 @pytest.mark.parametrize("bad", [b"invalid", gzip.compress(b"truncated")[:-5], gzip.compress(b'{"events":[]}')])
 @pytest.mark.parametrize("section", ["market", "calendar", "earnings"])
 def test_corrupt_snapshot_does_not_mask_previous_verified_day(deployed, section, bad):
@@ -139,7 +186,7 @@ def test_corrupt_snapshot_does_not_mask_previous_verified_day(deployed, section,
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     store.put(cloud._key(section, clock.now.date()), bad)
     cloud._memory.clear()
-    previous = cloud.read_snapshot(section)
+    previous = snapshot_data(section)
     assert any("snapshot from 2026-12-09" in w for w in previous["warnings"])
 
 
@@ -156,7 +203,7 @@ def test_elapsed_row_with_new_stamp_does_not_erase_previous_future_schedule(depl
     data["calendar"].update(events=[{**ppi, "date": "2026-12-15"}, changed],
                             fetched_at=clock.now.isoformat(), release_fetched_at={title: clock.now.isoformat()})
     assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-    result = cloud.read_snapshot("calendar")
+    result = snapshot_data("calendar")
     assert result["events"] == [ppi, changed]
     assert datetime.fromisoformat(result["release_fetched_at"][title]) == saved_at
     assert title in result["unavailable_releases"]
@@ -184,7 +231,7 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     market["indicators"][1] = sentiment(incoming)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     cloud._memory.clear()
-    updated = cloud.read_snapshot("market")
+    updated = snapshot_data("market")
     spy, saved = updated["indicators"]
     assert spy["value"] == 555 and saved["as_of"] == "2026-12-09"
     assert saved["value"] == 20 and saved["rating"] == "extreme fear"
@@ -196,15 +243,15 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     market["indicators"][1] = sentiment()
     market["warnings"] = ["CNN Fear & Greed: data unavailable."]
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert cloud.read_snapshot("market")["indicators"][1]["as_of"] == "2026-12-09"
+    assert snapshot_data("market")["indicators"][1]["as_of"] == "2026-12-09"
     clock.now += timedelta(days=1)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert cloud.read_snapshot("market")["indicators"][1]["value"] is None
+    assert snapshot_data("market")["indicators"][1]["value"] is None
     clock.now += timedelta(days=1)
     market["indicators"][1] = sentiment("2026-12-18")
     market["warnings"].clear()
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    recovered = cloud.read_snapshot("market")
+    recovered = snapshot_data("market")
     assert recovered["indicators"][1]["as_of"] == "2026-12-18" and not recovered["warnings"]
 
 
@@ -218,10 +265,10 @@ def test_spx_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed):
     market["indicators"][1] = {**spx, "as_of": None, "value": None, "history": []}
     clock.now = datetime(2026, 12, 16, 23, tzinfo=UTC)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert cloud.read_snapshot("market")["indicators"][1]["as_of"] == "2026-12-09"
+    assert snapshot_data("market")["indicators"][1]["as_of"] == "2026-12-09"
     clock.now += timedelta(days=1)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert cloud.read_snapshot("market")["indicators"][1]["value"] is None
+    assert snapshot_data("market")["indicators"][1]["value"] is None
 
 
 def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(deployed):
@@ -237,28 +284,34 @@ def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(depl
     market["indicators"][0]["value"] = 555
     market["indicators"][1] = {**debt, "as_of": None, "value": None, "history": []}
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    spy, saved = cloud.read_snapshot("market")["indicators"]
+    spy, saved = snapshot_data("market")["indicators"]
     assert spy["value"] == 555 and saved["history"] == [point]
     clock.now = datetime(2027, 2, 9, 23, tzinfo=UTC)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert cloud.read_snapshot("market")["indicators"][1]["value"] is None
+    assert snapshot_data("market")["indicators"][1]["value"] is None
 
 
 def test_optional_sentiment_never_weakens_market_health_checks(deployed):
     _, _, data = deployed
     market = data["market"]
-    previous = {**market, "indicators": [*market["indicators"], sentiment("2026-12-09")]}
+    previous = cloud.MarketSnapshot.model_validate(
+        {**market, "indicators": [*market["indicators"], sentiment("2026-12-09")]}
+    )
+
+    def usable():
+        return cloud._market_usable(cloud.MarketSnapshot.model_validate(market), previous)
+
     market["warnings"] = ["CNN Fear & Greed: data unavailable."]
-    assert cloud._usable("market", market, previous)
+    assert usable()
     spy, = market["indicators"]
     market["indicators"].append(sentiment())
-    assert cloud._usable("market", market, previous)
+    assert usable()
     market["warnings"].append("S&P 500: data unavailable from Yahoo Finance.")
-    assert not cloud._usable("market", market, previous)
+    assert not usable()
     market["warnings"].pop()
     for required in ([], [{**spy, "value": None}], [{**spy, "as_of": "2026-12-08"}], [spy, spy]):
         market["indicators"] = [*required, sentiment()]
-        assert not cloud._usable("market", market, previous)
+        assert not usable()
 
 
 def test_retired_snapshots_are_never_read_or_refreshed(deployed):
@@ -288,7 +341,7 @@ def test_calendar_merges_fresh_fed_with_upcoming_verified_bls_across_runs(deploy
             "unavailable_sources": ["BLS"], "warnings": ["BLS calendar is currently unavailable."],
         }
         assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-        updated = cloud.read_snapshot("calendar")
+        updated = snapshot_data("calendar")
         assert updated["warnings"][0] == "BLS calendar is currently unavailable."
         assert updated["events"][-1]["date"] == fed_day
         if day < 14:
@@ -304,7 +357,7 @@ def test_calendar_merges_fresh_fed_with_upcoming_verified_bls_across_runs(deploy
     clock.now = datetime(2026, 12, 15, 23, tzinfo=UTC)
     data["calendar"] = {**original, "events": [{**cpi, "date": "2027-01-12"}, fed], "fetched_at": clock.now.isoformat()}
     assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-    recovered = cloud.read_snapshot("calendar")
+    recovered = snapshot_data("calendar")
     assert recovered["events"][0]["date"] == "2027-01-12" and recovered["unavailable_sources"] == []
     assert all("unavailable" not in warning for warning in recovered["warnings"])
 
@@ -316,12 +369,12 @@ def test_calendar_preserves_all_release_types_and_recovers_one_provider(deployed
     rows = [{**data["calendar"]["events"][0], "title": title, "date": "2027-01-05"} for title in titles]
     data["calendar"].update(events=rows, warnings=[])
     assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-    assert {row["title"] for row in cloud.read_snapshot("calendar")["events"]} == titles
+    assert {row["title"] for row in snapshot_data("calendar")["events"]} == titles
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     data["calendar"].update(fetched_at=clock.now.isoformat(), unavailable_sources=["BEA"],
                             events=[row for row in rows if row["title"] not in cloud.CALENDAR_GROUPS["BEA"]])
     assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-    snapshot = cloud.read_snapshot("calendar")
+    snapshot = snapshot_data("calendar")
     assert {row["title"] for row in snapshot["events"]} == titles
     assert any("GDP" in warning and "verified on" in warning for warning in snapshot["warnings"])
 
@@ -339,7 +392,7 @@ def test_partial_provider_failure_preserves_pce_without_reverting_fresh_gdp(depl
     data["calendar"].update(events=[changed], fetched_at=clock.now.isoformat(),
                             unavailable_sources=["BEA"], unavailable_releases=["PCE inflation"])
     assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
-    calendar = cloud.read_snapshot("calendar")
+    calendar = snapshot_data("calendar")
     assert calendar["events"] == [pce, changed]
     assert datetime.fromisoformat(calendar["release_fetched_at"]["GDP"]) == clock.now
     assert datetime.fromisoformat(calendar["release_fetched_at"]["PCE inflation"]) == original

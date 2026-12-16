@@ -73,7 +73,7 @@ export default function Payoff({ ticker, spot, strike, breakeven, pnlAt }: Payof
     event.preventDefault();
     setSelection(boundPrice(next));
   }
-  return <section className="pm-payoff" aria-label="Expiration payoff">
+  return <section className="panel pm-payoff" aria-label="Expiration payoff">
     <div className="pm-payoff-head">
       <h3>Expiration P&amp;L</h3>
       <dl className="pm-payoff-reading">
@@ -92,20 +92,22 @@ export default function Payoff({ ticker, spot, strike, breakeven, pnlAt }: Payof
           <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
             <defs>
               <linearGradient id={gradient + "-loss"} x2="0" y1="1" y2="0">
-                <stop stopColor="var(--sale)" stopOpacity=".24"/>
+                <stop stopColor="var(--sale)" stopOpacity=".31"/>
                 <stop offset="1" stopColor="var(--sale)" stopOpacity=".025"/>
               </linearGradient>
               <linearGradient id={gradient + "-gain"} x2="0" y2="1">
-                <stop stopColor="var(--purchase)" stopOpacity=".27"/>
+                <stop stopColor="var(--purchase)" stopOpacity=".34"/>
                 <stop offset="1" stopColor="var(--purchase)" stopOpacity=".04"/>
               </linearGradient>
             </defs>
             {[6, 28, 50, 72, 94].map(tick => <line key={tick} x1="0" x2="100" y1={tick} y2={tick} className="pm-gridline"/>)}
             <line x1="0" x2="100" y1={zeroY} y2={zeroY} className="pm-zero"/>
-            {cap === 0 && <line x1={x(strike)} x2="100" y1={zeroY} y2={zeroY} className="pm-flat-line"/>}
             {evenX !== null && <line x1={evenX} x2={evenX} y1="0" y2="100" className="pm-guide"/>}
-            {bottom < 0 && region("loss")}
-            {cap > 0 && region("gain")}
+            <g className="chart-series">
+              {cap === 0 && <line x1={x(strike)} x2="100" y1={zeroY} y2={zeroY} className="pm-flat-line"/>}
+              {bottom < 0 && region("loss")}
+              {cap > 0 && region("gain")}
+            </g>
             <line x1={pointX} x2={pointX} y1="0" y2="100" className="pm-crosshair"/>
           </svg>
           {evenX !== null && zeroY < 65 && evenX > 15 && evenX < 85 &&

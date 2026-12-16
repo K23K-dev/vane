@@ -1,8 +1,10 @@
 from datetime import date
 from functools import lru_cache
+from itertools import islice
+from operator import attrgetter
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
 
 from backend.cache import DiskCache
@@ -31,6 +33,7 @@ Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
 
 class MarketSummary(MarketSnapshot):
     partial_history: list[str]
+    prior_highs: dict[str, Observation]
 
 
 @router.get("/api/market", response_model=MarketSnapshot)
@@ -42,18 +45,25 @@ def market(snapshot: Snapshot) -> MarketSnapshot:
 def summary(snapshot: Snapshot) -> MarketSummary:
     indicators = []
     partial = []
+    prior_highs = {}
     for series in snapshot.indicators:
-        # Drawdown sparklines need 63 sessions, each with a prior 52-week window.
-        limit = 340 if series.id in {"spy", "qqq", "spx"} else 28
+        limit = 63 if series.id in {"spy", "qqq"} else 28
         if len(series.history) <= limit:
             indicators.append(series)
             continue
         partial.append(series.id)
+        # Seed the first visible drawdown with only the omitted closes. A record
+        # inside the sparkline must not change the drawdowns before it.
+        if series.id in {"spy", "qqq", "spx"}:
+            # Scan newest first to win ties without copying decades of prices.
+            omitted = islice(reversed(series.history), limit, None)
+            peak = max(omitted, key=attrgetter("value"))
+            prior_highs[series.id] = Observation(date=peak.date, value=peak.value)
         tail = [Observation(date=p.date, value=p.value, rating=p.rating) for p in series.history[-limit:]]
         indicators.append(series.model_copy(update={"history": tail}))
     return MarketSummary(
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
-        warnings=snapshot.warnings, partial_history=partial,
+        warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs,
     )
 
 
@@ -67,9 +77,11 @@ def historical_volatility(service: Annotated[MarketService, Depends(market_servi
 
 
 @router.get("/api/market/history/{indicator_id}")
-def history(indicator_id: str, snapshot: Snapshot) -> MarketIndicator:
+def history(indicator_id: str, snapshot: Snapshot, response: Response) -> MarketIndicator:
     for series in snapshot.indicators:
         if series.id == indicator_id:
+            # Match the summary's JSON timestamp, including the UTC "Z" suffix.
+            response.headers["X-Market-Snapshot"] = snapshot.model_dump(mode="json", include={"as_of"})["as_of"]
             return series
     raise HTTPException(status_code=404, detail="Unknown market indicator")
 
@@ -88,24 +100,20 @@ def crypto_history(
 
 class CryptoPreview(BaseModel):
     series: MarketIndicator
-    high_52w: float | None = None
     high_all: float | None = None
 
 
 @router.get("/api/crypto/{indicator_id}")
 def crypto_preview(series: Annotated[MarketIndicator, Depends(crypto_history)]) -> CryptoPreview:
-    # Only send sparkline points until a chart is opened. A missing high can hide
-    # the real peak, so require uninterrupted daily coverage over each window.
+    # A missing daily high can hide the true peak. Require the full BTC archive.
     points = series.history
     preview = CryptoPreview(series=series.model_copy(update={"history": points[-28:]}))
-    if series.id == "btc" and series.value is not None and points:
+    if (series.id == "btc" and series.value is not None and points and points[0].date <= date(2014, 9, 17)
+            and points[-1].date == series.as_of and points[-1].value == series.value):
         peak = 0.0
-        for i, point in enumerate(reversed(points), 1):
-            if point.high is None or (points[-1].date - point.date).days != i - 1:
-                break
+        for i, point in enumerate(points):
+            if point.high is None or point.high < point.value or (point.date - points[0].date).days != i:
+                return preview
             peak = max(peak, point.high)
-            if i == 52 * 7:
-                preview.high_52w = peak
-            if point.date <= date(2014, 9, 17):
-                preview.high_all = peak
+        preview.high_all = peak
     return preview

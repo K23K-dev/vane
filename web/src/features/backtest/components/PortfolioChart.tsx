@@ -4,7 +4,7 @@ import type { Result } from "../simulate";
 import { formatDate, money, signedPct } from "../../../lib/format";
 import "./PortfolioChart.css";
 
-const palette = ["#70ebc1", "#9badff", "#f8bf73"];
+const palette = ["var(--accent)", "var(--purchase)", "var(--comparison)"];
 
 export function seriesColor(index: number) {
   return palette[index];
@@ -49,7 +49,7 @@ function plotData({ dates, series }: Result, view: PlotView) {
   const end = Date.parse(dates[dates.length - 1]);
   const x = dates.map(day => 100 * (Date.parse(day) - start) / (end - start));
   const lines = series.map(s => {
-    if (view === "Cash") return s.cashBalances ?? dates.map(() => 0);
+    if (view === "Cash") return s.cashBalances;
     return view === "Drawdown" ? s.drawdowns : s.balances;
   });
   const min = Math.min(...lines.map(values => Math.min(...values)));
@@ -112,26 +112,37 @@ function AnnualReturns({series}: {series: Result["series"]}) {
 }
 
 export default function PortfolioChart({ result }: { result: Result }) {
-  const [selected, setView] = useState<View>("Balance");
-  const hasCash = useMemo(() => result.series.some(s => s.cashBalances?.some(v => v > 0)), [result]);
-  const view = selected === "Cash" && !hasCash ? "Balance" : selected;
-  return <section className="pc-chart" aria-label="Portfolio growth">
+  const [selectedView, setView] = useState<View>("Balance");
+  const [selection, setSelection] = useState<number | null>(null);
+  const hasCash = useMemo(() => result.series.some(s => s.cashBalances.some(v => v > 0)), [result]);
+  const view = selectedView === "Cash" && !hasCash ? "Balance" : selectedView;
+  return <section className="pc-chart" aria-label="Portfolio growth" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setSelection(null);
+  }}>
     <div className="pc-head">
       <h2><ChartSpline size={18} aria-hidden="true"/>Portfolio growth</h2>
       <div className="market-segment" role="group" aria-label="Chart view">
         {views.filter(name => name !== "Cash" || hasCash).map(name => <button key={name} type="button" aria-pressed={view === name}
-          onClick={() => setView(name)}>{name}</button>)}
+          onClick={() => {
+            if (name === "Annual returns") setSelection(null);
+            setView(name);
+          }}>{name}</button>)}
       </div>
     </div>
     {view === "Annual returns"
       ? <AnnualReturns key={result.dates[0] + result.dates.at(-1)} series={result.series}/>
-      : <HistoryPlot result={result} view={view}/>}
+      : <HistoryPlot result={result} view={view} selection={selection} setSelection={setSelection}/>}
+    <footer className="pc-foot">
+      <span>{formatDate(result.dates[0])} – {formatDate(result.dates.at(-1)!)}</span>
+      <span>Total contributions <b>{money(result.invested)}</b></span>
+    </footer>
   </section>;
 }
 
-function HistoryPlot({ result, view }: { result: Result; view: PlotView }) {
+function HistoryPlot({ result, view, selection, setSelection }: {
+  result: Result; view: PlotView; selection: number | null; setSelection: (index: number | null) => void;
+}) {
   const gradient = useId();
-  const [selection, setSelection] = useState<number | null>(null);
   const { dates, series } = result;
   const { x, y, lines, paths, ticks, labels } = useMemo(() => plotData(result, view), [result, view]);
   const drawdown = view === "Drawdown";
@@ -163,25 +174,27 @@ function HistoryPlot({ result, view }: { result: Result; view: PlotView }) {
 
   return <>
     <dl className="pc-legend" data-count={series.length}>{series.map(({ name }, i) => <div key={i}>
-      <dt><i aria-hidden="true" style={{borderColor: seriesColor(i)}}/><span>{name}</span></dt>
+      <dt><i aria-hidden="true" style={{background: seriesColor(i)}}/><span>{name}</span></dt>
       <dd>{readings[i]}</dd>
     </div>)}</dl>
     <div className="pc-grid">
       <div className="pc-plot" role="slider" aria-label={label}
         tabIndex={0} aria-valuemin={0} aria-valuemax={last} aria-valuenow={index}
         aria-valuetext={[date, ...series.map(({ name }, i) => name + " " + readings[i])].join(", ")}
-        onPointerDown={point} onPointerMove={point} onKeyDown={move} onBlur={() => setSelection(null)}
+        onPointerDown={point} onPointerMove={point} onKeyDown={move}
         onPointerLeave={event => { if (event.pointerType !== "touch") setSelection(null); }}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <defs>
             <linearGradient id={gradient} x1="0" x2="0" y1={drawdown ? 1 : 0} y2={drawdown ? 0 : 1}>
-              <stop offset="0%" stopColor={palette[0]} stopOpacity=".17"/>
+              <stop offset="0%" stopColor={palette[0]} stopOpacity=".22"/>
               <stop offset="100%" stopColor={palette[0]} stopOpacity="0"/>
             </linearGradient>
           </defs>
-          <polygon fill={`url(#${gradient})`} points={`0,${drawdown ? y(0) : 100} ${paths[0]} 100,${drawdown ? y(0) : 100}`}/>
           {ticks.map(({ top }) => <line key={top} x1="0" x2="100" y1={top} y2={top}/>)}
-          {paths.map((path, i) => <polyline key={i} points={path} stroke={seriesColor(i)}/>)}
+          <g key={view} className="chart-series">
+            <polygon fill={`url(#${gradient})`} points={`0,${drawdown ? y(0) : 100} ${paths[0]} 100,${drawdown ? y(0) : 100}`}/>
+            {paths.map((path, i) => <polyline key={i} points={path} stroke={seriesColor(i)}/>)}
+          </g>
         </svg>
         {selection != null && <i className="pc-guide" style={{left: x[index] + "%"}}/>}
         {lines.map((line, i) => <i className="pc-point" key={i} style={{

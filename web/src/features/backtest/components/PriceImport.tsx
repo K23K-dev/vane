@@ -2,13 +2,12 @@ import { useState } from "react";
 import { ChevronDown, FileUp } from "lucide-react";
 import Papa from "papaparse";
 import { validDate } from "../../../lib/format";
-import { yahooTicker } from "../../../lib/ticker";
+import { isPriceTicker, yahooTicker } from "../../../lib/ticker";
 import type { Price } from "../simulate";
 import "./PriceImport.css";
 
 const maxRows = 35_000;
 const mb = 1024 * 1024;
-const ticker = /^[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,3})?$/;
 
 function readText(file: File) {
   return new Promise<string>((resolve, reject) => {
@@ -72,7 +71,7 @@ export default function PriceImport({onImport, reserved}: Props) {
       for (const file of files) {
         name = file.name;
         const symbol = yahooTicker(name.slice(0, -4));
-        if (!/\.csv$/i.test(name) || !ticker.test(symbol)) throw new Error("Name the file after a ticker, like NVDA.csv.");
+        if (!/\.csv$/i.test(name) || !isPriceTicker(symbol)) throw new Error("Name the file after a ticker, like NVDA.csv.");
         if (blocked.has(symbol)) throw new Error(symbol + " is reserved for a TSP fund.");
         if (histories.has(symbol)) throw new Error("Choose just one file for " + symbol + ".");
         if (file.size > 5 * mb) throw new Error("Keep each file under 5 MB.");

@@ -7,7 +7,6 @@ import type { Draft, EntryDraft } from "../useBacktest";
 import "./EntryActivity.css";
 
 function PortfolioOrders({series, plan, index}: {series: Series; plan?: EntryDraft; index: number}) {
-  if (!series.entrySummary) return null;
   const {fills, interest, pending} = series.entrySummary;
   const mode = plan?.mode ?? "lump";
   const scheduled = mode === "lump" ? 1 : mode === "dip" ? 0 : Number(plan?.months);
@@ -25,7 +24,7 @@ function PortfolioOrders({series, plan, index}: {series: Series; plan?: EntryDra
       <span><small>Orders filled</small>{fills.length} / {scheduled + tiers.length}</span>
       <span><small>Pending</small>{money(pending)}</span>
       <span><small>Interest</small>{money(interest)}</span>
-      <span><small>End cash</small>{money(series.cashBalances?.at(-1))}</span>
+      <span><small>End cash</small>{money(series.cashBalances.at(-1))}</span>
       <ChevronDown size={15} aria-hidden="true"/>
     </summary>
     <div className="ea-log">

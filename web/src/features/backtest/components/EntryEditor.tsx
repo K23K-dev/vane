@@ -1,8 +1,9 @@
-import { Plus, X } from "lucide-react";
+import { useId, useLayoutEffect, useRef } from "react";
+import { ChevronDown, CircleAlert, Plus, X } from "lucide-react";
 import Dropdown from "../../../components/Dropdown";
 import { money } from "../../../lib/format";
-import { entryBudget } from "../entry";
-import { sizeOrders, type EntryDraft } from "../useBacktest";
+import { entryBudget, validateEntry } from "../entry";
+import { entryFrom, sizeOrders, type EntryDraft } from "../useBacktest";
 import "./EntryEditor.css";
 
 export const entryLabels = {lump:"Lump sum", dca:"DCA", dip:"Buy the dip", hybrid:"Hybrid"};
@@ -11,9 +12,36 @@ const defaultEntry: EntryDraft = {mode:"lump", months:"12", reservePct:"0", tier
 const cents = (n: number) => Math.round(n * 100);
 const isTiered = (mode: EntryDraft["mode"]) => mode === "dip" || mode === "hybrid";
 
-export default function EntryEditor({entry = defaultEntry, initial, prefix, change}: {
-  entry?: EntryDraft; initial: number; prefix: string; change: (next: EntryDraft) => void;
-}) {
+type PlanProps = { entry: EntryDraft; initial: number; prefix: string; change: (next: EntryDraft) => void };
+
+export default function EntryEditor({entry = defaultEntry, initial, prefix, change, expanded, toggle}:
+  Omit<PlanProps, "entry"> & {entry?: EntryDraft; expanded: boolean; toggle: () => void}) {
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const { mode, months, reservePct } = entry;
+  useLayoutEffect(() => {
+    if (expanded) panel.current?.scrollIntoView?.({block:"nearest"});
+  }, [expanded, mode]);
+  const duration = mode === "dca" || mode === "hybrid" ? " · " + months + " mo" : "";
+  const summary = entryLabels[mode] + duration + " · " + Number(reservePct) + "% cash";
+  let invalid = false;
+  if (!expanded && initial >= 1 && entry !== defaultEntry) {
+    try { validateEntry(entryFrom(entry), initial, prefix); }
+    catch { invalid = true; }
+  }
+  return <div className="bt-plan" ref={panel}>
+    <button type="button" className="bt-plan-toggle" aria-expanded={expanded} aria-controls={id} onClick={toggle}>
+      Entry plan
+      {!expanded && (invalid ? <span className="bt-plan-error"><CircleAlert size={13}/>Check plan</span> : <span>{summary}</span>)}
+      <ChevronDown size={14} aria-hidden="true"/>
+    </button>
+    <div id={id} hidden={!expanded}>
+      {expanded && <EntryFields entry={entry} initial={initial} prefix={prefix} change={change}/>}
+    </div>
+  </div>;
+}
+
+function EntryFields({entry, initial, prefix, change}: PlanProps) {
   const { mode, reservePct, months, tiers } = entry;
   const tiered = isTiered(mode);
   const scheduled = mode === "dca" || mode === "hybrid";

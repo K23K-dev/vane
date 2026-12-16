@@ -1,77 +1,83 @@
 import { memo, useMemo, useState } from "react";
 import { Repeat2 } from "lucide-react";
-import { halvingCycle, halvings, simpleMovingAverage } from "./bitcoinSeries";
+import { exponentialMovingAverage, halvingCycle, halvings, simpleMovingAverage } from "./overlaySeries";
 import { formatDate, money } from "../lib/format";
+import { readLocalJson, saveLocal } from "../lib/storage";
 import type { Observation } from "../lib/market";
 import type { Candle } from "./candles";
 import { candleX } from "./MarketCandles";
+import "./PriceOverlays.css";
 
 const periods = [50, 200] as const;
-const preferenceKey = "vane.bitcoin-overlays.v1";
 const defaults = { 50: true, 200: true, cycle: false, log: true };
 type Settings = typeof defaults;
 type Chart = {bars: Candle[]; slots: number} | null;
 
-function preferences(): Settings {
-  try {
-    const stored = JSON.parse(localStorage.getItem(preferenceKey) ?? "null");
-    if (stored && typeof stored[50] === "boolean" && typeof stored[200] === "boolean"
-        && typeof stored.cycle === "boolean") return {...stored, log: stored.log !== false};
-  } catch { /* Storage is optional. */ }
-  return defaults;
+function preferences(key: string): Settings {
+  const stored = readLocalJson(key) as Partial<Settings> | null;
+  if (typeof stored?.[50] !== "boolean" || typeof stored[200] !== "boolean") return defaults;
+  return {50: stored[50], 200: stored[200], cycle: stored.cycle === true, log: stored.log !== false};
 }
 
-export function useBitcoinSettings(bitcoin: boolean) {
-  const [settings, setSettings] = useState(() => bitcoin ? preferences() : defaults);
-  const toggle = (key: keyof Settings) => {
-    const next = {...settings, [key]: !settings[key]};
+export function useOverlaySettings(id: string) {
+  const bitcoin = id === "btc";
+  const key = bitcoin ? "vane.bitcoin-overlays.v1" :
+    id === "spy" || id === "qqq" ? "vane.equity-overlays.v1" : null;
+  const [settings, setSettings] = useState(() => key ? preferences(key) : defaults);
+  const toggle = (option: keyof Settings) => {
+    if (!key) return;
+    const next = {...settings, [option]: !settings[option]};
     setSettings(next);
-    try { localStorage.setItem(preferenceKey, JSON.stringify(next)); } catch { /* Storage is optional. */ }
+    saveLocal(key, bitcoin ? next : {50: next[50], 200: next[200]});
   };
-  return { settings, toggle };
+  const cycle = bitcoin && settings.cycle;
+  return { settings, toggle, bitcoin, cycle, logScale: cycle && settings.log, enabled: !!key };
 }
 
-export function useBitcoinOverlays(all: Observation[] | undefined, visible: Observation[], chart: Chart,
-  {settings, toggle}: ReturnType<typeof useBitcoinSettings>) {
-  // Compute before slicing or grouping. A weekly bar reads the daily SMA at its last close.
+type Overlays = ReturnType<typeof useOverlaySettings>;
+
+export function useAverageLines(all: Observation[], visible: Observation[], {settings, bitcoin, enabled}: Overlays) {
+  // Calculate on all daily closes, then sample the final session of each visible bar.
   const daily = useMemo(() => {
-    if (!all) return [];
-    const indices = new Map(all.map((p, i) => [p.date, i]));
-    return periods.map(days => {
-      const series = simpleMovingAverage(all, days);
-      return {days, at: (date: string) => series[indices.get(date) ?? -1] ?? null};
-    });
-  }, [all]);
-  const lines = useMemo(() => daily.map(({days, at}) => ({
-    days, enabled: settings[days], values: (chart?.bars ?? visible).map(p => at(p.date)),
-  })), [daily, visible, chart, settings]);
-  return {lines, cycle: settings.cycle, log: settings.log, toggle};
+    if (!enabled) return;
+    const average = bitcoin ? simpleMovingAverage : exponentialMovingAverage;
+    return {
+      indices: new Map(all.map((p, i) => [p.date, i])),
+      series: periods.map(days => ({days, values: average(all, days)})),
+    };
+  }, [all, bitcoin, enabled]);
+  return useMemo(() => daily?.series.map(({days, values}) => ({
+    days, enabled: settings[days],
+    values: settings[days] ? visible.map(p => values[daily.indices.get(p.date) ?? -1] ?? null) : [],
+  })) ?? [], [daily, visible, settings]);
 }
 
-type Overlays = ReturnType<typeof useBitcoinOverlays>;
+type Lines = ReturnType<typeof useAverageLines>;
 
-export function BitcoinControls({ overlays, index, date, onCycle }: {
-  overlays: Overlays; index: number; date?: string; onCycle: () => void;
+export function OverlayControls({ overlays, lines, index, date, onCycle, symbol }: {
+  overlays: Overlays; lines: Lines; index: number; date?: string; onCycle: () => void; symbol: string;
 }) {
+  const {bitcoin} = overlays;
   const cycle = overlays.cycle && date ? halvingCycle(date) : null;
-  return <div className="btc-overlays" role="group" aria-label="Bitcoin chart overlays">
-    {overlays.lines.map(({days, enabled, values}) =>
-      <button key={days} data-sma={days} aria-pressed={enabled} type="button"
-        aria-label={days + "-day simple moving average"} onClick={() => overlays.toggle(days)}>
-        <i aria-hidden="true"/>{days}D SMA
+  return <div className="price-overlays" role="group" aria-label={(bitcoin ? "Bitcoin" : symbol.toUpperCase()) + " chart overlays"}>
+    {lines.map(({days, enabled, values}) =>
+      <button key={days} data-average={days} aria-pressed={enabled} type="button"
+        aria-label={days + "-day " + (bitcoin ? "simple" : "exponential") + " moving average"}
+        aria-description={enabled ? money(values[index]) : undefined} onClick={() => overlays.toggle(days)}>
+        <i aria-hidden="true"/>{days}D {bitcoin ? "SMA" : "EMA"}
         {enabled && <b>{money(values[index])}</b>}
       </button>)}
-    <button type="button" className="btc-cycle-toggle" aria-pressed={overlays.cycle}
-      aria-label="4-year halving cycle" onClick={onCycle}><Repeat2 size={15} aria-hidden="true"/>4Y cycle</button>
+    {bitcoin && <button type="button" className="btc-cycle-toggle" aria-pressed={overlays.cycle}
+      aria-label="4-year halving cycle" onClick={onCycle}><Repeat2 size={15} aria-hidden="true"/>4Y cycle</button>}
     {overlays.cycle && <div className="btc-cycle-age">
       {cycle && <span>Year {cycle.year} · {cycle.days} {cycle.days === 1 ? "day" : "days"} since {formatDate(cycle.start)}</span>}
-      <button type="button" aria-pressed={overlays.log} onClick={() => overlays.toggle("log")}>Log scale</button>
+      <button type="button" aria-pressed={overlays.logScale} onClick={() => overlays.toggle("log")}>Log scale</button>
     </div>}
   </div>;
 }
 
 export const AveragePaths = memo(function AveragePaths({ lines, chart, points, x, y }: {
-  lines: Overlays["lines"]; chart: Chart; points: Observation[];
+  lines: Lines; chart: Chart; points: Observation[];
   x: (point: Observation) => number; y: (value: number) => number;
 }) {
   return <g aria-hidden="true">{lines.map(({days, enabled, values}) => {
@@ -86,7 +92,7 @@ export const AveragePaths = memo(function AveragePaths({ lines, chart, points, x
       path += (slot === last + 1 ? "L" : "M") + left.toFixed(2) + "," + y(value).toFixed(2);
       last = slot;
     });
-    return path && <path key={days} className="btc-sma" data-sma={days} d={path}/>;
+    return path && <path key={days} className="price-average" data-average={days} d={path}/>;
   })}</g>;
 });
 

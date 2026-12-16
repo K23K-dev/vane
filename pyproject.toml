@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "vane"
 version = "0.1.0"
-description = "Vane market dashboard, stock screener and portfolio backtester"
+description = "Vane market dashboard and portfolio backtester"
 requires-python = ">=3.11"
 dependencies = [
     "beautifulsoup4>=4.11.1,<5",
@@ -22,9 +22,6 @@ dependencies = [
 dev = [
     "pytest>=8.3,<9",
     "pytest-cov>=6,<8",
-]
-screener = [
-    "pyarrow>=18,<27",
 ]
 
 [project.scripts]

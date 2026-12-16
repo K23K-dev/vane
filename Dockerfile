@@ -11,7 +11,7 @@ FROM python:3.13-slim-bookworm AS dependencies
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN python -m pip install --no-cache-dir uv==0.8.17 \
-    && uv sync --locked --extra screener --no-dev --no-install-project --no-cache
+    && uv sync --locked --no-dev --no-install-project --no-cache
 
 FROM python:3.13-slim-bookworm
 WORKDIR /app

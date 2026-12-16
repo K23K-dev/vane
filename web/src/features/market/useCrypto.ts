@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchJson } from "../../lib/api";
-import { pollVisible } from "../../lib/refresh";
-import { recentlyLoaded, useTabCache, type CryptoPreview } from "../../lib/tabCache";
+import { validSeries } from "../../lib/historyStore";
+import { pollVisible, recentlyLoaded } from "../../lib/refresh";
+import { useTabCache, type CryptoPreview } from "../../lib/tabCache";
 
 type CryptoId = "btc" | "crypto_fear_greed";
 
@@ -10,6 +11,7 @@ export function useCrypto(id: CryptoId, active: boolean, revision = 0) {
   const { crypto } = useTabCache();
   const [preview, setPreview] = useState(() => crypto.get(id)?.data);
   const [loading, setLoading] = useState(!preview);
+  const [failed, setFailed] = useState(false);
   useEffect(() => active ? pollVisible(async signal => {
     const entry = crypto.get(id);
     if (entry?.revision === revision && recentlyLoaded(entry.received)
@@ -18,16 +20,16 @@ export function useCrypto(id: CryptoId, active: boolean, revision = 0) {
     try {
       const data = await fetchJson<CryptoPreview>("/api/crypto/" + id, signal);
       if (signal.aborted) return;
-      if (data?.series?.id !== id || !Array.isArray(data.series.history)) throw new Error("Invalid crypto data");
+      if (!validSeries(data?.series, id)) throw new Error("Invalid crypto data");
       crypto.set(id, { data, received: Date.now(), revision });
       setPreview(data);
+      setFailed(false);
     } catch {
       if (signal.aborted) return;
-      crypto.delete(id);
-      setPreview(undefined);
+      setFailed(true);
     } finally {
       if (!signal.aborted) setLoading(false);
     }
   }) : undefined, [active, crypto, id, revision]);
-  return { preview, loading };
+  return { preview, loading, failed };
 }

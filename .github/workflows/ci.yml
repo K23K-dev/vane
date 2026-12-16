@@ -26,7 +26,7 @@ jobs:
         with:
           version: "0.8.17"
           enable-cache: true
-      - run: uv sync --locked --extra dev --extra screener
+      - run: uv sync --locked --extra dev
       - run: .venv/bin/python -m pytest -q
 
   web:

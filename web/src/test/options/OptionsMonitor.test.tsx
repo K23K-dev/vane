@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import OptionsMonitor from "../../features/options/OptionsMonitor";
 import { TabCacheProvider } from "../../lib/tabCache";
@@ -7,12 +8,12 @@ import { daysToExpiration, expirationPosition, selectStrike, twoSided, type Call
 const putMode = { side: "put", onStrategy: vi.fn() } as const;
 const quote: OptionQuote = {
   symbol: "QQQ301115P00475000", strike: 475, bid: 4.9, ask: 5.1, last_price: 4.6, iv: 0.26,
-  last_trade_at: "2030-10-16T15:00:00Z", delta: null, open_interest: 20, volume: 5,
+  last_trade_at: "2030-10-16T15:00:00Z",
 };
 const payload: PutChain = {
-  ticker: "QQQ", spot: 500, spot_as_of: "2030-10-16T20:00:00Z", quote_as_of: null,
-  fetched_at: "2030-10-16T21:00:00Z", source: "Test source", expiry: "2030-11-15",
-  expirations: ["2030-11-15"], puts: [quote, { ...quote, strike: 480, symbol: "QQQ301115P00480000" }], dte: 30, warnings: [],
+  ticker: "QQQ", spot: 500, quote_as_of: null, fetched_at: "2030-10-16T21:00:00Z",
+  expiry: "2030-11-15", expirations: ["2030-11-15"], dte: 30,
+  puts: [quote, { ...quote, strike: 480, symbol: "QQQ301115P00480000" }],
 };
 
 const install = (data: PutChain | CallChain) => vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => data })));
@@ -21,7 +22,7 @@ afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 beforeEach(() => localStorage.clear());
 
 function switchTo(ticker: string) {
-  fireEvent.change(screen.getByRole("searchbox", { name: "Stock or ETF ticker" }), { target: { value: ticker } });
+  fireEvent.change(screen.getByRole("combobox", { name: "Stock or ETF ticker" }), { target: { value: ticker } });
   fireEvent.click(screen.getByRole("button", { name: "Load option chain" }));
 }
 
@@ -275,6 +276,53 @@ describe("Options monitor tickers", () => {
     ]);
   });
 
+  it("suggests by company or ticker and only loads a chain after selection", async () => {
+    const user = userEvent.setup();
+    const fetcher = vi.fn(async (url: string) => ({
+      ok: true, json: async () => chainFor(url.split("/")[3].split("?")[0]),
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    render(<OptionsMonitor {...putMode}/>);
+    await screen.findByRole("table");
+    const search = () => screen.getByRole("combobox", {name: "Stock or ETF ticker"});
+    await user.clear(search());
+    expect(screen.getByRole("option", {name: /SPY .*S&P 500/})).toBeVisible();
+    await user.keyboard("nvid");
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("option", {name: /NVDA NVIDIA/}));
+    await screen.findByRole("table", {name: /NVDA puts/});
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await user.clear(search());
+    await user.keyboard("brk.b{ArrowDown}");
+    const selected = screen.getByRole("option", {name: /BRK.B Berkshire/, selected: true});
+    expect(search()).toHaveAttribute("aria-activedescendant", selected.id);
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", {name: /BRK-B puts/});
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/puts/QQQ", "/api/puts/NVDA", "/api/puts/BRK-B"]);
+  });
+
+  it("cancels suggestions and accepts both a full name and a ticker outside the list", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true, json: async () => chainFor(url.split("/")[3].split("?")[0]),
+    })));
+    render(<OptionsMonitor {...putMode}/>);
+    await screen.findByRole("table");
+    const search = () => screen.getByRole("combobox", {name: "Stock or ETF ticker"});
+    await user.clear(search());
+    await user.keyboard("spy{Escape}");
+    expect(search()).toHaveValue("QQQ");
+    expect(search()).toHaveAttribute("aria-expanded", "false");
+    await user.clear(search());
+    await user.keyboard("apple{Enter}");
+    await screen.findByRole("table", {name: /AAPL puts/});
+    await user.clear(search());
+    await user.keyboard("ZZZZ");
+    expect(screen.getByText(/No matches/)).toBeVisible();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("table", {name: /ZZZZ puts/});
+  });
+
   it("submits only valid tickers and accepts class shares", async () => {
     const fetcher = vi.fn(async (url: string) => ({
       ok: true, json: async () => url.includes("BRK-B") ? chainFor("BRK-B") : payload,
@@ -288,7 +336,7 @@ describe("Options monitor tickers", () => {
     expect(screen.getByRole("heading", { name: "QQQ $475 put" })).toBeVisible();
     switchTo("brk.b");
     await screen.findByRole("table", { name: /BRK-B puts/ });
-    expect(screen.getByRole("searchbox")).toHaveValue("BRK-B");
+    expect(screen.getByRole("combobox", { name: "Stock or ETF ticker" })).toHaveValue("BRK-B");
     expect(fetcher.mock.calls.map(call => call[0])).toEqual(["/api/puts/QQQ", "/api/puts/BRK-B"]);
   });
 
@@ -414,6 +462,15 @@ describe("Put decisions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByText("Provider bid / ask");
     expect(screen.queryByText(/Premium change/)).not.toBeInTheDocument();
+  });
+  it("keeps quotes usable and reports a failed pin when browser storage is blocked", async () => {
+    const blocked = () => { throw new DOMException("Storage denied", "SecurityError"); };
+    vi.stubGlobal("localStorage", {getItem: blocked, setItem: blocked});
+    install(payload);
+    render(<OptionsMonitor {...putMode}/>);
+    fireEvent.click(await screen.findByRole("button", {name: "Pin contract"}));
+    expect(screen.getByText("This browser could not save the pinned contract.")).toBeVisible();
+    expect(screen.getByRole("button", {name: "Pin contract"})).toBeEnabled();
   });
   it("reopens a pin saved without quote history", async () => {
     localStorage.setItem("disclosed.qqq.pinned-put.v1", JSON.stringify({ symbol: quote.symbol, strike: quote.strike, expiry: payload.expiry }));
@@ -546,8 +603,7 @@ describe("Put decisions", () => {
     const partial = { ...quote, bid: null, iv: null, trade_iv_estimate: .21 };
     install({ ...payload, puts: [partial], quote_issue: "The configured data provider rejected its token." });
     render(<OptionsMonitor {...putMode}/>);
-    expect(await screen.findByText("No two-sided quotes for this expiration")).toBeInTheDocument();
-    expect(screen.getByText("The configured data provider rejected its token.")).toBeVisible();
+    expect(await screen.findByText("The configured data provider rejected its token.")).toBeVisible();
     const chain = screen.getByRole("table", { name: /descending strike/ });
     expect(within(chain).queryByRole("columnheader", { name: "Bid" })).not.toBeInTheDocument();
     expect(within(chain).getByRole("columnheader", { name: "Ask" })).toBeInTheDocument();
@@ -558,7 +614,7 @@ describe("Put decisions", () => {
   it("does not price a crossed chain quote without a historical trade", async () => {
     install({ ...payload, puts: [{ ...quote, ask: 4.5, last_price: null, last_trade_at: null }] });
     render(<OptionsMonitor {...putMode}/>);
-    expect(await screen.findByText("No two-sided quotes for this expiration")).toBeVisible();
+    expect(await screen.findByRole("button", {name: "Select $475 put"})).toBeVisible();
     expect(screen.queryByLabelText("Assumed fill")).not.toBeInTheDocument();
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
   });
@@ -571,10 +627,13 @@ describe("Put decisions", () => {
     expect(screen.getByText("Pinned bid $4.90 / share")).toBeVisible();
   });
   it("distinguishes a historical scenario from a fillable quote", async () => {
-    install({ ...payload, puts: [{ ...quote, iv: null, bid: null, ask: null, trade_iv_estimate: 0.24 }] });
+    const tradeOnly = { ...payload, quote_setup_required: true,
+      puts: [{ ...quote, iv: null, bid: null, ask: null, trade_iv_estimate: 0.24 }] };
+    install(tradeOnly);
     render(<OptionsMonitor {...putMode} vxn={24}/>);
     expect(await screen.findByText("Historical last trade")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "View Nasdaq chain" })).toHaveAttribute("href", "https://www.nasdaq.com/market-activity/etf/qqq/option-chain");
+    expect(screen.queryByText(/No two-sided quotes|Connect delayed quotes/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "View Nasdaq chain" })).not.toBeInTheDocument();
     expect(screen.queryByRole("columnheader", { name: /^(Bid|Ask)$/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Selected contract quote")).not.toBeInTheDocument();
     expect(screen.getByText("Scenario credit")).toBeInTheDocument();

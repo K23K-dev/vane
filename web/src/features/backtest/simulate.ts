@@ -1,7 +1,9 @@
 import { validDate } from "../../lib/format";
+import { cagrPct } from "../../lib/returns";
+import { isPriceTicker } from "../../lib/ticker";
 import { entryOrders, validateEntry, type EntryPlan, type EntrySummary } from "./entry";
 
-export type { EntryPlan, EntrySummary } from "./entry";
+export type { EntryPlan } from "./entry";
 
 type Holding = { symbol: string; weight: number };
 type Portfolio = { name: string; holdings: Holding[]; entry?: EntryPlan };
@@ -17,8 +19,8 @@ export type Price = { date: string; value: number };
 export type Series = {
   name: string;
   balances: number[];
-  cashBalances?: number[];
-  entrySummary?: EntrySummary;
+  cashBalances: number[];
+  entrySummary: EntrySummary;
   drawdowns: number[];
   totalReturn: number;
   cagr: number | null;
@@ -29,13 +31,13 @@ export type Series = {
 };
 export type Result = { dates: string[]; invested: number; series: Series[]; warnings: string[] };
 
-const ticker = /^[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,3})?$/;
+export const earliest = "1900-01-01";
 const frequency = { never: Infinity, monthly: 1, quarterly: 3, annually: 12 };
 const day = 86_400_000;
 
 export function validateConfig(config: Config) {
   const { start, end, initial, monthly, rebalance, portfolios } = config;
-  if (!validDate(start) || !validDate(end) || start < "1900-01-01") {
+  if (!validDate(start) || !validDate(end) || start < earliest) {
     throw new Error("Enter valid dates from 1900 onward.");
   }
   if (start >= end) throw new Error("Start date must be before the end date.");
@@ -57,7 +59,7 @@ export function validateConfig(config: Config) {
     const seen = new Set<string>();
     let total = 0;
     for (const { symbol, weight } of holdings) {
-      if (!symbol || !ticker.test(symbol)) throw new Error("Enter a valid ticker for every holding in " + label + ".");
+      if (!isPriceTicker(symbol)) throw new Error("Enter a valid ticker for every holding in " + label + ".");
       if (seen.has(symbol)) throw new Error(symbol + " appears twice in " + label + ".");
       seen.add(symbol);
       if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
@@ -72,6 +74,10 @@ export function validateConfig(config: Config) {
 
 export function portfolioSymbols(config: Config) {
   return [...new Set(config.portfolios.flatMap(p => p.holdings.map(h => h.symbol)))];
+}
+
+export function needsCashRates(config: Config) {
+  return config.portfolios.some(({entry}) => entry && (entry.mode !== "lump" || entry.reservePct > 0));
 }
 
 function commonSessions(config: Config, histories: Record<string, Price[]>) {
@@ -104,7 +110,7 @@ function commonSessions(config: Config, histories: Record<string, Price[]>) {
   // A missing session can move the first common date past even the latest listing date.
   const start = coverage.map(c => c.first).sort().at(-1)!;
   const end = coverage.map(c => c.last).sort()[0];
-  if (config.start !== "1900-01-01" && Date.parse(start) - Date.parse(config.start) > 4 * day) {
+  if (config.start !== earliest && Date.parse(start) - Date.parse(config.start) > 4 * day) {
     const limited = coverage.filter(c => c.first === start).map(c => c.symbol);
     warnings.push("Shared history starts on " + first + " due to " + limited.join(", ") + ".");
   }
@@ -163,22 +169,6 @@ export function sharpeRatios({dates, series}: Result, rates: Price[]) {
     const deviation = Math.sqrt(sumSquares / (n - 1));
     return deviation > 1e-12 ? Math.sqrt(252) * mean / deviation : null;
   });
-}
-
-// Count whole anniversaries first so a leap day never changes a one-year return.
-function elapsedYears(start: string, end: string) {
-  const startYear = Number(start.slice(0, 4));
-  const finish = Date.parse(end);
-  const anniversary = (n: number) => {
-    const d = new Date(start);
-    d.setUTCFullYear(startYear + n);
-    if (d.getUTCDate() === 1 && start.endsWith("-02-29")) d.setUTCDate(0);
-    return d.getTime();
-  };
-  let years = Number(end.slice(0, 4)) - startYear;
-  if (anniversary(years) > finish) years--;
-  const last = anniversary(years);
-  return years + (finish - last) / (anniversary(years + 1) - last);
 }
 
 type Inputs = {
@@ -265,14 +255,13 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
       yearStart = wealth;
     }
   }
-  const years = elapsedYears(dates[0], dates[dates.length - 1]);
   const recovered = drawdowns.indexOf(0, trough);
   return {
     name: portfolio.name.trim(), balances, cashBalances, entrySummary, drawdowns, dailyReturns, annual,
     maxDrawdown: drawdowns[trough],
     recoveryDays: recovered < 0 ? null : (Date.parse(dates[recovered]) - Date.parse(dates[trough])) / day,
     totalReturn: 100 * (wealth - 1),
-    cagr: years >= 1 ? 100 * (wealth ** (1 / years) - 1) : null,
+    cagr: cagrPct(wealth, Date.parse(dates[0]), Date.parse(dates[dates.length - 1])),
   };
 }
 
@@ -285,10 +274,9 @@ export function backtest(config: Config, histories: Record<string, Price[]>, rat
     warnings.push("Months without a shared trading date have no deposit.");
   }
   const invested = config.initial + config.monthly * contributions;
-  const hasCash = config.portfolios.some(p => p.entry && (p.entry.mode !== "lump" || p.entry.reservePct > 0));
-  const cashReturns = hasCash ? treasuryReturns(dates, rates) : [];
+  const cashReturns = needsCashRates(config) ? treasuryReturns(dates, rates) : [];
   const series = config.portfolios.map(p => simulate(p, config, {dates, months, closes, histories, cashReturns}));
-  if (cashReturns.some((rate, i) => rate == null && series.some(s => s.cashBalances![i] > 0))) {
+  if (cashReturns.some((rate, i) => rate == null && series.some(s => s.cashBalances[i] > 0))) {
     warnings.push("Missing Treasury rates. Cash earned no interest for uncovered periods.");
   }
   return { dates, invested, series, warnings };

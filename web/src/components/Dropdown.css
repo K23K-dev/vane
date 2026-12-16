@@ -1,9 +1,9 @@
 :where(.dropdown) { display: grid; min-width: 0; gap: 6px; }
 .dropdown-trigger {
   display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-width: 0; min-height: 36px; padding: 6px 11px; text-align: left;
+  min-width: 0; min-height: 38px; padding: 7px 12px; text-align: left;
   border: 1px solid var(--line-strong); border-radius: var(--radius-control);
-  color: var(--ink); background: var(--canvas);
+  color: var(--ink); background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
   font: 510 13px/1.25 var(--sans); font-variant-numeric: tabular-nums;
 }
 .dropdown-trigger span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -15,10 +15,10 @@
   border-color: var(--accent); outline: none; box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .dropdown-trigger[aria-expanded=true] svg { transform: rotate(180deg); color: var(--accent); }
-.dropdown-list { width: max-content; padding: 5px; }
+.dropdown-list { width: max-content; padding: 6px; }
 .dropdown-list [role=option] {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  min-height: 35px; padding: 7px 9px; cursor: pointer; border-radius: var(--radius-small);
+  min-height: 37px; padding: 8px 10px; cursor: pointer; border-radius: var(--radius-small);
   font: 480 13px/1.35 var(--sans); font-variant-numeric: tabular-nums;
 }
 .dropdown-list [role=option] svg { flex: none; stroke-width: 2.3; }

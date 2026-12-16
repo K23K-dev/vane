@@ -1,24 +1,26 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Copy, Equal, Layers3, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { todayEastern } from "../../lib/format";
 import PriceImport from "./components/PriceImport";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
-import { earliest, equalWeights, example, useBacktest, yearsBefore, type Allocation, type Basket, type Draft } from "./useBacktest";
+import { earliest } from "./simulate";
+import { equalWeights, example, useBacktest, yearsBefore, type Allocation, type Basket, type Draft } from "./useBacktest";
 import BacktestPerformance from "./components/BacktestPerformance";
 import EntryEditor from "./components/EntryEditor";
 import EntryActivity from "./components/EntryActivity";
 import DateField from "../../components/DateField";
 import Dropdown from "../../components/Dropdown";
+import TickerInput from "../../components/TickerInput";
 import PortfolioChart, { seriesColor } from "./components/PortfolioChart";
 import "./Backtest.css";
 
 type Edit = { draft: Draft; change: (next: Draft) => void };
 
-function Settings({draft, change}: Edit) {
+function Settings({draft, change, reset}: Edit & {reset: () => void}) {
   return <section aria-label="Backtest settings">
     <div className="bt-section-head">
       <h2><SlidersHorizontal size={16} aria-hidden="true"/>Setup</h2>
-      <button type="button" onClick={() => change(example())}><RotateCcw size={13}/>Reset</button>
+      <button type="button" onClick={reset}><RotateCcw size={13}/>Reset</button>
     </div>
     <div className="bt-settings">
       {(["start", "end"] as const).map(key => <DateField key={key}
@@ -40,13 +42,14 @@ function Settings({draft, change}: Edit) {
   </section>;
 }
 
-function PortfolioEditor({basket, index, count, initial, update, remove, duplicate, imported}: {
+function PortfolioEditor({basket, index, count, initial, update, remove, duplicate, imported, expanded, toggle}: {
   basket: Basket; index: number; count: number; update: (next: Basket) => void; remove: () => void;
   initial: number; duplicate: () => void; imported: string[];
+  expanded: boolean; toggle: () => void;
 }) {
   const {name, holdings} = basket;
   const total = holdings.reduce((sum, h) => sum + Number(h.weight), 0);
-  const valid = Math.abs(total - 100) <= .005 && holdings.every(h => Number(h.weight) > 0);
+  const valid = Math.abs(total - 100) <= .005 + 1e-9 && holdings.every(h => Number(h.weight) > 0 && Number(h.weight) <= 100);
   const prefix = "Portfolio " + (index+1);
   function edit(i: number, patch: Partial<Allocation>) {
     const autoName = hosted && holdings.length === 1 && patch.symbol
@@ -66,79 +69,114 @@ function PortfolioEditor({basket, index, count, initial, update, remove, duplica
           onChange={e => update({...basket, name: e.target.value})}/>
         <Pencil size={13} aria-hidden="true"/>
       </label>
-      <span data-valid={valid}>{valid && <Check size={13} aria-hidden="true"/>}{Number(total.toFixed(2))}%</span>
+      {(!valid || holdings.length > 1) && <span data-valid={valid} title="Total weight">
+        {valid ? <Check size={13} aria-hidden="true"/> : <CircleAlert size={13} aria-hidden="true"/>}
+        <span className="sr-only">Total weight </span>{Number(total.toFixed(2))}%
+      </span>}
       {count < 3 && <button type="button" className="bt-copy" onClick={duplicate} aria-label={"Duplicate " + prefix}
         title="Duplicate portfolio"><Copy size={14} aria-hidden="true"/></button>}
-      {count > 1 && <button type="button" className="bt-remove" onClick={remove} aria-label={"Remove " + prefix}>
+      {count > 1 && <button type="button" className="bt-remove" onClick={remove} aria-label={"Remove " + prefix} title="Remove portfolio">
         <Trash2 size={14} aria-hidden="true"/></button>}
     </div>
-    {holdings.map((h, i) => <div className="bt-holding" key={i}>
-      <i aria-hidden="true"><span style={{background: seriesColor(index),
-        width: Math.min(100, Math.max(0, Number(h.weight))) + "%"}}/></i>
-      {hosted ? <select aria-label={prefix + " ticker " + (i+1)} value={h.symbol}
-        onChange={e => edit(i, {symbol:e.target.value})}>
-        <option disabled value="">Choose a fund</option>
-        {imported.length > 0 && <optgroup label="Imported CSVs">
-          {imported.map(s => <option key={s} value={s}>{s} · CSV</option>)}
-        </optgroup>}
-        <optgroup label="Thrift Savings Plan">
-          {[...funds].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-        </optgroup>
-        <optgroup label="Historical only · ends Nov 2017">
-          {[...archiveSymbols].filter(s => !imported.includes(s)).map(s =>
-            <option key={s} value={s}>{s} · 2017</option>)}
-        </optgroup>
-      </select> : <input aria-label={prefix + " ticker " + (i+1)} value={h.symbol} placeholder="Ticker" maxLength={14}
-        autoComplete="off" spellCheck={false} autoCapitalize="characters"
-        onChange={e => edit(i, {symbol:e.target.value.toUpperCase()})}/>}
-      <label><input type="number" aria-label={prefix + " weight " + (i+1)} inputMode="decimal"
-        min=".01" max="100" step=".01" placeholder="0" value={h.weight} onChange={e => edit(i,{weight:e.target.value})}/>
-        <span aria-hidden="true">%</span></label>
-      <button type="button" className="bt-remove" disabled={holdings.length === 1}
-        onClick={() => update({...basket, holdings: holdings.filter((_, j) => j !== i)})}
-        aria-label={"Remove holding " + (i+1) + " from " + prefix}><X size={15} aria-hidden="true"/></button>
-    </div>)}
+    <div className="bt-holdings" data-multiple={holdings.length > 1}>
+      <div className="bt-holding-labels" aria-hidden="true"><span>{hosted ? "Asset" : "Ticker"}</span><span>Weight</span></div>
+      {holdings.map((h, i) => <div className="bt-holding" key={i}>
+        {hosted ? <select aria-label={prefix + " ticker " + (i+1)} value={h.symbol}
+          onChange={e => edit(i, {symbol:e.target.value})}>
+          <option disabled value="">Choose a fund</option>
+          {imported.length > 0 && <optgroup label="Imported CSVs">
+            {imported.map(s => <option key={s} value={s}>{s} · CSV</option>)}
+          </optgroup>}
+          <optgroup label="Thrift Savings Plan">
+            {[...funds].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+          </optgroup>
+          <optgroup label="Historical only · ends Nov 2017">
+            {[...archiveSymbols].filter(s => !imported.includes(s)).map(s =>
+              <option key={s} value={s}>{s} · 2017</option>)}
+          </optgroup>
+        </select> : <TickerInput label={prefix + " ticker " + (i+1)} value={h.symbol}
+          onChange={value => edit(i, {symbol:value.toUpperCase()})}
+          onSelect={symbol => edit(i, {symbol})}/>}
+        <label><input type="number" aria-label={prefix + " weight " + (i+1)} inputMode="decimal"
+          min=".01" max="100" step=".01" placeholder="0" value={h.weight} onChange={e => edit(i,{weight:e.target.value})}/>
+          <span aria-hidden="true">%</span></label>
+        {holdings.length > 1 && <button type="button" className="bt-remove" title="Remove holding"
+          onClick={() => update({...basket, holdings: holdings.filter((_, j) => j !== i)})}
+          aria-label={"Remove holding " + (i+1) + " from " + prefix}><X size={15} aria-hidden="true"/></button>}
+      </div>)}
+    </div>
     <div className="bt-basket-actions">
       <button type="button" onClick={add} disabled={holdings.length >= 10}><Plus size={14}/>Add holding</button>
       {holdings.length > 1 && <button type="button" onClick={() => update({...basket, holdings: equalWeights(holdings)})}>
         <Equal size={14}/>Equal weight</button>}
     </div>
-    <EntryEditor entry={basket.entry} initial={initial} prefix={prefix} change={entry => update({...basket, entry})}/>
+    <EntryEditor entry={basket.entry} initial={initial} prefix={prefix} expanded={expanded} toggle={toggle}
+      change={entry => update({...basket, entry})}/>
   </section>;
 }
 
-function Allocations({draft, change, imported}: Edit & {imported: string[]}) {
+function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof useBacktest>, "draft" | "change" | "imports" | "addImports">) {
   const {portfolios} = draft;
+  const imported = [...imports.keys()];
+  const [expandedPlans, setExpandedPlans] = useState<boolean[]>([]);
+  const list = useRef<HTMLElement>(null);
+  const showAdded = useRef(false);
+  useLayoutEffect(() => {
+    if (!showAdded.current) return;
+    showAdded.current = false;
+    list.current?.lastElementChild?.scrollIntoView?.({block:"nearest"});
+  }, [portfolios.length]);
   function set(portfolios: Basket[]) { change({...draft, portfolios}); }
+  function append(basket: Basket) {
+    showAdded.current = true;
+    set([...portfolios, basket]);
+  }
+  function togglePlan(index: number) {
+    setExpandedPlans(prev => portfolios.map((_, i) => i === index ? !prev[i] : !!prev[i]));
+  }
+  function reset() {
+    setExpandedPlans([]);
+    change(example());
+  }
+  function remove(index: number) {
+    setExpandedPlans(prev => prev.filter((_, i) => i !== index));
+    set(portfolios.filter((_, i) => i !== index));
+  }
   function add() {
     let n = portfolios.length + 1;
     while (portfolios.some(p => p.name === "Portfolio " + n)) n++;
-    set([...portfolios, {name:"Portfolio " + n, holdings:[{symbol:"", weight:"100"}]}]);
+    append({name:"Portfolio " + n, holdings:[{symbol:"", weight:"100"}]});
   }
   function duplicate(basket: Basket) {
     const base = basket.name.trim().replace(/ [23]$/, "").slice(0, 25) || "Portfolio";
     let n = 2;
     while (portfolios.some(p => p.name.trim().toLowerCase() === base.toLowerCase() + " " + n)) n++;
-    set([...portfolios, {...basket, name:base + " " + n}]);
+    append({...basket, name:base + " " + n});
   }
-  return <section className="bt-allocations" aria-label="Allocations">
-    <div className="bt-section-head">
-      <h2><Layers3 size={17} aria-hidden="true"/>Allocations</h2>
-      {portfolios.length < 3 && <button type="button" className="bt-more" onClick={add}>
-        <Plus aria-hidden="true" size={14}/>Add portfolio
-      </button>}
-    </div>
-    {portfolios.map((basket, i) => <PortfolioEditor key={i} index={i} basket={basket} count={portfolios.length}
-      initial={Number(draft.initial)} duplicate={() => duplicate(basket)} imported={imported}
-      update={next => set(portfolios.map((p,j) => i === j ? next : p))}
-      remove={() => set(portfolios.filter((_,j) => i !== j))}/>)}
-  </section>;
+  return <>
+    <Settings draft={draft} change={change} reset={reset}/>
+    {hosted && <PriceImport onImport={addImports} reserved={[...funds.keys()]}/>}
+    <section ref={list} className="bt-allocations" aria-label="Portfolios">
+      <div className="bt-section-head">
+        <h2><Layers3 size={17} aria-hidden="true"/>Portfolios</h2>
+        {portfolios.length < 3 && <button type="button" className="bt-more" onClick={add}>
+          <Plus aria-hidden="true" size={14}/>Add portfolio
+        </button>}
+      </div>
+      {portfolios.map((basket, i) => <PortfolioEditor key={i} index={i} basket={basket} count={portfolios.length}
+        initial={Number(draft.initial)} duplicate={() => duplicate(basket)} imported={imported}
+        expanded={!!expandedPlans[i]} toggle={() => togglePlan(i)}
+        update={next => set(portfolios.map((p,j) => i === j ? next : p))}
+        remove={() => remove(i)}/>)}
+    </section>
+  </>;
 }
 
 export default function Backtest() {
   const {draft, run, change, submit, error, dirty, busy, imports, addImports} = useBacktest();
   const [editing, setEditing] = useState(dirty);
   const page = useRef<HTMLElement>(null);
+  const editToggle = useRef<HTMLButtonElement>(null);
   const reveal = useRef(false);
   const end = draft.end || todayEastern();
   function request(event: FormEvent) {
@@ -150,7 +188,7 @@ export default function Backtest() {
     if (error) setEditing(true);
     if (busy || !reveal.current) return;
     reveal.current = false;
-    if (!error && run && !dirty && window.matchMedia?.("(max-width: 880px)").matches) {
+    if (!error && run && !dirty && editToggle.current?.offsetWidth) {
       setEditing(false);
       page.current?.scrollIntoView?.({block: "start"});
     }
@@ -158,7 +196,7 @@ export default function Backtest() {
 
   return <main className="bt" ref={page} data-editing={editing}>
     <header><h1>Portfolio backtest</h1>
-      <button type="button" className="bt-edit" aria-expanded={editing} aria-controls="bt-editor"
+      <button type="button" className="bt-edit" ref={editToggle} aria-expanded={editing} aria-controls="bt-editor"
         onClick={() => setEditing(!editing)}>
         <SlidersHorizontal size={14}/>{editing ? "Hide setup" : "Edit portfolios"}
       </button>
@@ -172,9 +210,7 @@ export default function Backtest() {
     </header>
     <div className="bt-workspace">
       <form className="panel bt-editor" id="bt-editor" noValidate onSubmit={request}>
-        <Settings draft={draft} change={change}/>
-        {hosted && <PriceImport onImport={addImports} reserved={[...funds.keys()]}/>}
-        <Allocations draft={draft} change={change} imported={[...imports.keys()]}/>
+        <Editor draft={draft} change={change} addImports={addImports} imports={imports}/>
         <div className="bt-submit">
           {error && <p role="alert"><CircleAlert size={15}/>{error}</p>}
           <button type="submit" disabled={busy}><Play size={14} fill="currentColor"/>{busy ? "Running…" : "Run backtest"}</button>

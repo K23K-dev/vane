@@ -17,6 +17,25 @@ const earnings = { end_date: "2030-11-14", warnings: [], events: [
   { date: "2030-10-16", symbol: "ABC", company: "Alpha Bank", session: "After close", status: "Estimated" },
 ] };
 
+it("keeps the last successful schedule and reports when both feeds return an unusable refresh", async () => {
+  const user = userEvent.setup();
+  let broken = false;
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === "/api/calendar") return response(broken ? {events:[], unavailable_sources:["BLS"]} : {events:[release("CPI")]});
+    return response(broken ? {...earnings, events:[], warnings:["Offline"]} : earnings);
+  }));
+  render(<Calendar/>);
+  await screen.findByText("Alpha Bank");
+  broken = true;
+  await user.click(screen.getByRole("button", {name:"Refresh calendar"}));
+  expect(await screen.findByText(/Showing the last available schedule/)).toBeVisible();
+  expect(screen.getByText("CPI")).toBeVisible();
+  expect(screen.getByText("Alpha Bank")).toBeVisible();
+  broken = false;
+  await user.click(screen.getByRole("button", {name:"Refresh calendar"}));
+  await waitFor(() => expect(screen.queryByText(/Showing the last available schedule/)).toBeNull());
+});
+
 it("shares dates and search across both feeds and retains longer economic coverage", async () => {
   const user = userEvent.setup();
   const calendar = { events: [release("FOMC", undefined, "14:00"), release("GDP"), release("CPI", "2031-01-08")] };

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { fetchJson } from "../../lib/api";
-import { pollVisible } from "../../lib/refresh";
+import { pollVisible, recentlyLoaded } from "../../lib/refresh";
 import { todayEastern } from "../../lib/format";
-import { recentlyLoaded, useTabCache } from "../../lib/tabCache";
+import { useTabCache } from "../../lib/tabCache";
 
 export type Release = { date: string; time_et: string | null; title: string; source_url: string };
 export type Schedule = { events: Release[]; unavailable_sources?: string[] };
@@ -34,6 +34,8 @@ function useReleases(revision: number) {
     try {
       const schedule = await fetchJson<Schedule>("/api/calendar", signal);
       if (signal.aborted) return;
+      if (!Array.isArray(schedule?.events) || (schedule.unavailable_sources?.length && !schedule.events.length
+          && saved?.day === todayEastern() && saved.data.events.length)) throw new Error("Calendar unavailable");
       cache.calendar = { data: schedule, received: Date.now(), day: todayEastern() };
       setData(schedule);
       setFailed(false);
@@ -55,6 +57,11 @@ function useEarnings(revision: number) {
     async function load(path: string) {
       const data = await fetchJson<Earnings>(path, signal);
       if (!signal.aborted) {
+        if (!Array.isArray(data?.events) || !Array.isArray(data.warnings)) throw new Error("Invalid earnings feed");
+        if (!data.events.length && cache.earnings?.day === todayEastern() && cache.earnings.data.events.length) {
+          if (data.refreshing) return data;
+          if (data.warnings.length) throw new Error("Earnings unavailable");
+        }
         cache.earnings = { day: todayEastern(), data };
         setSaved(cache.earnings);
         setFailed(false);

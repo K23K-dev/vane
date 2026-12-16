@@ -5,7 +5,7 @@
 After [installing the app](../README.md#run-locally), stop the combined server and start the API with automatic reload in one terminal.
 
 ```sh
-uv run --locked --extra screener uvicorn backend.main:app --reload --host 127.0.0.1 --port 8765
+uv run --locked uvicorn backend.main:app --reload --host 127.0.0.1 --port 8765
 ```
 
 In another terminal, run `npm --prefix web run dev` and open the URL Vite prints. Vite forwards `/api` to port 8765. Leave `VANE_SERVERLESS` and `VITE_HOSTED_RESEARCH` unset for local work.
@@ -17,8 +17,8 @@ In another terminal, run `npm --prefix web run dev` and open the URL Vite prints
 | [web/src/features/](../web/src/features/) | One folder per dashboard tab |
 | [web/src/](../web/src/) | App navigation, shared `charts/`, `components/` and `lib/` |
 | [tests/](../tests/) and [web/src/test/](../web/src/test/) | Python and React tests grouped by feature |
-| [scripts/](../scripts/) | Data builds, Windows scheduling and historical replay |
-| [web/public/data/](../web/public/data/) | Bundled SEC sample and historical stock and ETF prices |
+| [scripts/](../scripts/) | Data builds, Windows scheduling and deployment checks |
+| [web/public/data/](../web/public/data/) | Historical stock and ETF prices |
 | [data/](../data/) | Bundled fund prices, Treasury yields, BLS dates and local cache |
 
 Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional delayed options quotes, put `OPC_API_KEY=your_key` in `.env` at the repository root and select **Refresh** in Options. Check [registration](https://www.optionsprofitcalculator.com/api-signup.html) and [plan limits](https://docs.optionsprofitcalculator.com/pricing) before signing up. Vane shares the local allowance across tickers.
@@ -27,18 +27,9 @@ Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional del
 
 [CI](https://github.com/K23K-dev/vane/actions/workflows/ci.yml) runs on pull requests, pushes to `main` and manual runs. It runs pytest and Vitest, type-checks and builds the public dashboard, then checks the hosted FastAPI routes with upstream providers offline. The workflow has read-only access to repository contents. Vercel deploys pushes to `main` independently.
 
-[Refresh public data](https://github.com/K23K-dev/vane/actions/workflows/refresh-sec.yml) runs on Saturdays at 10:23 UTC. To run it manually, select **Run workflow** on `main`. It publishes the SEC screener and the [BLS schedule](https://k23k-dev.github.io/vane/bls-calendar.json) to GitHub Pages. It never commits to Git or triggers a Vercel deployment.
+[Refresh calendar](https://github.com/K23K-dev/vane/actions/workflows/refresh-calendar.yml) publishes the [BLS schedule](https://k23k-dev.github.io/vane/bls-calendar.json) to GitHub Pages on Saturdays at 10:23 UTC. Set **Settings → Pages** to **GitHub Actions**. To refresh manually, select **Run workflow** on `main`. Publishing leaves Git and Vercel unchanged.
 
-- Set the Actions secret `SEC_USER_AGENT` to a descriptive name and contact email following the [SEC access guidelines](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data). Select **GitHub Actions** under **Settings → Pages**.
-- The job checks the original issuer list through the previous Eastern calendar day. A missing new 10-K in Company Facts excludes that issuer until a later run can verify it.
-- SEC download errors, inconsistent identifiers, duplicates or coverage below 95% stop publication. The last successful files stay available.
-- If BLS is unreachable or its tables are incomplete, the job keeps the newest verified schedule from Pages or the bundle with its original timestamp. To rebuild the bundle, run `uv run --locked python -m scripts.build_bls_calendar --output data/bls-calendar.json` and check its dates before publishing.
-
-To check a refresh locally, set `SEC_USER_AGENT` in your environment and run the following command.
-
-```sh
-uv run --locked python -m scripts.build_public_fundamentals --refresh web/public/data/sec-fundamentals.json --output screen.json
-```
+If BLS is unreachable or its tables are incomplete, the job keeps the newest verified schedule from Pages or the bundle with its original timestamp. To rebuild the bundle, run `uv run --locked python -m scripts.build_bls_calendar --output data/bls-calendar.json` and check its dates before publishing.
 
 To rebuild the [historical price archive](research.md#backtest), run `uv run --locked python -m scripts.build_price_archive path/to/archive.zip`.
 
@@ -49,6 +40,10 @@ To rebuild the [historical price archive](research.md#backtest), run `uv run --l
 Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. The [weekday cron](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs during the 23:00 UTC hour and saves market, earnings and economic calendar snapshots. Options quotes load on demand. Successful public fund and rate requests can stay in the CDN cache for an hour.
 
 Vane keeps three snapshots per feed. If the latest copy fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
+
+Each warm server instance reuses the validated market snapshot until the next publication slot. The full response is available at `/api/market`. Daily chart responses include `X-Market-Snapshot`, which corresponds to the summary’s `as_of` timestamp. The CDN can cache the fixed VXO archive for seven days. Daily histories stay out of the shared cache.
+
+The browser keeps the opening preview in local storage and other eligible chart histories in IndexedDB. Blocked storage falls back to the network. Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
 
 ## Private Docker deployment
 
@@ -65,12 +60,12 @@ Keep the [data volume](https://docs.docker.com/engine/storage/volumes/) across r
 
 The Docker image enables `VANE_HOSTED=1`. Keep the process running. For a regular Windows installation, run `scripts\install-daily-refresh.ps1` in PowerShell to register **Vane Daily Refresh** for the current user. The task runs while you are signed in, even with Vane closed. It reuses an existing Disclosed task name.
 
-On weekdays the scheduler checks QQQ puts at 9:35 a.m. and 3:55 p.m. and refreshes market data, both calendars and QQQ puts at 6:30 p.m. Docker uses Eastern time. The Windows task uses the PC's local time. Both catch up on missed runs. The screener refreshes after first use. Covered calls load on demand.
+On weekdays the scheduler checks QQQ puts at 9:35 a.m. and 3:55 p.m. and refreshes market data, both calendar feeds and QQQ puts at 6:30 p.m. Docker uses Eastern time. The Windows task uses the PC's local time. Both catch up on missed runs. Covered calls load on demand.
 
 Check `daily-refresh.json` and `options-refresh.json` under `data/cache/` locally or `/data/cache/` inside Docker.
 
 ## Troubleshooting
 
 - **Port in use** — stop any older Vane process using port 8765 before restarting.
-- **Build fails** — check `node --version` and `npm --version`. If the Python environment is out of sync, run `uv sync --locked --extra dev --extra screener`.
+- **Build fails** — check `node --version` and `npm --version`. If the Python environment is out of sync, run `uv sync --locked --extra dev`.
 - **Missing data** — `GET /api/health` checks the app. Check the affected feed's warnings and timestamps separately.

@@ -6,6 +6,7 @@ import PortfolioChart, { seriesColor } from "../../features/backtest/components/
 function series(name: string, balances: number[], drawdowns: number[]): Series {
   return {
     name, balances, drawdowns, totalReturn: 0, cagr: null, maxDrawdown: Math.min(...drawdowns),
+    cashBalances: balances.map(() => 0), entrySummary: {fills: [], interest: 0, pending: 0},
     dailyReturns: [], recoveryDays: 0, annual: [],
   };
 }
@@ -24,7 +25,7 @@ afterEach(cleanup);
 it("shows idle cash by session and returns to balances after a fully invested run", () => {
   const data = {...result, series: [
     {...result.series[0], cashBalances: [500, 250, 0]},
-    {...result.series[1], cashBalances: [0, 0, 0]},
+    result.series[1],
   ]};
   const {rerender} = render(<PortfolioChart result={data}/>);
   fireEvent.click(screen.getByRole("button", {name:"Cash"}));
@@ -47,6 +48,7 @@ it("tracks the same session for all portfolio readouts and can switch to percent
   expect(screen.getByText("Jan 3, 2025")).toBeVisible();
   expect(plot).toHaveAttribute("aria-valuetext", "Jan 3, 2025, Core $950.00, VOO $980.00");
   const drawdown = screen.getByRole("button", { name: "Drawdown" });
+  fireEvent.blur(plot, { relatedTarget: drawdown });
   fireEvent.click(drawdown);
   expect(drawdown).toHaveAttribute("aria-pressed", "true");
   expect(plot).toHaveAttribute("aria-valuetext", "Jan 3, 2025, Core -5.00%, VOO -2.00%");

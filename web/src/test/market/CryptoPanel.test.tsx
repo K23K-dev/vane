@@ -49,7 +49,7 @@ it("shares the chart with Market and closes Crypto when another indicator is sel
       cryptoOpen={open} onCryptoChange={setOpen}/>;
   }
   const request = vi.fn((url: string) => {
-    if (url === "/api/crypto/btc") return reply({series: btc});
+    if (url === "/api/crypto/btc") return reply({series: {...btc, history: history.slice(-28)}, high_all: null});
     if (url === "/api/crypto/btc/history") return reply(btc);
     if (url === "/api/crypto/crypto_fear_greed") return reply({series: fear});
     throw new Error("Unexpected request " + url);
@@ -61,6 +61,7 @@ it("shares the chart with Market and closes Crypto when another indicator is sel
   fireEvent.click(toggle);
   const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
   expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByRole("button", {name: /BTC vs all-time high/})).toBeDisabled();
   const qqq = screen.getByRole("button", {name: "View Nasdaq-100 history"});
   fireEvent.click(qqq);
   expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -69,7 +70,7 @@ it("shares the chart with Market and closes Crypto when another indicator is sel
   expect(screen.getByRole("region", {name: "Nasdaq-100 history"})).toBeVisible();
 });
 
-it("opens Bitcoin by default and reuses it for both drawdowns and intraday updates", async () => {
+it("uses the same Bitcoin all-time high for the preview, chart and intraday updates", async () => {
   vi.useFakeTimers({toFake: ["Date"]});
   vi.setSystemTime(new Date(utc(399) + "T03:00:00Z"));
   let price = 90;
@@ -77,7 +78,7 @@ it("opens Bitcoin by default and reuses it for both drawdowns and intraday updat
     if (url === "/api/crypto/btc/history") return reply(btc);
     if (url === "/api/crypto/btc") {
       const tail = [...history.slice(-28, -1), { ...history.at(-1)!, value: price }];
-      return reply({ series: { ...btc, value: price, history: tail }, high_52w: 120, high_all: 150 });
+      return reply({ series: { ...btc, value: price, history: tail }, high_all: 150 });
     }
     return Promise.reject(new Error("Sentiment unavailable"));
   });
@@ -91,16 +92,39 @@ it("opens Bitcoin by default and reuses it for both drawdowns and intraday updat
   expect(chart.getByRole("button", {name: "Candlestick chart", pressed: true})).toBeVisible();
   expect(chart.getByText(/In progress/)).toBeVisible();
   expect(chart.getByText(/-10.00% 24h/)).toBeVisible();
-  fireEvent.click(screen.getByRole("button", {name: /BTC vs 52W high/}));
-  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("52-week high$120.00");
-  fireEvent.click(screen.getByRole("button", {name: /BTC vs all-time high/}));
-  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$150.00");
-  expect(screen.getByRole("region", {name: /BTC drawdown · All time/})).toHaveTextContent("-40.00%");
+  const drawdown = screen.getByRole("button", {name: /BTC vs/});
+  expect(drawdown).toHaveTextContent("BTC vs all-time high-40.00%$150.00");
+  fireEvent.click(drawdown);
+  const drawdownChart = screen.getByRole("region", {name: "BTC drawdown history"});
+  fireEvent.click(within(drawdownChart).getByRole("button", {name: "1Y"}));
+  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$150.00High dateSep 17, 2014");
+  expect(drawdownChart).toHaveTextContent("-40.00%");
   price = 105;
   vi.setSystemTime(Date.now() + 300_000);
   await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("Latest price$105.00");
+  expect(drawdown).toHaveTextContent("-30.00%");
+  expect(drawdownChart).toHaveTextContent("-30.00%");
   expect(request.mock.calls.filter(([url]) => url.endsWith("/history"))).toHaveLength(1);
+});
+
+it("retains Bitcoin after an unsuccessful refresh, then clears the warning on recovery", async () => {
+  let offline = false;
+  vi.stubGlobal("fetch", vi.fn((url: string) => {
+    if (url.endsWith("/history")) return reply(btc);
+    if (url.endsWith("/btc")) return reply({series: offline ? {...btc, history:[]} : btc});
+    return reply({series:fear});
+  }));
+  const panel = (revision: number) => <CryptoPanel open onToggle={() => {}} revision={revision}/>;
+  const view = render(panel(0), {wrapper:TabCacheProvider});
+  const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
+  offline = true;
+  view.rerender(panel(1));
+  expect(await screen.findByText(/Showing previous Bitcoin data/)).toBeVisible();
+  expect(chart).toBeVisible();
+  offline = false;
+  await act(async () => view.rerender(panel(2)));
+  expect(screen.queryByText(/Showing previous Bitcoin data/)).toBeNull();
 });
 
 it("shows an attributed, dated zero sentiment score when Bitcoin is offline", async () => {
@@ -137,7 +161,7 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   fireEvent.click(button("1M"));
   expect(short()).toHaveTextContent("$1,975.50");
   expect(long()).toHaveTextContent("$1,900.50");
-  expect(container.querySelectorAll("path.btc-sma")).toHaveLength(2);
+  expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
   fireEvent.keyDown(screen.getByRole("img"), {key: "ArrowLeft"});
   expect(long()).toHaveTextContent("$1,899.50");
   fireEvent.click(cycle());
@@ -148,9 +172,9 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   fireEvent.click(button("Log scale"));
   expect(button("Log scale")).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(button("Area chart"));
-  expect(container.querySelectorAll("path.btc-sma")).toHaveLength(2);
+  expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
   fireEvent.click(short());
-  expect(container.querySelectorAll("path.btc-sma")).toHaveLength(1);
+  expect(container.querySelectorAll("path[data-average]")).toHaveLength(1);
   fireEvent.click(cycle());
   expect(button("1M")).toHaveAttribute("aria-pressed", "true");
   expect(container.querySelector("[data-halving]")).toBeNull();

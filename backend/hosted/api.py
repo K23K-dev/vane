@@ -40,8 +40,13 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
             response = JSONResponse({"detail": "Cross-site changes are unavailable."}, status_code=403)
         else:
             response = await call_next(request)
-        if (request.method == "GET" and request.url.path.startswith("/api/backtest/")
-                and not request.url.query and response.status_code == 200):
+        cacheable = request.method == "GET" and not request.url.query and response.status_code == 200
+        if cacheable and request.url.path == "/api/market/history/vxo":
+            # Only this 1986–89 archive is fixed. Other charts must match the
+            # current summary, especially across a daily publication.
+            response.headers["Cache-Control"] = "public, max-age=86400"
+            response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=604800"
+        elif cacheable and request.url.path.startswith("/api/backtest/"):
             # Only public, fixed-list fund histories and Treasury rates reach this router.
             response.headers["Cache-Control"] = "public, max-age=300"
             response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
@@ -74,7 +79,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
 
     def hosted_market() -> MarketSnapshot:
         saved = snapshots.read_snapshot("market")
-        return MarketSnapshot.model_validate(saved) if saved is not None else market_service().snapshot()
+        return saved if isinstance(saved, MarketSnapshot) else market_service().snapshot()
 
     app.dependency_overrides[market_snapshot] = hosted_market
     app.include_router(market_router)
@@ -83,13 +88,13 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     @app.get("/api/calendar", response_model=EconomicCalendar)
     def calendar():
         saved = snapshots.read_snapshot("calendar")
-        schedule = EconomicCalendar.model_validate(saved if saved is not None else economic_calendar())
+        schedule = saved if isinstance(saved, EconomicCalendar) else economic_calendar()
         return supplement_bls(schedule, datetime.now(UTC))
 
     @app.get("/api/earnings", response_model=EarningsCalendar)
     def earnings(wait: bool = False):
         saved = snapshots.read_snapshot("earnings")
-        return saved if saved is not None else earnings_calendar(wait=wait)
+        return saved if isinstance(saved, EarningsCalendar) else earnings_calendar(wait=wait)
 
     app.mount("/", dashboard)
     return app

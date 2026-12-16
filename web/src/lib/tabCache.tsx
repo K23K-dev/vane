@@ -1,28 +1,24 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { todayEastern } from "./format";
+import { recentlyLoaded } from "./refresh";
 import type { Earnings, Schedule } from "../features/calendar/useCalendar";
+import type { HistoryEntry } from "./historyStore";
 import type { Indicator } from "./market";
 import type { OptionChain, OptionSide } from "../features/options/options";
-import type { Scan, ScreenState } from "../features/screener/screener";
 import type { BacktestSession } from "../features/backtest/useBacktest";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
 
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
-export type CryptoPreview = { series: Indicator; high_52w: number | null; high_all: number | null };
-
-// Match the foreground cooldown in pollVisible, including across tab changes.
-export const recentlyLoaded = (received: number) => Date.now() >= received && Date.now() - received < 60_000;
+export type CryptoPreview = { series: Indicator; high_all: number | null };
 
 class TabCache {
   study?: StudySetup;
   backtest?: BacktestSession;
   readonly importedPrices = new Map<string, Price[]>();
   treasury?: { rates: Price[]; received: number };
-  screener?: { data: Scan; received: number };
-  screenState?: ScreenState;
   readonly crypto = new Map<string, { data: CryptoPreview; received: number; revision: number }>();
-  readonly histories = new Map<string, { snapshot: string; series: Indicator }>();
+  readonly histories = new Map<string, HistoryEntry>();
   earnings?: { data: Earnings; day: string };
   calendar?: { data: Schedule; received: number; day: string };
   private chains: SavedChain[] = [];
@@ -31,7 +27,7 @@ class TabCache {
     const today = todayEastern();
     return this.chains.find(({ data, received, isDefault }) =>
       data.ticker === ticker && data.side === side && (expiry ? data.expiry === expiry : isDefault)
-      && received <= Date.now() && Date.now() - received < 15 * 60_000
+      && recentlyLoaded(received, 15 * 60_000)
       && todayEastern(new Date(received)) === today);
   }
 

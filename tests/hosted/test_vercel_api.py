@@ -7,6 +7,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend import settings
+from backend.calendars.earnings import EarningsCalendar
+from backend.calendars.economic import EconomicCalendar
 from backend.hosted import api as vercel_api, snapshots
 
 
@@ -71,14 +73,14 @@ def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):
 
 def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
     stamp = datetime.now(UTC)
-    saved = {"events": [], "fetched_at": stamp, "end_date": stamp.date(), "warnings": []}
+    saved = EarningsCalendar(events=[], fetched_at=stamp, end_date=stamp.date(), warnings=[])
     reads = []
     def read(section, **kwargs):
         reads.append((section, kwargs))
         return saved if section == "earnings" else None
     monkeypatch.setattr(snapshots, "read_snapshot", read)
-    monkeypatch.setattr(vercel_api, "economic_calendar", lambda: {"events": [], "fetched_at": stamp,
-                                                                "warnings": ["test fallback"]})
+    fallback = EconomicCalendar(events=[], fetched_at=stamp, warnings=["test fallback"])
+    monkeypatch.setattr(vercel_api, "economic_calendar", lambda: fallback)
     earnings = hosted.get("/api/earnings")
     assert earnings.status_code == 200 and earnings.json()["end_date"] == stamp.date().isoformat()
     assert hosted.get("/api/calendar").json()["warnings"] == ["test fallback"]
@@ -97,7 +99,7 @@ def test_public_calendar_repairs_partial_saved_day_offline(hosted, monkeypatch):
              "unavailable_releases": ["Consumer Price Index", "Employment Situation"],
              "release_fetched_at": {"Producer Price Index": stamp}}
     monkeypatch.setattr(vercel_api, "datetime", Clock)
-    monkeypatch.setattr(snapshots, "read_snapshot", lambda section: saved)
+    monkeypatch.setattr(snapshots, "read_snapshot", lambda section: EconomicCalendar.model_validate(saved))
     monkeypatch.setattr(vercel_api, "economic_calendar", lambda: pytest.fail("network request on saved day"))
     response = hosted.get("/api/calendar")
     assert response.status_code == 200

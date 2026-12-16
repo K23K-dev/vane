@@ -1,23 +1,37 @@
+.bt-plan { border-top: 1px solid var(--line); }
+.bt-plan-toggle {
+  display: flex; width: 100%; min-height: 40px; padding: 8px var(--inset); gap: 7px;
+  align-items: center; justify-content: space-between; color: var(--muted);
+  background: transparent; border: none; border-radius: 0 0 var(--radius-control) var(--radius-control);
+  font: 470 12px/1.4 var(--sans);
+}
+.bt-plan-toggle span { margin-left: auto; color: var(--ink); text-align: right; }
+.bt-plan-toggle > svg { flex: none; color: var(--subtle); }
+.bt-plan-toggle:hover { color: var(--accent-ink); background: var(--surface-soft); }
+.bt-plan-toggle[aria-expanded=true] { color: var(--ink); font-weight: 560; }
+.bt-plan-toggle[aria-expanded=true] > svg { transform: rotate(180deg); }
+.bt-plan-toggle .bt-plan-error { display: flex; gap: 4px; align-items: center; color: var(--sale); }
 .bt-entry {
-  display: grid; gap: 10px; color: var(--muted); font: 450 12px/1.3 var(--sans);
-  padding: 5px 0 7px; min-width: 0; grid-template-columns: minmax(0,1fr);
+  display: grid; gap: 12px; color: var(--muted); font: 450 12px/1.3 var(--sans);
+  padding: 2px var(--inset) 14px; min-width: 0; grid-template-columns: minmax(0,1fr);
+  animation: reveal 140ms ease-out;
 }
 .bt-entry-grid, .bt-schedule { display: grid; grid-template-columns: 1.45fr 1fr; gap: 10px; }
 .bt-entry label:not(.dropdown label), .bt-schedule > div { min-width: 0; display: grid; gap: 6px; }
-.bt-entry .dropdown-trigger, .bt-entry input { min-height: 33px; height: 33px; border-color: var(--line); font-size: 13px; }
-.bt-entry .dropdown-trigger:hover { border-color: var(--line-strong); }
+.bt-entry .dropdown-trigger, .bt-entry input { min-height: 38px; height: 38px; border-color: var(--line-strong); font-size: 13px; }
+.bt-entry .dropdown-trigger:hover { border-color: var(--subtle); }
 .bt-entry .dropdown-trigger[aria-expanded=true] { border-color: var(--accent); }
 .bt-entry .bt-money, .bt-percent { display: flex; align-items: center; min-width: 0; position: relative; }
 .bt-entry .bt-money input { padding-left: 24px; }
 .bt-percent::after { content: "%"; position: absolute; right: 10px; pointer-events: none; color: var(--subtle); }
-.bt-percent input { padding-right: 25px; }
+.bt-entry .bt-percent input { padding-inline: 4px 25px; text-align: right; }
 .bt-orders { min-width: 0; }
-.bt-order, .bt-order-head { display: grid; grid-template-columns: minmax(0,.7fr) minmax(0,1.2fr) 26px; gap: 8px; align-items: center; }
+.bt-order, .bt-order-head { display: grid; grid-template-columns: minmax(72px,.7fr) minmax(0,1.2fr) 28px; gap: 8px; align-items: center; }
 .bt-order { margin-top: 6px; }
 .bt-schedule { grid-template-columns: minmax(65px, .7fr) minmax(0,1.3fr); }
 .bt-orders + .bt-schedule { margin-top: -5px; }
 .bt-schedule > div { text-align: right; }
-.bt-schedule strong { color: var(--ink); font: 550 14px/33px var(--sans); }
+.bt-schedule strong { color: var(--ink); font: 550 14px/38px var(--sans); }
 .bt-breakdown { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--subtle); }
 .bt-breakdown b { color: var(--ink); font-weight: 510; margin-left: 3px; }
 .bt-order-gap { color: #f4c485; }

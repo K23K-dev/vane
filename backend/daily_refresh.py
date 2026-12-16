@@ -145,15 +145,6 @@ def run(cache_dir: Path, *, if_due: bool = False, options_only: bool = False) ->
     daily_path = cache_dir / "daily-refresh.json"
     options_path = cache_dir / "options-refresh.json"
     daily_jobs = {"puts": _puts, "market": _market, "calendar": _calendar, "earnings": _earnings}
-    # Only refresh local installations where someone has opened the screener.
-    if not options_only and (cache_dir / "screener").is_dir():
-        from backend.screener.scan import build_snapshot
-
-        def screen() -> dict:
-            snapshot = build_snapshot(cache_dir)
-            return {"ok": True, "as_of": snapshot["as_of"], "stocks": len(snapshot["stocks"])}
-
-        daily_jobs["screener"] = screen
     full = not options_only and (not if_due or _due(daily_path, evening, set(daily_jobs)))
     options = not if_due or _due(options_path, option_slot, {"puts"})
     if not full and not options:

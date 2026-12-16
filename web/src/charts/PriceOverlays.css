@@ -1,0 +1,79 @@
+@container history (max-width: 330px) {
+  .market-ohlc:has(+ .price-overlays) { flex-wrap: wrap; }
+  .market-ohlc:has(+ .price-overlays) span:first-child { flex-basis: 100%; border: 0; }
+}
+@container history (max-width: 240px) {
+  .market-ohlc:has(+ .price-overlays) span:not(:first-child) { flex-basis: 45%; flex-direction: row; }
+}
+
+.price-overlays {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  margin: 2px 0 14px; color: var(--muted); font-size: 12px;
+}
+.price-overlays button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 31px; border-radius: var(--radius-control); padding: 5px 10px;
+  background: var(--canvas); font: 490 12px/1.2 var(--sans); color: var(--subtle); border: 1px solid var(--line);
+}
+.price-overlays button[aria-pressed=true] { color: var(--ink); border-color: var(--line-strong); }
+.price-overlays button:hover { background: var(--surface-soft); }
+.price-overlays b { font: 490 12px/1.2 var(--mono); color: var(--average); }
+[data-average="50"] { --average: #f69a60; }
+.price-average[data-average="50"] { stroke-dasharray: 6 4; }
+[data-average="200"] { --average: var(--comparison); }
+.price-overlays i { width: 14px; height: 2px; background: var(--average); }
+.price-overlays [data-average="50"] i { background: repeating-linear-gradient(to right, var(--average) 0 6px, transparent 6px 9px); }
+.price-overlays [aria-pressed=false] i { opacity: .4; }
+.price-average {
+  fill: none; stroke: var(--average); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke; pointer-events: none;
+}
+.price-overlays .btc-cycle-toggle[aria-pressed=true], .btc-cycle-age button[aria-pressed=true] {
+  background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--accent);
+}
+.btc-cycle-age { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-left: auto; font-weight: 460; }
+.btc-cycle-age button { flex: none; }
+.market-chart-layout[data-cycle] { margin-top: 24px; }
+.btc-cycle-guide { position: absolute; inset: -24px 0 0; pointer-events: none; }
+.btc-cycle-guide > div {
+  container: cycle-year / inline-size; position: absolute; height: 100%;
+  border-left: 1px solid var(--row-line);
+}
+.btc-cycle-guide > div[data-year="1"] { background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.btc-cycle-guide > div[data-year="3"] { background: #ffffff06; }
+.btc-cycle-guide > div[data-halving] { border-left: 1px dashed color-mix(in srgb, var(--accent) 65%, transparent); }
+.btc-cycle-guide span {
+  display: block; height: 21px; padding-left: 7px; font: 480 11px/21px var(--sans);
+  color: var(--subtle); white-space: nowrap; background: #ffffff04;
+}
+.btc-cycle-guide [data-halving] span { background: var(--accent-soft); color: var(--accent); }
+.btc-cycle-guide b, .btc-cycle-guide em { font: inherit; }
+@container cycle-year (max-width: 85px) {
+  .btc-cycle-guide b { display: none; }
+  .btc-cycle-guide span { padding: 0; text-align: center; font-size: 10px; }
+}
+@container cycle-year (max-width: 29px) {
+  .btc-cycle-guide em { display: none; }
+  .btc-cycle-guide [data-halving] span::before { content: "’"; }
+}
+@container cycle-year (max-width: 17px) {
+  .btc-cycle-guide span { display: none; }
+}
+@container history (max-width: 795px) {
+  .btc-cycle-age { flex-basis: 100%; }
+  .price-overlays > button { min-height: 35px; flex: 1 0 auto; }
+}
+@container history (max-width: 485px) {
+  .price-overlays { gap: 6px; }
+  .price-overlays button { padding: 6px 4px; font-size: 11px; gap: 4px; }
+  .price-overlays button[data-average] { display: grid; grid-template-columns: auto auto; align-content: center; }
+  .price-overlays i { width: 10px; justify-self: end; }
+  .price-overlays b { grid-column: 1 / -1; font-size: 11px; }
+  .price-overlays .btc-cycle-toggle { align-self: stretch; }
+  .btc-cycle-age { font-size: 11px; gap: 4px; }
+  .btc-cycle-age button { padding-inline: 8px; }
+}
+@container history (max-width: 275px) {
+  .btc-cycle-toggle svg { display: none; }
+  .price-overlays button, .price-overlays b { font-size: 10px; }
+}

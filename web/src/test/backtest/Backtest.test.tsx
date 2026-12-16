@@ -36,11 +36,42 @@ const click = (name: string) => fireEvent.click(screen.getByRole("button", {name
 const edit = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), {target:{value}});
 const table = () => screen.getByRole("table", {name:"Portfolio comparison"});
 
+function planButton(index: number) {
+  const portfolio = within(screen.getByRole("region", {name:"Portfolio " + index}));
+  return portfolio.getByRole("button", {name:/^Entry plan/});
+}
+
 function chooseEntry(index: number, strategy: string) {
   const portfolio = within(screen.getByRole("region",{name:"Portfolio " + index}));
+  if (planButton(index).getAttribute("aria-expanded") === "false") fireEvent.click(planButton(index));
   fireEvent.click(portfolio.getByRole("combobox", {name:"Entry strategy"}));
   fireEvent.click(screen.getByRole("option", {name:strategy}));
 }
+
+it("keeps entry settings with their portfolio and flags invalid plans while collapsed", async () => {
+  const request = install();
+  render(<Backtest/>);
+  await screen.findByRole("slider");
+  expect(screen.queryByLabelText("Cash reserve")).toBeNull();
+  expect(planButton(1)).toHaveTextContent("Lump sum · 0% cash");
+  chooseEntry(2, "DCA");
+  edit("Months", "1");
+  fireEvent.click(planButton(2));
+  expect(planButton(2)).toHaveTextContent("Check plan");
+  fireEvent.click(planButton(2));
+  edit("Months", "6");
+  edit("Cash reserve", "20");
+  click("Remove Portfolio 1");
+  expect(planButton(1)).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByLabelText("Cash reserve")).toHaveValue(20);
+  fireEvent.click(planButton(1));
+  expect(planButton(1)).toHaveTextContent("DCA · 6 mo · 20% cash");
+  fireEvent.click(planButton(1));
+  click("Reset");
+  expect(planButton(1)).toHaveAttribute("aria-expanded", "false");
+  expect(planButton(1)).toHaveTextContent("Lump sum · 0% cash");
+  expect(request).toHaveBeenCalledTimes(4);
+});
 
 it("resizes the suggested tiers on mode and budget changes but preserves custom purchases", async () => {
   install();
@@ -94,6 +125,9 @@ it("runs copies of a portfolio independently, reuses rates and restores their en
   initial.unmount();
   render(<App/>);
   await screen.findByRole("region",{name:"Entry activity"});
+  expect(planButton(2)).toHaveTextContent("DCA · 6 mo");
+  fireEvent.click(planButton(2));
+  fireEvent.click(planButton(3));
   expect(screen.getByLabelText("Portfolio 3 purchase 1")).toHaveValue(300);
   expect(screen.getAllByLabelText("Months")[0]).toHaveValue(6);
   edit("Portfolio 3 drop 1","70");
@@ -183,6 +217,21 @@ it("preserves the previous comparison on bad inputs or failed downloads, then re
   render(<Backtest/>);
   expect(screen.getByLabelText("Portfolio 1 ticker 1")).toHaveValue("MSFT");
   expect(await screen.findByRole("table", {name:"Portfolio comparison"})).toHaveTextContent("Tech");
+});
+
+it("fills the chosen ticker without submitting the portfolio", async () => {
+  const request = install();
+  render(<Backtest/>);
+  await screen.findByRole("slider");
+  const field = screen.getByLabelText("Portfolio 1 ticker 1");
+  edit("Portfolio 1 ticker 1", "tesl");
+  fireEvent.click(screen.getByRole("option", {name: /TSLA Tesla/}));
+  expect(field).toHaveValue("TSLA");
+  edit("Portfolio 1 ticker 1", "Apple");
+  fireEvent.keyDown(field, {key: "Enter"});
+  expect(field).toHaveValue("AAPL");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(request).toHaveBeenCalledTimes(4);
 });
 
 it("supports adding, equalizing and removing allocations without changing the other portfolios", async () => {

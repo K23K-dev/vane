@@ -2,6 +2,7 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChartArea, ChartCandlestick } from "lucide-react";
 import { groupCandles, type Candle } from "./candles";
 import { formatDate } from "../lib/format";
+import { readLocal, saveLocal } from "../lib/storage";
 import type { Observation } from "../lib/market";
 
 const preferenceKey = "disclosed.market-chart.v1";
@@ -28,9 +29,7 @@ function candleLabels(dates: (string | undefined)[], limit: number, points: Obse
 export function useCandles(points: Observation[]) {
   const plot = useRef<HTMLDivElement>(null);
   const [limit, setLimit] = useState(100);
-  const [enabled, setEnabled] = useState(() => {
-    try { return localStorage.getItem(preferenceKey) !== "area"; } catch { return true; }
-  });
+  const [enabled, setEnabled] = useState(() => readLocal(preferenceKey) !== "area");
   const hasPrices = points.length > 1 && points.at(-1)?.open != null;
   useLayoutEffect(() => {
     const el = plot.current;
@@ -53,7 +52,7 @@ export function useCandles(points: Observation[]) {
   }, [hasPrices, points, limit]);
   function selectMode(candles: boolean) {
     setEnabled(candles);
-    try { localStorage.setItem(preferenceKey, candles ? "candles" : "area"); } catch { /* Storage is optional. */ }
+    saveLocal(preferenceKey, candles ? "candles" : "area");
   }
   return { plot, chart: enabled ? chart : null, available: !!chart, selectMode };
 }

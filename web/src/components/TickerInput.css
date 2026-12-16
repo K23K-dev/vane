@@ -1,0 +1,14 @@
+.ticker-list { width: 320px; padding: 5px; }
+.ticker-list [role=option] {
+  display: flex; align-items: center; gap: 10px; min-height: 42px;
+  padding: 8px 10px; font: 450 13px/1.4 var(--sans);
+  color: var(--muted); cursor: pointer; border-radius: var(--radius-small);
+}
+.ticker-list strong { flex: 0 0 57px; color: var(--ink); font-weight: 610; }
+.ticker-list [aria-disabled=true] { cursor: default; }
+.ticker-list [aria-selected]:hover { background: var(--surface-soft); color: var(--ink); }
+.ticker-list [aria-selected=true] { background: var(--accent-soft); color: var(--ink); }
+.ticker-list [aria-selected=true] strong { color: var(--accent-ink); }
+@media (pointer: coarse) {
+  .ticker-list [role=option] { min-height: 46px; }
+}

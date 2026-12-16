@@ -9,16 +9,18 @@ import SentimentScale from "../../charts/SentimentScale";
 import { Sparkline } from "../../charts/MarketHistory";
 import "./CryptoPanel.css";
 
-type Focus = "btc" | "btc_drawdown" | "btc_ath" | "crypto_fear_greed";
+type Focus = "btc" | "btc_drawdown" | "crypto_fear_greed";
 type Props = { open: boolean; onToggle: () => void; revision?: number };
 
 export default function CryptoPanel({ open, onToggle, revision }: Props) {
   const [focus, setFocus] = useState<Focus>("btc");
-  const { preview: bitcoin, loading: loadingPrice } = useCrypto("btc", open, revision);
-  const { preview: fearGreed, loading: loadingScore } = useCrypto("crypto_fear_greed", open, revision);
+  const { preview: bitcoin, loading: loadingPrice, failed: priceFailed } = useCrypto("btc", open, revision);
+  const { preview: fearGreed, loading: loadingScore, failed: scoreFailed } = useCrypto("crypto_fear_greed", open, revision);
   const btc = bitcoin?.series;
   const price = btc?.value;
   const change = btc?.change_pct;
+  const peak = bitcoin?.high_all;
+  const drawdown = price != null && peak ? drawdownLabel((price - peak) / peak * 100) : null;
   const sentiment = fearGreed?.series;
   const score = sentiment?.value;
   const day = sentiment?.as_of;
@@ -32,6 +34,9 @@ export default function CryptoPanel({ open, onToggle, revision }: Props) {
         <Bitcoin size={17} aria-hidden="true"/>Crypto
         <span>Bitcoin · Fear &amp; Greed</span><ChevronDown size={15} aria-hidden="true"/>
       </button>
+      {open && ((priceFailed && btc) || (scoreFailed && sentiment)) && <p className="chart-notice" role="status">
+        Refresh failed. Showing previous {[priceFailed && btc && "Bitcoin", scoreFailed && sentiment && "Fear & Greed"].filter(Boolean).join(" and ")} data.
+      </p>}
       {open && <section className="crypto-highlights" aria-label="Crypto indicators">
         <button type="button" className="market-highlight bitcoin-quote" aria-pressed={focus === "btc"}
           disabled={!btc?.history.length} onClick={() => setFocus("btc")}>
@@ -56,16 +61,12 @@ export default function CryptoPanel({ open, onToggle, revision }: Props) {
             ? <span className="crypto-lag">As of {formatDate(day, utcToday)}</span>
             : <SentimentScale score={score}/>)}
         </button>
-        {([["btc_drawdown", "52W", bitcoin?.high_52w], ["btc_ath", "all-time", bitcoin?.high_all]] as const)
-          .map(([id, label, peak]) => {
-            const value = price != null && peak ? drawdownLabel((price - peak) / peak * 100) : null;
-            return <button key={id} type="button" className="market-highlight bitcoin-drawdown"
-              aria-pressed={focus === id} disabled={value == null} onClick={() => setFocus(id)}>
-              <span className="highlight-label">BTC vs {label} high</span>
-              <strong className="highlight-value">{value ?? "—"}</strong>
-              {peak != null && <span className="highlight-meta">{money(peak)}</span>}
-            </button>;
-          })}
+        <button type="button" className="market-highlight bitcoin-drawdown"
+          aria-pressed={focus === "btc_drawdown"} disabled={drawdown == null} onClick={() => setFocus("btc_drawdown")}>
+          <span className="highlight-label">BTC vs all-time high</span>
+          <strong className="highlight-value">{drawdown ?? "—"}</strong>
+          {peak != null && <span className="highlight-meta">{money(peak)}</span>}
+        </button>
       </section>}
     </div>
     {open && (selected?.history.length ?

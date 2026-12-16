@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
   <title>Vane</title>
-  <path fill="#47B891" d="M0 12 19 17 27 34 18 53Z"/>
-  <path fill="#7CEBC7" d="M39 11 63 2 32 62 21 57Z"/>
+  <path fill="#9e8d69" d="M1 6h10.4l10.7 21L17 37z"/>
+  <path fill="#e1cda7" d="M16 27 29 3h10L21.1 37H17l-3.4-6.7z"/>
+  <path fill="#9e8d69" d="m13.6 30.3 3.5-6.7 4 13.4H17z"/>
 </svg>

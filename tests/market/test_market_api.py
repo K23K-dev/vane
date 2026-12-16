@@ -1,3 +1,5 @@
+import gzip
+import json
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -14,6 +16,9 @@ from backend.market.indicators import Candle, FEAR_GREED, INDICATORS, MARGIN_DEB
 def dashboard(request, monkeypatch):
     first = date(2025, 1, 1)
     prices = [Candle(first + timedelta(days=i), 104, 103, 105, 101) for i in range(500)]
+    # The older record is outside both previews, with a tie and a later new record.
+    for i, close in ((0, 125), (5, 125), (480, 130)):
+        prices[i] = Candle(prices[i].day, close, 103, close + 1, 101)
     sentiment = [(row.day, 60, "greed") for row in prices]
     debt = [(date(year, month, 1) - timedelta(days=1), month * 1_000_000)
             for year in range(2023, 2026) for month in range(1, 13)]
@@ -32,8 +37,7 @@ def dashboard(request, monkeypatch):
         app.include_router(market_api.router)
         app.dependency_overrides[market_api.market_snapshot] = lambda: snapshot
     else:
-        saved = snapshot.model_dump(mode="json")
-        monkeypatch.setattr(cloud_snapshots, "read_snapshot", lambda name: saved if name == "market" else None)
+        monkeypatch.setattr(cloud_snapshots, "read_snapshot", lambda section: snapshot)
         app = create_hosted_app(app)
     with TestClient(app) as client:
         yield client
@@ -44,10 +48,16 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     spy, qqq, sentiment, debt, spx = brief["indicators"]
     assert brief["partial_history"] == ["spy", "fear_greed", "margin_debt", "spx"]
     assert brief["warnings"] == ["example"]
-    assert [len(item["history"]) for item in brief["indicators"]] == [340, 10, 28, 28, 340]
-    full_spx = dashboard.get("/api/market/history/spx").json()
+    assert [len(item["history"]) for item in brief["indicators"]] == [63, 10, 28, 28, 28]
+    assert brief["prior_highs"] == {
+        "spy": {"date": "2025-01-06", "value": 125},
+        "spx": {"date": "2025-01-06", "value": 1250},
+    }
+    response = dashboard.get("/api/market/history/spx")
+    assert response.headers["X-Market-Snapshot"] == brief["as_of"]
+    full_spx = response.json()
     assert full_spx["unit"] == "index" and full_spx["value"] == 1040
-    assert len(full_spx["history"]) == 500 and full_spx["history"][-340:] == spx["history"]
+    assert len(full_spx["history"]) == 500 and full_spx["history"][-28:] == spx["history"]
     full_debt = dashboard.get("/api/market/history/margin_debt").json()
     assert len(full_debt["history"]) == 36 and debt["history"] == full_debt["history"][-28:]
     assert debt["value"] == 12_000_000 and debt["as_of"] == "2025-11-30"
@@ -59,17 +69,40 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     assert full_spy["history"][0]["open"] == 103
     assert full_spy["as_of"] == spy["as_of"]
     assert dashboard.get("/api/market").json()["indicators"][0] == full_spy
-    assert dashboard.get("/api/market/history/unknown").status_code == 404
+    missing = dashboard.get("/api/market/history/unknown")
+    assert missing.status_code == 404 and "X-Market-Snapshot" not in missing.headers
 
 
 def test_vxo_archive_loads_independently_of_current_indicators(dashboard, monkeypatch):
     dashboard.app.dependency_overrides[market_api.market_snapshot] = lambda: pytest.fail("equity snapshot read")
     monkeypatch.setattr(market_api, "vxo_history", lambda cache: [(date(1987, 10, 19), 150.19)])
-    series = dashboard.get("/api/market/history/vxo").json()
+    response = dashboard.get("/api/market/history/vxo")
+    assert "X-Market-Snapshot" not in response.headers
+    series = response.json()
     assert series["id"] == "vxo" and series["source"] == "Cboe via FRED"
     assert series["history"] == [{"date": "1987-10-19", "value": 150.19}]
     monkeypatch.setattr(market_api, "vxo_history", lambda cache: [])
     assert dashboard.get("/api/market/history/vxo").status_code == 503
+
+
+def test_hosted_market_caches_only_the_fixed_successful_vxo_archive(monkeypatch):
+    saved = MarketSnapshot(as_of=datetime.now(UTC), sectors=[], warnings=[],
+                           indicators=[_indicator(SPX, [(date(2026, 1, 2), 100)])])
+    monkeypatch.setattr(cloud_snapshots, "read_snapshot", lambda section: saved)
+    monkeypatch.setattr(market_api, "vxo_history", lambda cache: [(date(1987, 10, 19), 150.19)])
+    with TestClient(create_hosted_app(FastAPI())) as client:
+        archive = client.get("/api/market/history/vxo")
+        assert archive.headers["Cache-Control"] == "public, max-age=86400"
+        assert archive.headers["Vercel-CDN-Cache-Control"] == "public, s-maxage=604800"
+        for path in ("summary", "history/spx", "history/unknown", "history/vxo?refresh=1"):
+            response = client.get("/api/market/" + path)
+            assert response.headers["Cache-Control"] == "private, no-store"
+            assert response.headers["Vercel-CDN-Cache-Control"] == "no-store"
+        monkeypatch.setattr(market_api, "vxo_history", lambda cache: [])
+        failed = client.get("/api/market/history/vxo")
+        assert failed.status_code == 503
+        assert failed.headers["Cache-Control"] == "private, no-store"
+        assert failed.headers["Vercel-CDN-Cache-Control"] == "no-store"
 
 
 def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch):
@@ -80,7 +113,10 @@ def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch)
         as_of=datetime(2026, 6, 1, tzinfo=UTC), indicators=[series], sectors=[], warnings=[],
     ).model_dump(mode="json")
     saved["indicators"][0]["note"] = "Previous publisher notice"
-    monkeypatch.setattr(cloud_snapshots, "read_snapshot", lambda name: saved)
+    raw = gzip.compress(json.dumps(saved).encode())
+    monkeypatch.setattr(cloud_snapshots, "_configured", lambda: True)
+    monkeypatch.setattr(cloud_snapshots, "_memory", {})
+    monkeypatch.setattr(cloud_snapshots._blobs, "get", lambda path: raw)
     with TestClient(create_hosted_app(FastAPI())) as client:
         assert client.get("/api/market/history/effr").json() == series.model_dump(mode="json")
         assert client.get("/api/market/summary").json()["indicators"][0]["note"] == series.note
@@ -97,7 +133,7 @@ def test_crypto_is_independent_of_weekday_snapshots_and_charts_are_lazy(dashboar
     dashboard.app.dependency_overrides[market_api.market_snapshot] = lambda: pytest.fail("equity snapshot read")
 
     preview = dashboard.get("/api/crypto/btc").json()
-    assert preview["high_52w"] == 100
+    assert preview.keys() == {"series", "high_all"}
     assert preview["high_all"] == 120
     assert len(preview["series"]["history"]) == 28
     assert dashboard.get("/api/crypto/btc/history").json() == btc.model_dump(mode="json")
@@ -107,7 +143,8 @@ def test_crypto_is_independent_of_weekday_snapshots_and_charts_are_lazy(dashboar
     assert dashboard.get("/api/crypto/crypto_fear_greed/history").json() == sentiment.model_dump(mode="json")
     assert dashboard.get("/api/crypto/unknown").status_code == 404
 
-    del btc.history[0]
+    first_candle = btc.history.pop(0)
     assert dashboard.get("/api/crypto/btc").json()["high_all"] is None
+    btc.history.insert(0, first_candle)
     btc.history[-2].high = None
-    assert dashboard.get("/api/crypto/btc").json()["high_52w"] is None
+    assert dashboard.get("/api/crypto/btc").json()["high_all"] is None

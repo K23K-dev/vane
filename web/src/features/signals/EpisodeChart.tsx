@@ -1,10 +1,13 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { holdingPlot, pricePlot } from "./signalPlot";
 import { formatDate, signedPct } from "../../lib/format";
 import { level, type Observation } from "../../lib/market";
-import type { Episode, Horizon, Outcome } from "./conditions";
+import type { Episode, Outcome } from "./conditions";
 import "./EpisodeChart.css";
+
+export const chartYears = 1;
+const label = chartYears + "Y";
 
 function HoldingLine({prices, first, last, color}: {
   prices:Observation[]; first:number; last:number; color:string;
@@ -23,33 +26,36 @@ function tone(outcome:Outcome | null) {
 }
 
 type Props = {
-  prices:Observation[]; rows:Episode[]; period:Horizon; label:string;
-  selected:number; select:(index:number) => void; children:ReactNode;
+  prices:Observation[]; rows:Episode[]; archiveNotice?:string;
+  selected:number; select:(index:number) => void;
 };
 
-export default function EpisodeChart({prices, rows, period, label, selected, select, children}:Props) {
+export default function EpisodeChart({prices, rows, selected, select, archiveNotice}:Props) {
   const id = useId();
   const {byDate, path, area, ticks, dates} = useMemo(() => pricePlot(prices), [prices]);
   const [preview, setPreview] = useState<Episode>();
   const pressed = useRef<number | undefined>(undefined);
   const active = preview && rows.includes(preview) ? preview : rows[selected];
-  const outcome = active.forward[period];
+  const outcome = active.forward[chartYears];
+  const activeColor = tone(outcome);
   const entry = byDate.get(active.date)!;
   const exit = outcome && byDate.get(outcome.date);
   const omitted = !outcome || outcome.excluded;
-  const markers = useMemo(() => rows.map(row => {
-    const point = byDate.get(row.date)!;
-    const f = row.forward[period];
-    const status = !f ? "incomplete" : f.excluded ? "overlapping" : label + " return " + signedPct(f.returnPct);
-    return {point, color:tone(f), name:formatDate(row.date) + ", SPX " + level(point.value, "index") + ", " + status};
-  }), [rows, period, label, byDate]);
+  const {markers, counts} = useMemo(() => {
+    const counts = {"market-up":0, "market-down":0, "hc-flat":0, "hc-omitted":0};
+    const markers = rows.map(({date, forward}) => {
+      const point = byDate.get(date)!;
+      const f = forward[chartYears];
+      const color = tone(f);
+      counts[color]++;
+      const status = !f ? "incomplete" : f.excluded ? "overlapping" : label + " return " + signedPct(f.returnPct);
+      return {point, color, name:formatDate(date) + ", SPX " + level(point.value, "index") + ", " + status};
+    });
+    return {markers, counts};
+  }, [rows, byDate]);
+  const {"market-up":gains, "market-down":losses, "hc-flat":flat, "hc-omitted":skipped} = counts;
 
-  const gains = markers.filter(m => m.color === "market-up").length;
-  const losses = markers.filter(m => m.color === "market-down").length;
-  const flat = markers.filter(m => m.color === "hc-flat").length;
-  const skipped = markers.length - gains - losses - flat;
-
-  // Button hit boxes can overlap, especially in the one-month study.
+  // Select the nearest point when marker hit boxes overlap.
   function closest(plot:HTMLElement, clientX:number, clientY:number) {
     const {left, top, width, height} = plot.getBoundingClientRect();
     let distance = 13 ** 2, nearest:number | undefined;
@@ -81,21 +87,28 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
   return <>
     <div className="hc-chart-meta">
       <div className="hc-legend">
+        <span>{label} returns</span>
+        <div className="hc-split" aria-hidden="true">
+          {gains > 0 && <i className="market-up" style={{flex:gains}}/>}
+          {losses > 0 && <i className="market-down" style={{flex:losses}}/>}
+          {flat > 0 && <i className="hc-flat" style={{flex:flat}}/>}
+          {skipped > 0 && <i className="hc-omitted" style={{flex:skipped}}/>}
+        </div>
         <span><i className="market-up"/>{gains} {gains === 1 ? "gain" : "gains"}</span>
         <span><i className="market-down"/>{losses} {losses === 1 ? "loss" : "losses"}</span>
         {!!flat && <span><i className="hc-flat"/>{flat} flat</span>}
         {!!skipped && <span><i className="hc-omitted"/>{skipped} excluded</span>}
       </div>
-      {children}
+      {archiveNotice && <span role="status">{archiveNotice}</span>}
     </div>
     <div className="hc-plot">
       <div className="market-chart-layout">
         <div className="market-plot">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" className={tone(outcome)}>
+          <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" className={activeColor}>
             <defs>
               <linearGradient id={id+"-fill"} x1="0" x2="0" y1="0" y2="1">
-                <stop stopColor="var(--accent)" stopOpacity=".19"/>
-                <stop offset="1" stopColor="var(--accent)" stopOpacity=".008"/>
+                <stop stopColor="var(--accent)" stopOpacity=".22"/>
+                <stop offset="1" stopColor="var(--accent)" stopOpacity=".01"/>
               </linearGradient>
               <path id={id} d={path} className="market-chart-line"/>
               {exit && <clipPath id={id+"-window"}>
@@ -104,13 +117,15 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
             </defs>
             {ticks.map(t => <line key={t.value} x2="100" y1={t.top} y2={t.top} className="market-chart-grid"/>)}
             {dates.map(d => <line key={d.left} y2="100" x1={d.left} x2={d.left} className="market-chart-grid hc-vertical"/>)}
-            <path d={area} fill={"url(#"+id+"-fill)"}/>
-            <line x1={entry.x} x2={entry.x} y1={entry.y} y2="100" stroke="currentColor" opacity=".65"
-              vectorEffect="non-scaling-stroke" strokeDasharray="3 3"/>
-            <use href={"#"+id}/>
-            {exit && <use href={"#"+id} clipPath={"url(#"+id+"-window)"} className="hc-window"/>}
+            <g className="chart-series">
+              <path d={area} fill={"url(#"+id+"-fill)"}/>
+              <line x1={entry.x} x2={entry.x} y1={entry.y} y2="100" stroke="currentColor" opacity=".65"
+                vectorEffect="non-scaling-stroke" strokeDasharray="3 3"/>
+              <use href={"#"+id}/>
+              {exit && <use href={"#"+id} clipPath={"url(#"+id+"-window)"} className="hc-window"/>}
+            </g>
           </svg>
-          {exit && <i aria-hidden="true" className={"hc-exit " + tone(outcome)}
+          {exit && <i aria-hidden="true" className={"hc-exit " + activeColor}
             style={{left:exit.x+"%", top:exit.y+"%"}}/>}
           <div role="group" aria-label="First matching SPX closes" className="hc-markers"
             data-dense={rows.length > 25}
@@ -157,8 +172,8 @@ export default function EpisodeChart({prices, rows, period, label, selected, sel
         </div>
         <div className="hc-performance">
           <dt>{label} return</dt>
-          <dd className={tone(outcome)}>{!outcome ? "Incomplete" : outcome.excluded ? "Overlapping" : signedPct(outcome.returnPct)}
-            {exit && !omitted && <HoldingLine prices={prices} first={entry.index} last={exit.index} color={tone(outcome)}/>}
+          <dd className={activeColor}>{!outcome ? "Incomplete" : outcome.excluded ? "Overlapping" : signedPct(outcome.returnPct)}
+            {exit && !omitted && <HoldingLine prices={prices} first={entry.index} last={exit.index} color={activeColor}/>}
           </dd>
         </div>
         <div><dt>Max drawdown</dt><dd>{omitted ? "—" : signedPct(outcome.drawdown)}</dd></div>

@@ -1,12 +1,14 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Bookmark, Check, RefreshCw, Search } from "lucide-react";
 import { formatDate, formatDateTime, money, signed, todayEastern } from "../../lib/format";
-import { pollVisible } from "../../lib/refresh";
+import { pollVisible, recentlyLoaded } from "../../lib/refresh";
 import { normalizeTicker } from "../../lib/ticker";
-import { recentlyLoaded, useTabCache } from "../../lib/tabCache";
+import { readLocal, readLocalJson, saveLocal } from "../../lib/storage";
+import { useTabCache } from "../../lib/tabCache";
 import { tradingViewChart, tradingViewStockChart } from "../../lib/tradingView";
 import Payoff from "./Payoff";
 import Dropdown from "../../components/Dropdown";
+import TickerInput, { submittedTicker } from "../../components/TickerInput";
 import {
   daysToExpiration, expirationPosition, loadChain, positive, selectStrike,
   twoSided, type OptionChain, type OptionSide,
@@ -20,31 +22,30 @@ const pinKey = (ticker: string, side: OptionSide) => "disclosed." + ticker.toLow
 const strikePrice = (strike: number) => money(strike, Number.isInteger(strike) ? 0 : 2);
 const ivText = (iv?: number | null) => positive(iv) ? (iv * 100).toFixed(1) + "%" : "—";
 function lastTicker() {
-  try { return normalizeTicker(localStorage.getItem(tickerKey) ?? "") || "QQQ"; }
-  catch { return "QQQ"; }
+  return normalizeTicker(readLocal(tickerKey) ?? "") || "QQQ";
 }
 
 function TickerSearch({ ticker, onSelect }: { ticker: string; onSelect: (ticker: string) => void }) {
   const [draft, setDraft] = useState(ticker);
   const [invalid, setInvalid] = useState(false);
   const messageId = useId();
+  function choose(next: string) {
+    setDraft(next);
+    setInvalid(false);
+    onSelect(next);
+  }
   return <form className="pm-search" role="search" aria-label="Find an option chain" onSubmit={event => {
     event.preventDefault();
-    const next = normalizeTicker(draft);
+    const next = submittedTicker(draft);
     if (!next) { setInvalid(true); return; }
-    setDraft(next);
-    onSelect(next);
+    choose(next);
   }}>
     <div className="pm-search-field">
       <Search size={16} aria-hidden="true"/>
-      <input type="search" aria-label="Stock or ETF ticker" placeholder="Ticker" value={draft}
-        autoComplete="off" autoCapitalize="characters" spellCheck={false} enterKeyHint="search"
-        aria-invalid={invalid} aria-describedby={invalid ? messageId : undefined}
-        onFocus={event => event.target.select()}
-        onChange={event => { setDraft(event.target.value); setInvalid(false); }}
-        onKeyDown={event => {
-          if (event.key === "Escape") { event.preventDefault(); setDraft(ticker); setInvalid(false); }
-        }}/>
+      <TickerInput label="Stock or ETF ticker" placeholder="Ticker or name" value={draft}
+        errorId={invalid ? messageId : undefined} onSelect={choose}
+        onChange={value => { setDraft(value); setInvalid(false); }}
+        onCancel={() => { setDraft(ticker); setInvalid(false); }}/>
       <button type="submit" aria-label="Load option chain" title="Load option chain"><ArrowRight aria-hidden="true"/></button>
     </div>
     {invalid && <span className="pm-error" role="alert" id={messageId}>Enter a symbol like AAPL, SPY or BRK.B.</span>}
@@ -52,42 +53,21 @@ function TickerSearch({ ticker, onSelect }: { ticker: string; onSelect: (ticker:
 }
 
 function readPin(ticker: string, side: OptionSide): Pin | null {
-  try {
-    const value: unknown = JSON.parse(localStorage.getItem(pinKey(ticker, side)) ?? "null");
-    if (value && typeof value === "object" && "symbol" in value && typeof value.symbol === "string"
-      && "expiry" in value && typeof value.expiry === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.expiry)
-      && "strike" in value && typeof value.strike === "number" && positive(value.strike)) {
-      const expected = ticker.replace("-", "") + value.expiry.slice(2).replaceAll("-", "") + (side === "call" ? "C" : "P")
-        + String(Math.round(value.strike * 1000)).padStart(8, "0");
-      if (value.symbol !== expected) return null;
-      const pin: Pin = { symbol: value.symbol, expiry: value.expiry, strike: value.strike };
-      const stored = (value as Pin).baseline;
-      if (stored && (stored.kind === "bid" || stored.kind === "last trade") && positive(stored.premium)) {
-        pin.baseline = {
-          kind: stored.kind, premium: stored.premium, iv: positive(stored.iv) ? stored.iv : null,
-          observedAt: typeof stored.observedAt === "string" && Number.isFinite(Date.parse(stored.observedAt)) ? stored.observedAt : null,
-          session: typeof stored.session === "string" && /^\d{4}-\d{2}-\d{2}$/.test(stored.session) ? stored.session : undefined,
-        };
-      }
-      return pin;
-    }
-  } catch { /* Storage is optional in private browsing. */ }
-  return null;
-}
-
-function QuoteNotice({ chain }: { chain: OptionChain }) {
-  const { ticker, quote_issue: issue } = chain;
-  const etf = chain.asset_type === "ETF" || ticker === "QQQ" || ticker === "SPY";
-  const nasdaqChain = "https://www.nasdaq.com/market-activity/" + (etf ? "etf/" : "stocks/")
-    + ticker.toLowerCase().replace("-", ".") + "/option-chain";
-  return <div className="pm-quote-notice" role="status">
-    <strong>No two-sided quotes for this expiration</strong>
-    <a href={nasdaqChain} target="_blank" rel="noreferrer">View Nasdaq chain<ArrowUpRight size={13} aria-hidden="true"/></a>
-    {issue && <p className="pm-provider-issue">{issue}</p>}
-    {chain.quote_setup_required && <details className="pm-details pm-quote-setup"><summary>Connect delayed quotes</summary>
-      <p><a href="https://www.optionsprofitcalculator.com/api-signup.html" target="_blank" rel="noreferrer">Options Profit Calculator Free<ArrowUpRight size={12} aria-hidden="true"/></a> requires email and card verification. Set <code>OPC_API_KEY</code> in the app’s <code>.env</code> file, then select Refresh.</p>
-    </details>}
-  </div>;
+  const value = readLocalJson(pinKey(ticker, side)) as Partial<Pin> | null;
+  if (typeof value?.expiry !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.expiry) || !positive(value.strike)) return null;
+  const expected = ticker.replace("-", "") + value.expiry.slice(2).replaceAll("-", "") + (side === "call" ? "C" : "P")
+    + String(Math.round(value.strike * 1000)).padStart(8, "0");
+  if (value.symbol !== expected) return null;
+  const pin: Pin = { symbol: value.symbol, expiry: value.expiry, strike: value.strike };
+  const stored = value.baseline;
+  if (stored && (stored.kind === "bid" || stored.kind === "last trade") && positive(stored.premium)) {
+    pin.baseline = {
+      kind: stored.kind, premium: stored.premium, iv: positive(stored.iv) ? stored.iv : null,
+      observedAt: typeof stored.observedAt === "string" && Number.isFinite(Date.parse(stored.observedAt)) ? stored.observedAt : null,
+      session: typeof stored.session === "string" && /^\d{4}-\d{2}-\d{2}$/.test(stored.session) ? stored.session : undefined,
+    };
+  }
+  return pin;
 }
 
 function QuoteTable({ chain, selected, onSelect }: {
@@ -118,14 +98,12 @@ function QuoteTable({ chain, selected, onSelect }: {
     observer.observe(list);
     return () => observer.disconnect();
   }, [selected]);
-  return <>
-    {!rows.some(twoSided) && <QuoteNotice chain={chain}/>}
-    <div className="pm-table-scroll" ref={scrollArea}>
+  return <div className="pm-table-scroll" ref={scrollArea}>
     <table className="pm-chain-table">
       <caption className="sr-only">{ticker} {side}s, descending strike. Select a strike to analyze its contract.</caption>
       <thead><tr><th>Strike</th>{showBid && <th>Bid</th>}{showAsk && <th>Ask</th>}<th>Last</th><th title="Contract implied volatility">IV</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={row.symbol} className={row.symbol === selected ? "pm-active" : ""} ref={row.symbol === selected ? selectedRow : undefined}>
-        <th scope="row"><button type="button" onClick={() => onSelect(row.symbol)} aria-pressed={row.symbol === selected} aria-label={"Select $" + row.strike + " " + side}>
+      <tbody>{rows.map(row => <tr key={row.symbol} onClick={() => onSelect(row.symbol)} className={row.symbol === selected ? "pm-active" : ""} ref={row.symbol === selected ? selectedRow : undefined}>
+        <th scope="row"><button type="button" aria-pressed={row.symbol === selected} aria-label={"Select $" + row.strike + " " + side}>
           {strikePrice(row.strike)}{row.symbol === selected && <Check aria-hidden="true"/>}
         </button></th>
         {showBid && <td>{money(row.bid)}</td>}{showAsk && <td>{money(row.ask)}</td>}<td>{money(row.last_price)}</td>
@@ -133,7 +111,7 @@ function QuoteTable({ chain, selected, onSelect }: {
           ? <span title="Estimated IV at last trade">{ivText(row.trade_iv_estimate)} <abbr aria-label="estimated at last trade">trade est.</abbr></span> : "—"}</td>
       </tr>)}</tbody>
     </table>
-  </div></>;
+  </div>;
 }
 
 function parseCost(text: string) {
@@ -221,9 +199,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
 
   const loadedTicker = data?.rows.length ? data.ticker : null;
   useEffect(() => {
-    if (loadedTicker) {
-      try { localStorage.setItem(tickerKey, loadedTicker); } catch { /* Storage is optional. */ }
-    }
+    if (loadedTicker) saveLocal(tickerKey, loadedTicker);
   }, [loadedTicker]);
 
   useEffect(() => {
@@ -300,7 +276,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
       : undefined;
   const historical = observation?.kind === "last trade";
   const indicativePrice = hasQuote && fillChoice === "mid" ? midpoint : observation?.premium;
-  const fill = positive(strike) && positive(indicativePrice) && (covered || indicativePrice <= strike) && chain?.dte != null
+  const fill = positive(strike) && positive(indicativePrice) && (covered || indicativePrice <= strike)
     ? indicativePrice : null;
   const cost = covered ? parseCost(customCost ?? spot?.toFixed(2) ?? "") : strike;
   const position = positive(strike) && fill !== null && positive(cost) ? expirationPosition(strike, fill, cost) : null;
@@ -323,10 +299,12 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     setFillChoice("bid");
   }
   function savePin(next: Pin | null) {
-    try {
-      if (next) localStorage.setItem(pinKey(ticker, side), JSON.stringify(next)); else localStorage.removeItem(pinKey(ticker, side));
-      setPin(next); setPinWarning("");
-    } catch { setPinWarning("This browser could not save the pinned contract."); }
+    if (!saveLocal(pinKey(ticker, side), next)) {
+      setPinWarning("This browser could not save the pinned contract.");
+      return;
+    }
+    setPin(next);
+    setPinWarning("");
   }
 
   const pinIsActive = !!pin && pin.symbol === contract?.symbol;
@@ -365,10 +343,6 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
       <div className="pm-title">
         <h1>Options</h1>
         <TickerSearch ticker={ticker} onSelect={onSelect}/>
-        <div className="pm-strategies" role="group" aria-label="Strategy">
-          <button type="button" aria-pressed={!covered} onClick={() => onStrategy("put")}>Cash-secured put</button>
-          <button type="button" aria-pressed={covered} onClick={() => onStrategy("call")}>Covered call</button>
-        </div>
       </div>
       <div className="pm-market">
         <div><span><a href={chart} target="_blank" rel="noreferrer" aria-label={"View " + ticker + " on TradingView"}>{ticker} share price<ArrowUpRight size={12} aria-hidden="true"/></a></span><strong>{money(data?.spot)}</strong></div>
@@ -377,6 +351,10 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     </header>
     <div className="pm-workspace">
       <section className="panel pm-chain" aria-label={"Choose a " + ticker + " " + side}>
+        <div className="pm-strategies" role="group" aria-label="Strategy">
+          <button type="button" aria-pressed={!covered} onClick={() => onStrategy("put")}>Cash-secured put</button>
+          <button type="button" aria-pressed={covered} onClick={() => onStrategy("call")}>Covered call</button>
+        </div>
         <div className="pm-chain-head">
           <Dropdown label="Expiration" value={displayedExpiry} options={expiryOptions} onChange={selectExpiry}/>
           <button className="pm-secondary" type="button" disabled={loading} onClick={refresh}><RefreshCw aria-hidden="true"/>Refresh</button>
@@ -390,6 +368,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
         <a className="pm-chain-source" href={cboeChain} target="_blank" rel="noreferrer">
           View Cboe chain<ArrowUpRight size={12} aria-hidden="true"/>
         </a>
+        {chain?.quote_issue && chain.rows.length > 0 && !chain.rows.some(twoSided) &&
+          <p className="pm-error" role="status">{chain.quote_issue}</p>}
         {pin && <div className="pm-saved" aria-label="Pinned contract"><div><strong>Pinned {ticker} {strikePrice(pin.strike)} {side} · {formatDate(pin.expiry)}</strong>
           {baseline && <span>Pinned {baseline.kind} {money(baseline.premium)} / share{positive(baseline.iv) ? " · " + (baseline.kind === "last trade" ? "est. IV " : "IV ") + ivText(baseline.iv) : ""}{baseline.session ? " · " + formatDate(baseline.session) + " close" : ""}</span>}
           {premiumChange !== null && <span className="pm-pin-change">Premium change {signed(premiumChange)} / contract</span>}
@@ -398,8 +378,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           <button type="button" className="pm-link" onClick={() => savePin(null)}>Remove</button></div>}
         {pinWarning && <p className="pm-error" role="status">{pinWarning}</p>}
       </section>
-      <section className="panel pm-analysis" aria-label="Contract analysis">
-        <div className="pm-contract">
+      <section className="pm-analysis" aria-label="Contract analysis">
+        <div className="panel">
           <div className="pm-contract-head">
             <div>
               <h2>{positive(strike) ? ticker + " " + strikePrice(strike) + " " + side : "Select a contract"}</h2>

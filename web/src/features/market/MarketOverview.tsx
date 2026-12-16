@@ -1,10 +1,10 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import {
   Boxes, Cpu, Factory, Fuel, HeartPulse, House, Landmark, RadioTower, ShoppingBag,
   ShoppingBasket, Zap, type LucideIcon,
 } from "lucide-react";
 import { changeLabel, level, type Sector } from "../../lib/market";
-import { openingIndicator } from "../../lib/marketPreview";
+import { openingIndicator } from "../../lib/historyStore";
 import { tradingViewChart } from "../../lib/tradingView";
 import { signedPct, todayEastern } from "../../lib/format";
 import { drawdownSeries } from "../../charts/drawdown";
@@ -72,35 +72,45 @@ type Props = MarketPageProps & {
 
 export default function MarketOverview({data, revision, onSignals, cryptoOpen = false, onCryptoChange, ...status}: Props) {
   const {loading} = status;
+  const dashboard = useRef<HTMLDivElement>(null);
   const [marketFocus, setMarketFocus] = useState<string>(openingIndicator);
   const focus = cryptoOpen ? "" : marketFocus;
   function selectMarket(id: string) {
     if (cryptoOpen) onCryptoChange(false);
     setMarketFocus(id);
+    // On narrow screens the selector sits below the chart.
+    requestAnimationFrame(() => {
+      const chart = dashboard.current?.querySelector(".market-history");
+      if (!chart) return;
+      const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      if (chart.getBoundingClientRect().top < top) chart.scrollIntoView({ block: "start" });
+    });
   }
   const today = todayEastern();
   const { indicators, spy, qqq, spx, marketDate } = useMemo(() => {
     const indicators = new Map(data?.indicators.map(series => [series.id, series]));
-    const spy = indicators.get("spy");
-    const qqq = indicators.get("qqq");
-    const spx = drawdownSeries(indicators.get("spx"))?.history.at(-1);
-    const marketDate = [spy?.as_of ?? "", qqq?.as_of ?? "", spx?.date ?? ""].sort()[2];
+    function drawdown(id: string) {
+      const priorHigh = data?.prior_highs?.[id];
+      // Older cached summaries contain only recent closes, with no earlier peak.
+      if (data?.partial_history?.includes(id) && !priorHigh) return;
+      return drawdownSeries(indicators.get(id), priorHigh);
+    }
+    const spx = drawdown("spx")?.history.at(-1);
+    const marketDate = ["spy", "qqq", "spx"].map(id => indicators.get(id)?.as_of ?? "").sort()[2];
     // A hosted snapshot can outlive the sentiment feed's seven-day fallback.
     const day = indicators.get("fear_greed")?.as_of;
     if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
       indicators.delete("fear_greed");
     }
-    return { indicators, spy: drawdownSeries(spy), qqq: drawdownSeries(qqq), spx, marketDate };
+    return { indicators, spy: drawdown("spy"), qqq: drawdown("qqq"), spx, marketDate };
   }, [data, today]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
   const sourceId = focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
-  return <MarketPage title="Market overview" {...status}>
-    <div className="panel market-columns">
+  return <MarketPage title="Market overview" marketDate={marketDate} {...status}>
+    <div className="market-columns" ref={dashboard}>
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
         marketDate={marketDate} today={today}
         focus={focus} onFocusChange={selectMarket}/>
-      <DipSignals spx={spx} vix={indicators.get("vix")}
-        marketDate={marketDate} today={today} onOpen={onSignals}/>
       <CryptoPanel open={cryptoOpen} onToggle={() => onCryptoChange(!cryptoOpen)} revision={revision}/>
       <section className="market-panel market-indicators" aria-label="Market indicators">
         <div className="market-indicator-head">
@@ -123,7 +133,8 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
         })}</div>
       </section>
       {!cryptoOpen && (selected && data?.partial_history?.includes(sourceId) ?
-        <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}/> :
+        <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}
+          preview={indicators.get(sourceId)} comparison={indicators.get("spy")}/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}
           spy={focus === "margin_debt" ? indicators.get("spy") : undefined}/> :
         <section className="market-panel market-history market-wait" role="status">
@@ -133,6 +144,8 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
         <section className="market-panel market-sectors market-wait" aria-busy={loading}>
           <h2>Sector performance</h2><p>{loading ? "Loading sector returns…" : "Sector returns are unavailable."}</p>
         </section>}
+      <DipSignals spx={spx} vix={indicators.get("vix")}
+        marketDate={marketDate} today={today} onOpen={onSignals}/>
     </div>
   </MarketPage>;
 }

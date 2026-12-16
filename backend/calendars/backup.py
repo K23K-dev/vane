@@ -37,19 +37,19 @@ def supplement_bls(calendar: EconomicCalendar, now: datetime,
     local = now.astimezone(EASTERN)
     end = local.date() + CALENDAR_HORIZON
     missing = set(calendar.unavailable_releases)
-    short = set()
-    for title in RELEASE_PAGES:
+    short = {}
+    for title, source_url in RELEASE_PAGES.items():
         rows, stamp = calendar.release("BLS", title)
         upcoming = [e for e in rows if e.is_upcoming(local) and e.date <= end]
         # A short secondary feed can run out at year end. Keep any dates it
         # positively reports, including a reschedule in the current month.
-        if not upcoming and (stamp or "BLS" in calendar.unavailable_sources or title in missing):
-            short.add(title)
-        elif upcoming and (title in missing or (
-            all(e.source_url != RELEASE_PAGES[title] for e in upcoming)
+        exhausted = not upcoming and (stamp is not None or "BLS" in calendar.unavailable_sources)
+        truncated = (
+            bool(upcoming) and all(e.source_url != source_url for e in upcoming)
             and max(e.date for e in upcoming) < end - timedelta(days=35)
-        )):
-            short.add(title)
+        )
+        if title in missing or exhausted or truncated:
+            short[title] = upcoming, stamp
     if not short:
         return calendar
     backup = load_backup(now, client)
@@ -59,9 +59,7 @@ def supplement_bls(calendar: EconomicCalendar, now: datetime,
     events = list(calendar.events)
     release_stamps = calendar.release_fetched_at.copy()
     repaired = set()
-    for title in sorted(short):
-        rows, stamp = calendar.release("BLS", title)
-        rows = [e for e in rows if e.is_upcoming(local) and e.date <= end]
+    for title, (rows, stamp) in sorted(short.items()):
         extra = [e for e in backup.events if e.title == title and e.is_upcoming(local) and e.date <= end]
         if rows and stamp and stamp >= backup.fetched_at:
             last = max(e.date for e in rows)

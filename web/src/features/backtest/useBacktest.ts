@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { fetchJson } from "../../lib/api";
-import { backtest, portfolioSymbols, sharpeRatios, validateConfig, type Config, type EntryPlan, type Price, type Result } from "./simulate";
+import {
+  backtest, needsCashRates, portfolioSymbols, sharpeRatios, validateConfig,
+  type Config, type EntryPlan, type Price, type Result,
+} from "./simulate";
 import { todayEastern } from "../../lib/format";
+import { recentlyLoaded } from "../../lib/refresh";
+import { anniversary } from "../../lib/returns";
+import { readLocalJson, saveLocal } from "../../lib/storage";
 import { yahooTicker } from "../../lib/ticker";
 import { useTabCache } from "../../lib/tabCache";
 import { entryBudget } from "./entry";
@@ -36,13 +42,9 @@ export function sizeOrders(entry: EntryDraft, initial: number): EntryDraft {
 }
 
 const storageKey = hosted ? "vane.backtest.public.v1" : "vane.backtest.v1";
-export const earliest = "1900-01-01";
 
 export function yearsBefore(end: string, years: number) {
-  const date = new Date(end);
-  date.setUTCFullYear(date.getUTCFullYear() - years);
-  if (date.getUTCMonth() !== new Date(end).getUTCMonth()) date.setUTCDate(0);
-  return date.toISOString().slice(0, 10);
+  return new Date(anniversary(Date.parse(end), -years)).toISOString().slice(0, 10);
 }
 
 export function example(): Draft {
@@ -65,16 +67,20 @@ export function equalWeights(holdings: Allocation[]) {
   return holdings.map((row, i) => ({ ...row, weight: String((share + (i < extra ? 1 : 0)) / 100) }));
 }
 
+export function entryFrom(entry: EntryDraft): EntryPlan {
+  return {
+    mode: entry.mode, reservePct: Number(entry.reservePct), months: Number(entry.months),
+    tiers: entry.tiers.map(t => ({drop: Number(t.drop), amount: Number(t.amount)})),
+  };
+}
+
 function configFrom(draft: Draft): Config {
   const config = {
     start: draft.start, end: draft.end, rebalance: draft.rebalance,
     initial: Number(draft.initial), monthly: Number(draft.monthly),
     portfolios: draft.portfolios.map(p => ({
       name: p.name.trim(), holdings: p.holdings.map(h => ({symbol: yahooTicker(h.symbol), weight: Number(h.weight)})),
-      entry: p.entry && {
-        mode: p.entry.mode, reservePct: Number(p.entry.reservePct), months: Number(p.entry.months),
-        tiers: p.entry.tiers.map(t => ({drop: Number(t.drop), amount: Number(t.amount)})),
-      },
+      entry: p.entry && entryFrom(p.entry),
     })),
   };
   validateConfig(config);
@@ -84,7 +90,7 @@ function configFrom(draft: Draft): Config {
 
 function restore(): Draft {
   try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
+    const saved = readLocalJson(storageKey) as {draft?: Draft; latest?: boolean} | null;
     if (saved?.draft) {
       const {start, end, initial, monthly, rebalance, portfolios} = saved.draft;
       const draft: Draft = {start, end: saved.latest ? todayEastern() : end, initial, monthly, rebalance, portfolios};
@@ -98,7 +104,7 @@ function restore(): Draft {
 type History = {symbol: string; prices: Price[]};
 
 async function loadRates(cache: ReturnType<typeof useTabCache>, signal: AbortSignal) {
-  if (cache.treasury && Date.now() - cache.treasury.received < 3_600_000) return cache.treasury.rates;
+  if (cache.treasury && recentlyLoaded(cache.treasury.received, 3_600_000)) return cache.treasury.rates;
   try {
     const {rates} = await fetchJson<{rates: Price[]}>("/api/backtest/rates/treasury", signal);
     if (!Array.isArray(rates) || !rates.length) throw new Error("Missing Treasury history");
@@ -144,7 +150,7 @@ async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string
         continue;
       }
       const saved = cache.get(symbol);
-      if (saved && Date.now() - saved.at < 60_000) {
+      if (saved && recentlyLoaded(saved.at)) {
         histories[symbol] = saved.prices;
         continue;
       }
@@ -174,7 +180,6 @@ export function useBacktest() {
     for (const [symbol, rows] of added) cache.importedPrices.set(symbol, rows);
     setImports(new Map(cache.importedPrices));
     setError("");
-    setDraft(previous => ({...previous}));
   }
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);
 
@@ -185,16 +190,16 @@ export function useBacktest() {
     async function execute(next: Draft) {
       try {
         const config = configFrom(next);
-        const cash = config.portfolios.some(({entry}) => entry && (entry.mode !== "lump" || entry.reservePct > 0));
         const [histories, rates] = await Promise.all([
-          loadPrices(config, signal, prices, imports), cash ? loadRates(cache, signal) : undefined,
+          loadPrices(config, signal, prices, imports),
+          needsCashRates(config) ? loadRates(cache, signal) : undefined,
         ]);
         if (signal.aborted) return;
         const result = backtest(config, histories, rates);
         setRun({draft: next, result, rates});
-        if (!portfolioSymbols(config).some(symbol => imports.has(symbol))) try {
-          localStorage.setItem(storageKey, JSON.stringify({draft: next, latest: next.end === todayEastern()}));
-        } catch { /* Preferences are optional. */ }
+        if (!portfolioSymbols(config).some(symbol => imports.has(symbol))) {
+          saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});
+        }
       } catch (cause) {
         if (signal.aborted) return;
         setError(cause instanceof Error ? cause.message : "Could not run this backtest.");

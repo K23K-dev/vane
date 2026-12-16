@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check } from "lucide-react";
+import { ArrowUpRight, Check, CircleDashed, Minus } from "lucide-react";
 import type { DrawdownPoint } from "../../charts/drawdown";
 import { validDate } from "../../lib/format";
 import type { Indicator } from "../../lib/market";
@@ -18,7 +18,7 @@ type Props = {
   onOpen?: () => void;
 };
 
-// Distances are moves from the latest close to the cutoff at the current 52-week high.
+// Each cutoff is a percentage below the all-time closing high.
 // Matching uses unrounded values and the same strict comparisons as the historical study.
 function remaining(preset:Preset, spx:DrawdownPoint, vix:number | null) {
   const moves:string[] = [];
@@ -71,11 +71,15 @@ export default function DipSignals({spx, vix, today, marketDate, onOpen}:Props) 
     {signals.map(({preset, moves, missing, active}) =>
       <button type="button" key={preset.value} className="dip-preset" disabled={!onOpen}
         data-state={active ? "active" : missing ? "missing" : "waiting"} onClick={() => open(preset)}>
-        <span className="dip-name">{preset.label}<ArrowUpRight size={13} aria-hidden="true"/></span>
+        <span className="dip-icon" aria-hidden="true">
+          {active ? <Check/> : missing ? <Minus/> : <CircleDashed/>}
+        </span>
+        <span className="dip-name">{preset.label}</span>
         <span className="dip-status">
-          {active ? <><Check size={14} aria-hidden="true"/>Triggered</> :
+          {active ? "Triggered" :
             <>{!missing && <span>Needs </span>}{moves.join(" · ")}</>}
         </span>
+        <ArrowUpRight size={16} aria-hidden="true"/>
         <span className="sr-only">Open in Signals</span>
       </button>
     )}

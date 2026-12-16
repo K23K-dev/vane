@@ -1,10 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
-import MarketHistory, { valuationRanks, volatilityRanks } from "../../charts/MarketHistory";
+import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
 
-afterEach(() => { cleanup(); localStorage.removeItem("disclosed.market-chart.v1"); vi.useRealTimers(); });
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("disclosed.market-chart.v1");
+  localStorage.removeItem("vane.equity-overlays.v1");
+  vi.useRealTimers();
+});
 
 const marketProps = { loading: false, error: "", onRefresh: () => {}, onCryptoChange: () => {} };
 const indicators = [
@@ -140,7 +145,6 @@ it("dates a lagging sentiment score and hides expired scores without disabling p
   const view = render(<MarketOverview {...props}/>);
   const button = screen.getByRole("button", { name: /CNN Fear & Greed/ });
   expect(button).toHaveTextContent("As of Dec 11");
-  expect(screen.getByRole("button", {name: /SPY drawdown/})).toBeDisabled();
   vi.setSystemTime(new Date("2026-12-19T21:30:00Z"));
   view.rerender(<MarketOverview {...props}/>);
   expect(button).toBeDisabled();
@@ -148,9 +152,26 @@ it("dates a lagging sentiment score and hides expired scores without disabling p
   expect(screen.getByRole("button", { name: "View S&P 500 history" })).toBeEnabled();
 });
 
+it("waits for earlier records before showing drawdowns and triggering dips on a partial overview", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-11T21:30:00Z"));
+  const qqq = {...series([{date: "2026-12-11", value: 90}]), id: "qqq"};
+  const spx = {...qqq, id: "spx", unit: "index" as const};
+  const data = {...marketData(qqq, spx), partial_history: ["qqq", "spx"]};
+  const view = render(<MarketOverview {...marketProps} data={data}/>);
+  const tile = screen.getByRole("button", {name: /QQQ drawdown/});
+  const dips = screen.getByRole("region", {name: "SPX dip signals"});
+  expect(tile).toBeDisabled();
+  expect(dips).toHaveTextContent("Unavailable");
+  const prior_highs = {qqq: {date: "2024-01-02", value: 120}, spx: {date: "2024-01-02", value: 105}};
+  view.rerender(<MarketOverview {...marketProps} data={{...data, prior_highs}}/>);
+  expect(tile).toHaveTextContent("-25.00%ATH $120.00");
+  expect(dips).toHaveTextContent("Regular add");
+});
+
 it("opens independent drawdowns with the peak, high date and close for the selected day across chart periods", () => {
   const history = weekdayHistory("2023-01-03", "2026-12-11");
-  history.at(-3)!.value = 250;
+  history[0].value = 250;
   history.at(-2)!.value = 225;
   history.at(-1)!.value = 200;
   const spy = series(history);
@@ -163,14 +184,14 @@ it("opens independent drawdowns with the peak, high date and close for the selec
   const panel = within(screen.getByRole("region", {name: "SPY drawdown history"}));
   fireEvent.click(panel.getByRole("button", {name: "1Y"}));
   const details = panel.getByLabelText("Drawdown details");
-  expect(details).toHaveTextContent("Close$200.0052-week high$250.00High dateDec 9, 2026");
+  expect(details).toHaveTextContent("Close$200.00All-time high$250.00High dateJan 3, 2023");
   fireEvent.keyDown(panel.getByRole("img"), {key: "ArrowLeft"});
   expect(panel.getByText("-10.00%")).toBeVisible();
   expect(details).toHaveTextContent("Close$225.00");
   const other = screen.getByRole("button", {name: /QQQ drawdown/});
   expect(other).toHaveTextContent("0.00%");
   fireEvent.click(other);
-  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("52-week high$255.00High dateDec 11, 2026");
+  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$255.00High dateDec 11, 2026");
   expect(button).toHaveAttribute("aria-pressed", "false");
 });
 
@@ -207,6 +228,53 @@ it("shows real monthly OHLC by default and switches to daily candles with pointe
   expect(screen.getByText("Nov 11, 2026")).toBeVisible();
   fireEvent(chart, new MouseEvent("pointerdown", {clientX: 520, bubbles: true}));
   expect(screen.getByText("Dec 11, 2026")).toBeVisible();
+});
+
+it("keeps SPY daily EMAs aligned with the selected close across candle intervals and area charts", () => {
+  // A flat history followed by two $151 closes makes the daily EMA steps explicit.
+  const history = weekdayHistory("2020-01-01", "2026-12-11").map(({date}) => ({
+    date, open: 100, low: 99, high: 152, value: date >= "2026-12-10" ? 151 : 100,
+  }));
+  render(<MarketHistory indicator={series(history)}/>);
+  const short = screen.getByRole("button", {name: "50-day exponential moving average", pressed: true});
+  const long = screen.getByRole("button", {name: "200-day exponential moving average", pressed: true});
+  const chart = screen.getByRole("img", {name: /Monthly candlesticks/});
+  function checkAverages(fifty: string, twoHundred: string) {
+    expect(chart.querySelectorAll("path[data-average]")).toHaveLength(2);
+    expect(short).toHaveTextContent(fifty);
+    expect(long).toHaveTextContent(twoHundred);
+  }
+  checkAverages("$103.92", "$101.01");
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  checkAverages("$100.00", "$100.00");
+  fireEvent.click(screen.getByRole("button", {name: "1Y"}));
+  expect(chart).toHaveAccessibleName(/Weekly candlesticks/);
+  checkAverages("$103.92", "$101.01");
+  fireEvent.click(screen.getByRole("button", {name: "1M"}));
+  expect(chart).toHaveAccessibleName(/Daily candlesticks/);
+  checkAverages("$103.92", "$101.01");
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  checkAverages("$102.00", "$100.51");
+  fireEvent.click(screen.getByRole("button", {name: "Area chart"}));
+  fireEvent.keyDown(chart, {key: "ArrowLeft"});
+  checkAverages("$102.00", "$100.51");
+});
+
+it("shares independent EMA settings across SPY and QQQ prices and omits them on drawdowns", () => {
+  const history = weekdayHistory("2024-01-02", "2026-12-11");
+  const qqq = {...series(history, "qqq"), unit: "usd" as const};
+  render(<MarketOverview {...marketProps} data={marketData(series(history), qqq)}/>);
+  const ema = (days: number) => screen.getByRole("button", {name: days + "-day exponential moving average"});
+  fireEvent.click(ema(50));
+  fireEvent.click(screen.getByRole("button", {name: "View Nasdaq-100 history"}));
+  expect(ema(50)).toHaveAttribute("aria-pressed", "false");
+  expect(ema(200)).toHaveAttribute("aria-pressed", "true");
+  const chart = screen.getByRole("img");
+  expect(chart.querySelector('path[data-average="50"]')).toBeNull();
+  expect(chart.querySelector('path[data-average="200"]')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", {name: /QQQ drawdown/}));
+  expect(screen.queryByRole("button", {name: /exponential moving average/})).toBeNull();
+  expect(screen.getByRole("img").querySelector("path[data-average]")).toBeNull();
 });
 
 it("remembers the chart style and keeps all daily closes accessible in the area view", () => {
@@ -315,9 +383,9 @@ it("ranks the selected valuation against only prior months and omits incomplete 
     value: i < 240 ? 10 : 30,
   }));
   history[360].value = 20;
-  expect(valuationRanks(history, history[360]).map(v => v.rank)).toEqual([0, 67, 67]);
-  expect(valuationRanks(history, history[240]).map(v => v.rank)).toEqual([100, null, 100]);
-  expect(valuationRanks(history, history[0]).map(v => v.rank)).toEqual([null, null, null]);
+  expect(historicalRanks(history, history[360], "valuation").map(v => v.rank)).toEqual([0, 67, 67]);
+  expect(historicalRanks(history, history[240], "valuation").map(v => v.rank)).toEqual([100, null, 100]);
+  expect(historicalRanks(history, history[0], "valuation").map(v => v.rank)).toEqual([null, null, null]);
 });
 
 it("counts ties in the volatility denominator and excludes the selected day and all later closes", () => {
@@ -326,17 +394,17 @@ it("counts ties in the volatility denominator and excludes the selected day and 
     {date: "2026-12-09", value: 20}, {date: "2026-12-10", value: 8},
     {date: "2026-12-10", value: 20}, {date: "2026-12-11", value: 10},
   ];
-  expect(volatilityRanks(history, history[4]).map(item => item.rank)).toEqual([null, null, 33]);
-  expect(volatilityRanks(history, history[0]).map(item => item.rank)).toEqual([null, null, null]);
+  expect(historicalRanks(history, history[4], "volatility").map(item => item.rank)).toEqual([null, null, 33]);
+  expect(historicalRanks(history, history[0], "volatility").map(item => item.rank)).toEqual([null, null, null]);
 });
 
 it("allows a weekend anniversary but omits incomplete or sparse volatility windows", () => {
   const history = weekdayHistory("2021-12-13", "2026-12-11");
   const current = history[history.length - 1];
-  expect(volatilityRanks(history, current).map(item => item.rank)).toEqual([100, 100, 100]);
-  expect(volatilityRanks(history.slice(10), current).map(item => item.rank)).toEqual([100, null, 100]);
+  expect(historicalRanks(history, current, "volatility").map(item => item.rank)).toEqual([100, 100, 100]);
+  expect(historicalRanks(history.slice(10), current, "volatility").map(item => item.rank)).toEqual([100, null, 100]);
   const sparse = history.filter((_, i) => i % 5 === 0);
-  expect(volatilityRanks(sparse, current).map(item => item.rank)).toEqual([null, null, 100]);
+  expect(historicalRanks(sparse, current, "volatility").map(item => item.rank)).toEqual([null, null, 100]);
 });
 
 it.each(["vix", "vxn"])("updates %s percentiles using history outside the visible range", id => {

@@ -70,6 +70,14 @@ class EarningsCalendar(BaseModel):
     events: list[EarningsEvent] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
+    def visible(self, now: datetime, *, refreshing: bool = False) -> EarningsCalendar:
+        local = now.astimezone(EASTERN)
+        today = local.date()
+        opened = local.time() >= time(9, 30)
+        events = [event for event in self.events if event.date >= today
+                  and not (opened and event.date == today and event.session == "Before open")]
+        return self.model_copy(update={"events": events, "refreshing": refreshing})
+
 
 def _number(value: object) -> float | None:
     if not isinstance(value, (float, int)) or isinstance(value, bool):
@@ -283,15 +291,6 @@ def _enrich(client: httpx.Client, events: list[EarningsEvent]) -> None:
             event.expected_eps = future.result()
 
 
-def _visible(calendar: EarningsCalendar, now: datetime, *, refreshing: bool = False) -> EarningsCalendar:
-    local = now.astimezone(EASTERN)
-    today = local.date()
-    opened = local.time() >= time(9, 30)
-    events = [event for event in calendar.events if event.date >= today
-              and not (opened and event.date == today and event.session == "Before open")]
-    return calendar.model_copy(update={"events": events, "refreshing": refreshing})
-
-
 class EarningsService:
     def __init__(self, cache: DiskCache) -> None:
         self.cache = cache
@@ -392,18 +391,18 @@ class EarningsService:
         with self.lock:
             saved = self._cached(now)
             if self._fresh(saved, now):
-                return _visible(saved, now)
+                return saved.visible(now)
             saved = saved or self._cached(now, PREVIOUS_CACHE_KEY) or self._cached(now, "earningsnxt-yahoo-30-days-v1")
             if saved and saved.end_date < today:
                 saved = None
             if self._pending is None or self._pending.done():
                 if self.retry_after and now < self.retry_after:
-                    return _visible(self._fallback(saved, now, self.last_failure), now)
+                    return self._fallback(saved, now, self.last_failure).visible(now)
                 self._pending = self._pool.submit(self._refresh, client, now, saved)
             pending = self._pending
             if saved and not wait:
-                return _visible(saved, now, refreshing=True)
-        return _visible(pending.result(), now)
+                return saved.visible(now, refreshing=True)
+        return pending.result().visible(now)
 
 
 @lru_cache(maxsize=1)

@@ -1,14 +1,14 @@
-name: Refresh public data
+name: Refresh calendar
 
 on:
   schedule:
-    - cron: "23 10 * * 6" # Saturday morning, after Friday's filings
+    - cron: "23 10 * * 6"
   workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: sec-snapshot
+  group: calendar-backup
   cancel-in-progress: false
 
 jobs:
@@ -28,20 +28,15 @@ jobs:
           enable-cache: true
           cache-suffix: hosted
       - run: uv sync --locked
-      - name: Build and validate the public 10-K data
-        env:
-          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
-        run: |
-          mkdir "$RUNNER_TEMP/screen"
-          .venv/bin/python -m scripts.build_public_fundamentals \
-            --refresh web/public/data/sec-fundamentals.json \
-            --output "$RUNNER_TEMP/screen/sec-fundamentals.json"
       - name: Back up official CPI, jobs and PPI dates
-        run: .venv/bin/python -m scripts.build_bls_calendar --output "$RUNNER_TEMP/screen/bls-calendar.json"
-      - name: Package only the public datasets
+        run: |
+          mkdir "$RUNNER_TEMP/calendar"
+          .venv/bin/python -m scripts.build_bls_calendar --output "$RUNNER_TEMP/calendar/bls-calendar.json"
+          test -s "$RUNNER_TEMP/calendar/bls-calendar.json"
+      - name: Package the verified calendar
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: ${{ runner.temp }}/screen
+          path: ${{ runner.temp }}/calendar
           retention-days: 1
 
   publish:
@@ -53,7 +48,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}sec-fundamentals.json
+      url: ${{ steps.deploy.outputs.page_url }}bls-calendar.json
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,9 +1,30 @@
 import { expect, it } from "vitest";
-import { halvingCycle, simpleMovingAverage } from "../../charts/bitcoinSeries";
+import { exponentialMovingAverage, halvingCycle, simpleMovingAverage } from "../../charts/overlaySeries";
 
 const prices = (values: number[]) => values.map((value, i) => ({
   date: new Date(Date.UTC(2024, 1, 28 + i)).toISOString().slice(0, 10), value, open: 99,
 }));
+
+it("seeds the EMA from trading closes and applies the exponential weight across weekends", () => {
+  // Wednesday through Monday, then Tuesday. With three sessions the weight is 1/2.
+  const sessions = prices([3, 6, 12, 0, 0, 17, 30]).filter(p => p.value);
+  expect(exponentialMovingAverage(sessions, 3)).toEqual([null, null, 7, 12, 21]);
+});
+
+it.each([50, 200])("warms up the %i-day EMA and only uses closes known on that date", days => {
+  const points = prices([...Array(days).fill(100), 151, 4]);
+  const values = exponentialMovingAverage(points, days);
+  expect(values.slice(0, days - 1)).toEqual(Array(days - 1).fill(null));
+  expect(values[days - 1]).toBe(100);
+  expect(values[days]).toBeCloseTo(100 + 102 / (days + 1), 10);
+});
+
+it("restarts the EMA after invalid prices or an extended gap", () => {
+  const points = prices([2, 4, NaN, 8, 10, 12, 14]);
+  points[5].date = "2024-04-01";
+  points[6].date = "2024-04-02";
+  expect(exponentialMovingAverage(points, 2)).toEqual([null, 3, null, null, 9, null, 13]);
+});
 
 it("averages trailing daily closes including leap day, without looking ahead", () => {
   const points = prices([3, 6, 12, 18, 900]);
