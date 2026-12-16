@@ -111,7 +111,7 @@ function Episodes({rows, rules, period, selected, select, excluded, missing}: {
   </section>;
 }
 
-export default function ConditionResults({result,rules,archiveFailed}: {result:ConditionsResult; rules:Rule[]; archiveFailed?:boolean}) {
+export default function ConditionResults({result,rules,archiveNotice}: {result:ConditionsResult; rules:Rule[]; archiveNotice?:string}) {
   const [period, setPeriod] = useState<Horizon>(12);
   const [showAll, setShowAll] = useState(false);
   const [date, setDate] = useState<string>();
@@ -145,7 +145,7 @@ export default function ConditionResults({result,rules,archiveFailed}: {result:C
       </div>
       <EpisodeChart prices={result.prices} rows={rows} period={period} label={periods[period]}
         selected={selected} select={select}>
-        {archiveFailed && <span role="status">VXO unavailable · VIX only</span>}
+        {archiveNotice && <span role="status">{archiveNotice}</span>}
         <div className="hc-visibility">
           {(!showAll || !canToggle) && <span>{count(included)} included</span>}
           {canToggle && <button type="button" aria-pressed={showAll}

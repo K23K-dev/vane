@@ -8,7 +8,8 @@ from pathlib import Path
 import httpx
 
 from backend.cache import atomic_write
-from backend.calendar_api import (
+from backend.calendars.backup import load_backup
+from backend.calendars.economic import (
     EASTERN,
     RELEASE_PAGES,
     CalendarEvent,
@@ -16,7 +17,6 @@ from backend.calendar_api import (
     _bls_page,
     validate_bls_schedule,
 )
-from backend.calendar_backup import load_backup
 from backend.feed_http import calendar_client
 
 log = logging.getLogger(__name__)

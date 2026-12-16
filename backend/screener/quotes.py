@@ -13,8 +13,8 @@ from bs4 import BeautifulSoup, SoupStrainer
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
-from backend.calendar_api import EASTERN
-from backend.earnings_api import NASDAQ100, SP500, _eastern_stamp, _fetch_quotes, _number, listing_exchange
+from backend.calendars.earnings import NASDAQ100, SP500, _eastern_stamp, _fetch_quotes, _number, listing_exchange
+from backend.calendars.economic import EASTERN
 from backend.feed_http import market_client
 
 CBOE_DIRECTORY = "https://www.cboe.com/us/options/symboldir/equity_index_options/?download=csv"

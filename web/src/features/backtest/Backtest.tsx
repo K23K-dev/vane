@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Copy, Equal, Layers3, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
-import { formatDate, todayEastern } from "../../lib/format";
-import PriceImport from "./PriceImport";
+import { todayEastern } from "../../lib/format";
+import PriceImport from "./components/PriceImport";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
 import { earliest, equalWeights, example, useBacktest, yearsBefore, type Allocation, type Basket, type Draft } from "./useBacktest";
-import BacktestPerformance from "./BacktestPerformance";
-import EntryEditor from "./EntryEditor";
-import EntryActivity from "./EntryActivity";
+import BacktestPerformance from "./components/BacktestPerformance";
+import EntryEditor from "./components/EntryEditor";
+import EntryActivity from "./components/EntryActivity";
 import DateField from "../../components/DateField";
 import Dropdown from "../../components/Dropdown";
-import PortfolioChart, { seriesColor } from "./PortfolioChart";
+import PortfolioChart, { seriesColor } from "./components/PortfolioChart";
 import "./Backtest.css";
 
 type Edit = { draft: Draft; change: (next: Draft) => void };
@@ -141,8 +141,6 @@ export default function Backtest() {
   const page = useRef<HTMLElement>(null);
   const reveal = useRef(false);
   const end = draft.end || todayEastern();
-  const usingArchive = hosted && draft.portfolios.some(p => p.holdings.some(h =>
-    archiveSymbols.has(h.symbol) && !imports.has(h.symbol)));
   function request(event: FormEvent) {
     event.preventDefault();
     reveal.current = true;
@@ -172,25 +170,6 @@ export default function Backtest() {
         })}
       </div>
     </header>
-    {hosted && <div className="bt-sources">
-      <span><a href="https://www.tsp.gov/fund-performance/share-price-history/" target="_blank" rel="noreferrer">TSP funds</a>
-        {run && <> · Last shared close {formatDate(run.result.dates.at(-1))}</>}
-        {" · "}<a href="https://fred.stlouisfed.org/series/DGS3MO" target="_blank" rel="noreferrer">Treasury rates</a>
-      </span>
-      <span>
-        <a href="https://www.kaggle.com/datasets/borismarjanovic/price-volume-data-for-all-us-stocks-etfs"
-          target="_blank" rel="noreferrer">Stock &amp; ETF archive</a> ends Nov 2017
-        <button type="button" disabled={busy} onClick={() => {
-          const archiveEnd = "2017-11-10";
-          if (usingArchive) {
-            submit({...draft, end: archiveEnd, start: draft.start < archiveEnd ? draft.start : yearsBefore(archiveEnd, 10)});
-          } else {
-            submit({...example(), start: yearsBefore(archiveEnd, 10), end: archiveEnd,
-              portfolios: ["SPY", "QQQ"].map(symbol => ({name:symbol, holdings:[{symbol, weight:"100"}]}))});
-          }
-        }}>{usingArchive ? "Use archive dates" : "Compare SPY & QQQ"}</button>
-      </span>
-    </div>}
     <div className="bt-workspace">
       <form className="panel bt-editor" id="bt-editor" noValidate onSubmit={request}>
         <Settings draft={draft} change={change}/>

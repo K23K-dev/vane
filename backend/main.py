@@ -11,25 +11,29 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 from starlette.responses import Response
 from starlette.types import Scope
 
 from backend import __version__
 from backend.cache import DiskCache
-from backend.calendar_api import router as calendar_router
-from backend.earnings_api import router as earnings_router
+from backend.calendars.earnings import router as earnings_router
+from backend.calendars.economic import router as calendar_router
 from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.feed_http import close_feed_clients
-from backend.market_api import router as market_router
-from backend.put_api import router as put_router
-from backend.models import (
-    ChartResponse,
-    HealthResponse,
-    SearchResponse,
-)
+from backend.market.api import router as market_router
+from backend.options.api import router as options_router
+from backend.prices.models import ChartResponse, SearchResponse
+from backend.prices.service import ChartService
 from backend.prices.yahoo import YahooPriceProvider
-from backend.service import ChartService
-from backend.settings import Settings, is_hosted, is_serverless
+from backend.settings import PROJECT_ROOT, Settings, is_hosted, is_serverless
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+    service: str = "vane-api"
+    version: str
+    time: datetime
 
 
 class DashboardFiles(StaticFiles):
@@ -80,9 +84,9 @@ def create_app(
     application.include_router(calendar_router)
     application.include_router(earnings_router)
     application.include_router(market_router)
-    application.include_router(put_router)
+    application.include_router(options_router)
     if not is_serverless():
-        from backend.backtest_api import backtest_router
+        from backend.backtest.api import backtest_router
         from backend.screener.api import screener_router
         cache = DiskCache(resolved_settings.cache_dir)
         application.include_router(backtest_router(cache))
@@ -125,7 +129,7 @@ def create_app(
     ) -> ChartResponse:
         return application.state.service.chart(ticker, range)
 
-    distribution = web_dist or Path(__file__).resolve().parents[1] / "web" / "dist"
+    distribution = web_dist or PROJECT_ROOT / "web" / "dist"
     if distribution.is_dir() and (distribution / "index.html").is_file():
         application.mount(
             "/", DashboardFiles(directory=distribution, html=True), name="web"
@@ -147,7 +151,7 @@ def _entrypoint() -> FastAPI:
     if not is_serverless():
         return create_app()
     from yfinance import set_tz_cache_location
-    from backend.vercel_api import create_hosted_app
+    from backend.hosted.api import create_hosted_app
 
     settings = Settings.from_env()
     set_tz_cache_location(str(settings.cache_dir / "yfinance"))

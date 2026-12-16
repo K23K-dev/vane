@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
-from backend.models import PriceBar
+from backend.prices.models import PriceBar
 
 ChartRange = Literal["1y", "3y", "5y", "max"]
 

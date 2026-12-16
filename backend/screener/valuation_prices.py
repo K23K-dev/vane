@@ -13,7 +13,7 @@ from threading import Lock
 from yfinance.exceptions import YFRateLimitError
 
 from backend.cache import DiskCache
-from backend.market import EASTERN, _yahoo_closes
+from backend.market.indicators import EASTERN, _yahoo_closes
 from backend.screener import yahoo
 
 log = logging.getLogger(__name__)

@@ -152,24 +152,28 @@ function HistoricalConditions(props: Props) {
   const cape = useObservations("cape", checked("cape"), props);
   const volatility = checked("vix");
   const vix = useObservations("vix", volatility, props);
-  // This archive is fixed across market snapshots. A failed fetch still permits a VIX-only study.
+  // VXO only extends coverage to 1986–89. Show modern matches while it loads.
   const archive = useHistory(volatility ? "vxo" : undefined, "1986-1989", props.revision);
   const vxo = archive.entry?.series.history;
   const archiveFailed = volatility && archive.failed;
   const loadingArchive = volatility && !vxo && !archive.failed;
+  const archiveNotice = loadingArchive ? "VIX only · Loading 1986–89…"
+    : archiveFailed ? "VXO unavailable · VIX only" : undefined;
   const histories = [spx, cape, vix];
+  const loading = histories.some(s => s.loading);
   const unavailable = histories.map(s => s.error).filter(Boolean);
   const invalid = filters.some(f => f.enabled && problem(f));
-  const ready = !invalid && !unavailable.length && !loadingArchive && !histories.some(s => s.loading) && !!rules.length;
-  // Keep the independent reference values visible while editing another field.
-  const result = useMemo(() => spx.points && rules.length ? analyzeConditions({
+  const ready = !invalid && !unavailable.length && !loading && !!rules.length;
+  // Skip partial runs as required feeds arrive, but keep reference ranges while editing.
+  const result = useMemo(() => !loading && spx.points && rules.length ? analyzeConditions({
     spx: spx.points, cape:cape.points, vix:vix.points, vxo,
-  }, rules, skipOverlaps) : null, [spx.points, cape.points, vix.points, vxo, rules, skipOverlaps]);
+  }, rules, skipOverlaps) : null, [loading, spx.points, cape.points, vix.points, vxo, rules, skipOverlaps]);
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
       : spx.error ? "SPX history is unavailable. Refresh to try again."
       : unavailable.length ? "History unavailable for " + unavailable.join(", ") + ". Refresh or remove the condition."
       : !ready || !result ? "Loading market history…"
+      : loadingArchive ? "Loading 1986–89 history…"
       : !result.sessions ? "No shared history for these conditions."
       : "No matches in " + result.sessions.toLocaleString("en-US") + " sessions. Try a wider threshold.";
   return <div className="hc">
@@ -194,7 +198,7 @@ function HistoricalConditions(props: Props) {
         Exclude overlapping periods
       </label>
     </section>
-    {ready && result?.matches ? <ConditionResults result={result} rules={rules} archiveFailed={archiveFailed}/>
+    {ready && result?.matches ? <ConditionResults result={result} rules={rules} archiveNotice={archiveNotice}/>
       : <section className="panel hc-empty" role="status">
           {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
         </section>}

@@ -19,12 +19,12 @@
 @keyframes refresh-turn { to { transform: rotate(360deg); } }
 .market-columns {
   display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(375px, 1fr);
-  grid-template-areas: "highlights highlights" "signals signals" "history indicators" "sectors calendar";
+  grid-template-areas: "highlights highlights" "signals signals" "history crypto" "history indicators" "sectors sectors";
+  grid-template-rows: auto auto min-content auto auto;
   gap: 1px; background: var(--line);
 }
 .market-panel { min-width: 0; background: var(--surface); }
 .market-panel h2 { margin: 0; font: 565 17px/1.3 var(--display); letter-spacing: -.023em; }
-.market-calendar { grid-area: calendar; }
 .market-up { color: var(--purchase); }
 .market-down { color: var(--sale); }
 .market-highlights {
@@ -205,6 +205,10 @@ strong.highlight-value, .highlight-value strong { font: 565 27px/1.12 var(--disp
 .market-history-foot a:hover { color: var(--accent); }
 
 .market-sectors { grid-area: sectors; padding: 16px 22px 12px; }
+@container market (min-width: 980px) {
+  .market-sector-list { columns: 2; column-gap: 44px; column-rule: 1px solid var(--line); }
+  .market-sector-row { break-inside: avoid; }
+}
 .market-panel-head { margin-bottom: 12px; flex-wrap: wrap; }
 .market-participation { display: flex; align-items: center; gap: 12px; margin-right: auto; color: var(--muted); font: 490 12px/1.4 var(--sans); }
 .market-participation span { display: inline-flex; align-items: center; gap: 5px; }
@@ -285,7 +289,10 @@ strong.highlight-value, .highlight-value strong { font: 565 27px/1.12 var(--disp
   .market-participation { gap: 7px; }
 }
 @container market (max-width: 920px) {
-  .market-columns { grid-template-areas: "highlights" "signals" "indicators" "history" "sectors" "calendar"; grid-template-columns: minmax(0,1fr); }
+  .market-columns {
+    grid-template-areas: "highlights" "signals" "indicators" "crypto" "history" "sectors";
+    grid-template-columns: minmax(0,1fr); grid-template-rows: auto;
+  }
   .market-highlight { grid-template-columns: auto 1fr; padding: 13px 14px; gap: 6px 9px; }
   .highlight-label { font-size: 12px; }
   .highlight-meta { font-size: 11px; }

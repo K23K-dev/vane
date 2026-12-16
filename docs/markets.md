@@ -18,13 +18,23 @@ Each indicator has its own publication schedule. Select a chart to see observati
 
 The overview loads first. Full chart history loads on demand. The browser can show a saved overview and SPY chart for up to 24 hours while reloading. The full API response is available at `/api/market`. A dash or gap indicates insufficient data.
 
-## Economic calendar
+## Calendar
 
-**Full schedule** covers up to six months of inflation, jobs, retail sales, GDP, PCE and FOMC releases. Times are Eastern. **Time TBD** means the publisher supplied a date without a time.
+[Calendar](http://127.0.0.1:8765/?view=calendar) groups earnings and economic releases by date. Search for a company, ticker or release, or choose **Earnings** to filter by index and **Economic** to filter by report. Mint dots mark earnings and amber dots mark releases.
+
+### Economic calendar
+
+The schedule covers up to six months of inflation, jobs, retail sales, GDP, PCE and FOMC releases. Times are Eastern. **Time TBD** means the publisher supplied a date without a time.
 
 The calendar combines [BLS](https://www.bls.gov/schedule/), [BEA](https://www.bea.gov/news/schedule), [Census Bureau](https://www.census.gov/retail/release_schedule.html), [Federal Reserve](https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm), [FRED](https://fred.stlouisfed.org/releases/calendar?rid=180) and New York Fed schedules. Weekly claims dates follow the published schedule.
 
 When a source fails, Vane retains verified future dates for that report. The hosted calendar also checks a weekly backup of the [CPI](https://www.bls.gov/schedule/news_release/cpi.htm), [employment](https://www.bls.gov/schedule/news_release/empsit.htm) and [producer price](https://www.bls.gov/schedule/news_release/ppi.htm) tables during its scheduled refresh. A [bundled copy](../data/bls-calendar.json) fills gaps in older snapshots. The API records when a backup was verified and flags backups older than eight days.
+
+### Earnings
+
+The next 30 days of reports come from [EarningsNxt](https://earningsnxt.ai/docs/api#calendar). Yahoo Finance supplies date checks, market caps and date-matched EPS estimates. Dates can change. An implied move for a different report date stays blank.
+
+Index filters use the [S&P 500](https://en.wikipedia.org/wiki/List_of_S%26P_500_companies) and [Nasdaq-100](https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies) constituent tables. Names sort by market cap within each day. [LogoAPI](https://logoapi.sh/docs) serves logos directly to the browser.
 
 ## Signals
 
@@ -40,12 +50,6 @@ Forward price returns start at the first qualifying close and end at the first c
 
 [SPX price history](https://finance.yahoo.com/quote/%5EGSPC/history/) begins January 3, 1928. [S&P Dow Jones Indices](https://www.spglobal.com/spdji/en/indices/equity/sp-500/) reconstructed prices before the index launched in March 1957. Coverage checks account for the [1933 bank holiday](https://economics.yale.edu/sites/default/files/2023-11/Signals%26Stigmas.pdf#page=14) and [1968 four-day trading weeks](https://s3.amazonaws.com/armstrongeconomics-wp/2013/07/NYSE-Closings.pdf#page=12).
 
-## Earnings
-
-The next 30 days of reports come from [EarningsNxt](https://earningsnxt.ai/docs/api#calendar). Yahoo Finance supplies date checks, market caps and date-matched EPS estimates. Dates can change. An implied move for a different report date stays blank.
-
-Index filters use the [S&P 500](https://en.wikipedia.org/wiki/List_of_S%26P_500_companies) and [Nasdaq-100](https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies) constituent tables. Names sort by market cap within each day. [LogoAPI](https://logoapi.sh/docs) serves logos directly to the browser.
-
 ## Options
 
 Each scenario covers one standard 100-share USD contract at expiration. A cash-secured put reserves enough cash to buy 100 shares at the strike. A [covered call](https://www.optionseducation.org/strategies/all-strategies/covered-call-buy-write) includes the shares and caps gains at the strike. Cost above the strike plus premium leaves no break-even price.
@@ -56,9 +60,11 @@ The browser remembers the last ticker and pinned contracts. An active tab can re
 
 ## Bitcoin
 
+Open **Crypto** in [Market overview](http://127.0.0.1:8765/?asset=btc) to see Bitcoin, both drawdowns and Crypto Fear & Greed in the main chart. Select a market indicator to switch back.
+
 [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) supplies recent BTC/USD prices. [Yahoo Finance](https://finance.yahoo.com/quote/BTC-USD/history/) fills older daily prices back to September 17, 2014. Exchange prices can differ. The 24-hour comparison uses the nearest five-minute boundary one day earlier. Trading days begin at midnight UTC, and the current candle is provisional.
 
 - Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day.
 - Drawdowns compare the selected close with the highest intraday price over 52 weeks or all available history. A gap in highs disables the affected comparison.
 - The cycle overlay starts each year on the anniversary of a [recorded halving](https://bitcoin.org/en/halving) until the next halving.
-- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while the tab is visible.
+- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while the panel is open and the page is visible.

@@ -1,7 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, Bitcoin, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Layers3, ListFilter, PanelTopClose, PanelTopOpen } from "lucide-react";
-import CryptoOverview from "./features/crypto/CryptoOverview";
-import EarningsCalendar, { type SavedEarnings } from "./features/earnings/EarningsCalendar";
+import { Activity, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Layers3, ListFilter, PanelTopClose, PanelTopOpen } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import OptionsMonitor from "./features/options/OptionsMonitor";
 import { fetchJson } from "./lib/api";
@@ -13,6 +11,7 @@ import { pollVisible } from "./lib/refresh";
 import { recentlyLoaded, TabCacheProvider } from "./lib/tabCache";
 
 const MarketSignals = lazy(() => import("./features/signals/MarketSignals"));
+const Calendar = lazy(() => import("./features/calendar/Calendar"));
 const hosted = import.meta.env.VITE_HOSTED_RESEARCH === "1";
 const StockScreener = lazy(() => import("./features/screener/StockScreener"));
 const PublicScreener = lazy(() => import("./features/screener/PublicScreener"));
@@ -24,8 +23,7 @@ const views = ([
   { id: "screener", label: "Screener", icon: ListFilter },
   { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
   { id: "options", label: "Options", icon: Layers3 },
-  { id: "earnings", label: "Earnings", icon: CalendarDays },
-  { id: "crypto", label: "Crypto", icon: Bitcoin },
+  { id: "calendar", label: "Calendar", icon: CalendarDays },
 ] as const).filter(item => research || (item.id !== "screener" && item.id !== "backtest"));
 type AppView = typeof views[number]["id"];
 
@@ -37,12 +35,21 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
   return "/?" + params;
 }
 
-function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; replace?: string } {
+const bitcoinUrl = "/?asset=btc";
+
+function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cryptoOpen?: boolean; replace?: string } {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get("view");
-  if (requested === "puts" && !params.has("ticker")) return { view: "options", replace: viewUrl("options") };
+  if (params.has("ticker")) return { view: "market", replace: "/" };
+  if (requested === "puts") return { view: "options", replace: viewUrl("options") };
+  if (requested === "crypto" || (!requested && window.location.hash === "#crypto")) {
+    return { view: "market", cryptoOpen: true, replace: bitcoinUrl };
+  }
+  if (requested === "earnings" || (!requested && window.location.hash === "#earnings")) {
+    return { view: "calendar", replace: viewUrl("calendar") };
+  }
   const view = views.find(item => item.id === requested)?.id;
-  if (params.has("ticker") || (requested && !view)) return { view: "market", replace: "/" };
+  if (requested && !view) return { view: "market", replace: "/" };
   if (view === "market" && params.get("study") === "conditions") {
     return { view: "signals", replace: viewUrl("signals") };
   }
@@ -51,10 +58,10 @@ function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; re
     return { view, side: params.get("strategy") === "covered-call" ? "call" : "put", symbol };
   }
   const hash = window.location.hash.slice(1);
-  if (!view && (hash === "earnings" || hash === "crypto" || (research && hash === "backtest"))) {
+  if (!view && (hash === "calendar" || (research && hash === "backtest"))) {
     return { view: hash, replace: viewUrl(hash) };
   }
-  return { view: view ?? "market" };
+  return { view: view ?? "market", cryptoOpen: (!view || view === "market") && params.get("asset") === "btc" };
 }
 
 function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -74,7 +81,7 @@ export default function App() {
 }
 
 function Dashboard() {
-  const [{ view, side = "put", symbol }, setPage] = useState(readLocation);
+  const [{ view, side = "put", symbol, cryptoOpen = false }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem("disclosed.compact-nav") === "true"; } catch { return false; }
   });
@@ -84,8 +91,6 @@ function Dashboard() {
   const [marketError, setMarketError] = useState("");
   const [marketBusy, setMarketBusy] = useState(false);
   const [marketRevision, setMarketRevision] = useState(0);
-  const [cryptoRevision, setCryptoRevision] = useState(0);
-  const [lastEarnings, setLastEarnings] = useState<SavedEarnings | null>(null);
   const marketActive = view === "market" || view === "signals" || view === "options";
   useEffect(() => {
     if (!marketActive) return;
@@ -124,7 +129,7 @@ function Dashboard() {
   }, []);
 
   function openView(nextView: AppView, nextSide?: OptionSide, symbol?: string) {
-    if (view === nextView && (!nextSide || side === nextSide)) return;
+    if (view === nextView && !cryptoOpen && (!nextSide || side === nextSide)) return;
     window.history.pushState({}, "", viewUrl(nextView, nextSide, symbol));
     setPage({ view: nextView, side: nextSide, symbol });
     document.documentElement.scrollTop = 0;
@@ -167,7 +172,11 @@ function Dashboard() {
         </div>
       </header>
 
-      {view === "market" && <MarketOverview {...marketProps} onSignals={() => openView("signals")}/>}
+      {view === "market" && <MarketOverview {...marketProps} onSignals={() => openView("signals")}
+        cryptoOpen={cryptoOpen} onCryptoChange={open => {
+          window.history.replaceState(window.history.state, "", open ? bitcoinUrl : "/");
+          setPage({ view: "market", cryptoOpen: open });
+        }}/>}
       {view === "signals" && (
         <Suspense fallback={<main role="status">Loading market signals…</main>}>
           <MarketSignals {...marketProps}/>
@@ -192,9 +201,10 @@ function Dashboard() {
           vxn={vxn?.as_of ? vxn.value : null} vix={vix?.as_of ? vix.value : null} />
       )}
 
-      {view === "earnings" && <EarningsCalendar saved={lastEarnings} onUpdate={setLastEarnings} />}
-      {view === "crypto" && (
-        <CryptoOverview revision={cryptoRevision} onRefresh={() => setCryptoRevision(value => value + 1)} />
+      {view === "calendar" && (
+        <Suspense fallback={<main role="status">Loading calendar…</main>}>
+          <Calendar/>
+        </Suspense>
       )}
     </div>
   );

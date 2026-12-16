@@ -8,8 +8,8 @@ import yfinance as yf
 
 from backend.cache import DiskCache
 from backend.errors import UpstreamDataError
-from backend.models import PriceBar
 from backend.prices.base import ChartRange, PriceHistoryResult
+from backend.prices.models import PriceBar
 
 
 class YahooPriceProvider:

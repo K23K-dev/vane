@@ -12,9 +12,11 @@ In another terminal, run `npm --prefix web run dev` and open the URL Vite prints
 
 | Path | Contents |
 | --- | --- |
-| [backend/](../backend/) | FastAPI entry point in `main.py`, data feeds, local screener and refresh jobs |
-| [web/src/](../web/src/) | React tabs in `features/`, shared controls, charts and request helpers |
-| [tests/](../tests/) | Python tests. Vitest tests live beside the frontend code. |
+| [backend/](../backend/) | FastAPI starts in `main.py`. Feature folders contain their routes and data feeds. |
+| [backend/hosted/](../backend/hosted/) | Vercel routes and cloud snapshots |
+| [web/src/features/](../web/src/features/) | One folder per dashboard tab |
+| [web/src/](../web/src/) | App navigation, shared `charts/`, `components/` and `lib/` |
+| [tests/](../tests/) and [web/src/test/](../web/src/test/) | Python and React tests grouped by feature |
 | [scripts/](../scripts/) | Data builds, Windows scheduling and historical replay |
 | [web/public/data/](../web/public/data/) | Bundled SEC sample and historical stock and ETF prices |
 | [data/](../data/) | Bundled fund prices, Treasury yields, BLS dates and local cache |

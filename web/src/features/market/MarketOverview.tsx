@@ -13,7 +13,7 @@ import MarketHighlights from "./MarketHighlights";
 import DipSignals from "./DipSignals";
 import MarketHistory, { Sparkline } from "../../charts/MarketHistory";
 import { debtAmount } from "../../charts/MarginDebt";
-import MarketCalendar from "./MarketCalendar";
+import CryptoPanel from "./CryptoPanel";
 import MarketPage, { type MarketPageProps } from "./MarketPage";
 
 const metrics = [
@@ -48,7 +48,7 @@ function SectorTable({ sectors }: { sectors: Sector[] }) {
           <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
       </div>
     </div>
-    {sorted.map(s => {
+    <div className="market-sector-list">{sorted.map(s => {
       const v = s[period];
       const chart = tradingViewChart(s.ticker);
       const Icon = sectorsByTicker[s.ticker];
@@ -60,13 +60,24 @@ function SectorTable({ sectors }: { sectors: Sector[] }) {
         </i>
         <b className={v ? (v < 0 ? "market-down" : "market-up") : undefined}>{signedPct(v)}</b>
       </div>;
-    })}
+    })}</div>
   </section>;
 }
 
-export default function MarketOverview({data, revision, onSignals, ...status}: MarketPageProps & {onSignals?: () => void}) {
+type Props = MarketPageProps & {
+  onSignals?: () => void;
+  cryptoOpen?: boolean;
+  onCryptoChange: (open: boolean) => void;
+};
+
+export default function MarketOverview({data, revision, onSignals, cryptoOpen = false, onCryptoChange, ...status}: Props) {
   const {loading} = status;
-  const [focus, setFocus] = useState<string>(openingIndicator);
+  const [marketFocus, setMarketFocus] = useState<string>(openingIndicator);
+  const focus = cryptoOpen ? "" : marketFocus;
+  function selectMarket(id: string) {
+    if (cryptoOpen) onCryptoChange(false);
+    setMarketFocus(id);
+  }
   const today = todayEastern();
   const { indicators, spy, qqq, spx, marketDate } = useMemo(() => {
     const indicators = new Map(data?.indicators.map(series => [series.id, series]));
@@ -87,9 +98,10 @@ export default function MarketOverview({data, revision, onSignals, ...status}: M
     <div className="panel market-columns">
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
         marketDate={marketDate} today={today}
-        focus={focus} onFocusChange={setFocus}/>
+        focus={focus} onFocusChange={selectMarket}/>
       <DipSignals spx={spx} vix={indicators.get("vix")}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
+      <CryptoPanel open={cryptoOpen} onToggle={() => onCryptoChange(!cryptoOpen)} revision={revision}/>
       <section className="market-panel market-indicators" aria-label="Market indicators">
         <div className="market-indicator-head">
           <h2>Market indicators</h2><span>Value</span><span>Change</span>
@@ -102,7 +114,7 @@ export default function MarketOverview({data, revision, onSignals, ...status}: M
           return <button key={id} className="market-metric" type="button"
             aria-label={"View " + label + " history"} aria-pressed={focus === id}
             data-trend={change ? (change > 0 ? "up" : "down") : undefined}
-            onClick={() => setFocus(id)}>
+            onClick={() => selectMarket(id)}>
             <span className="market-symbol"><b>{symbol}</b><span>{subtitle}</span></span>
             <strong>{!series ? "—" : isDebt ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
             <span className="market-change">{series ? changeLabel(series) : "—"}</span>
@@ -110,18 +122,17 @@ export default function MarketOverview({data, revision, onSignals, ...status}: M
           </button>;
         })}</div>
       </section>
-      {selected && data?.partial_history?.includes(sourceId) ?
+      {!cryptoOpen && (selected && data?.partial_history?.includes(sourceId) ?
         <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}
           spy={focus === "margin_debt" ? indicators.get("spy") : undefined}/> :
         <section className="market-panel market-history market-wait" role="status">
           <h2>Indicator history</h2><p>{loading ? "Loading market history…" : "Market history is unavailable."}</p>
-        </section>}
+        </section>)}
       {data ? <SectorTable sectors={data.sectors}/> :
         <section className="market-panel market-sectors market-wait" aria-busy={loading}>
           <h2>Sector performance</h2><p>{loading ? "Loading sector returns…" : "Sector returns are unavailable."}</p>
         </section>}
-      <MarketCalendar revision={revision}/>
     </div>
   </MarketPage>;
 }

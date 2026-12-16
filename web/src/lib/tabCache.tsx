@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import { todayEastern } from "./format";
+import type { Earnings, Schedule } from "../features/calendar/useCalendar";
 import type { Indicator } from "./market";
 import type { OptionChain, OptionSide } from "../features/options/options";
 import type { Scan, ScreenState } from "../features/screener/screener";
@@ -7,8 +8,6 @@ import type { BacktestSession } from "../features/backtest/useBacktest";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
 
-export type Release = {date: string; time_et: string | null; title: string; source_url: string};
-export type Schedule = {events: Release[]; unavailable_sources?: string[]};
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
 export type CryptoPreview = { series: Indicator; high_52w: number | null; high_all: number | null };
 
@@ -24,7 +23,8 @@ class TabCache {
   screenState?: ScreenState;
   readonly crypto = new Map<string, { data: CryptoPreview; received: number; revision: number }>();
   readonly histories = new Map<string, { snapshot: string; series: Indicator }>();
-  calendar?: { data: Schedule; received: number; revision: number; day: string };
+  earnings?: { data: Earnings; day: string };
+  calendar?: { data: Schedule; received: number; day: string };
   private chains: SavedChain[] = [];
 
   chain(ticker: string, side: OptionSide, expiry: string) {

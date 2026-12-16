@@ -50,7 +50,7 @@ def main() -> None:
         # so the fund and Treasury endpoints must serve their bundled files.
         with (
             patch.object(httpx.HTTPTransport, "handle_request", side_effect=httpx.ConnectError("offline")),
-            patch("backend.backtest_api._download") as yahoo,
+            patch("backend.backtest.api._download") as yahoo,
             TestClient(app, follow_redirects=False) as client,
         ):
             check_dashboard(client)
