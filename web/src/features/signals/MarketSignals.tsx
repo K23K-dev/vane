@@ -1,8 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, RotateCcw } from "lucide-react";
 import Dropdown from "../../components/Dropdown";
+import { LoadingChart } from "../../components/Loading";
 import { useHistory } from "../../lib/useHistory";
-import type { MarketSnapshot } from "../../lib/market";
 import { useTabCache } from "../../lib/tabCache";
 import { analyzeConditions, type Metric, type Rule, type RuleContext } from "./conditions";
 import { defaultPreset, matchingPreset, presets, type Filter } from "./signalPresets";
@@ -99,22 +99,21 @@ function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Fil
   </div>;
 }
 
-type Props = {data:MarketSnapshot; revision?:number};
+type Props = Pick<MarketPageProps, "data" | "revision">;
 
 function useObservations(id: "spx" | Exclude<Metric,"drawdown">, active: boolean, {data,revision}: Props) {
-  const partial = active && data.partial_history?.includes(id);
-  const preview = data.indicators.find(s => s.id === id);
-  const {entry, failed} = useHistory(partial ? id : undefined, data.as_of, revision, preview);
+  const partial = active && data?.partial_history?.includes(id);
+  const preview = data?.indicators.find(s => s.id === id);
+  const {entry, failed} = useHistory(partial ? id : undefined, data?.as_of ?? "", revision, preview);
   if (!active) return {};
-  if (partial && !failed && entry?.snapshot !== data.as_of) return {loading:true};
+  if (!data || (partial && !failed && entry?.snapshot !== data.as_of)) return {loading:true};
   const series = partial ? !failed && entry?.series : preview;
   return series && series.history.length ? {points:series.history} : {error: id === "spx" ? "SPX" : fields[id].label};
 }
 
 export default function MarketSignals({data, revision, ...status}: MarketPageProps) {
   return <MarketPage title="Market signals" {...status}>
-    {data ? <HistoricalConditions data={data} revision={revision}/> :
-      !status.error && <p role="status">Loading market data…</p>}
+    {(data || !status.error) && <HistoricalConditions data={data} revision={revision}/>}
   </MarketPage>;
 }
 
@@ -140,7 +139,7 @@ function HistoricalConditions(props: Props) {
   const volatility = checked("vix");
   const vix = useObservations("vix", volatility, props);
   // VXO only extends coverage to 1986–89. Show modern matches while it loads.
-  const archive = useHistory(volatility ? "vxo" : undefined, "1986-1989", props.revision);
+  const archive = useHistory(props.data && volatility ? "vxo" : undefined, "1986-1989", props.revision);
   const vxo = archive.entry?.series.history;
   const archiveFailed = volatility && archive.failed;
   const loadingArchive = volatility && !vxo && !archive.failed;
@@ -169,8 +168,7 @@ function HistoricalConditions(props: Props) {
       : invalid ? "Check the highlighted thresholds."
       : spx.error ? "SPX history is unavailable. Refresh to try again."
       : unavailable.length ? "History unavailable for " + unavailable.join(", ") + ". Refresh or remove the condition."
-      : !ready || !result ? "Loading market history…"
-      : loadingArchive ? "Loading 1986–89 history…"
+      : !ready || !result || loadingArchive ? null
       : !result.sessions ? "No shared history for these conditions."
       : "No matches in " + result.sessions.toLocaleString("en-US") + " sessions. Try a wider threshold.";
   return <div className="hc">
@@ -196,8 +194,11 @@ function HistoricalConditions(props: Props) {
       </label>
     </section>
     {(ready || fallback) && result?.episodes.length ? <ConditionResults result={result} archiveNotice={notice}/>
-      : <section className="panel hc-empty" role="status">
+      : message ? <section className="panel hc-empty" role="status">
           {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
-        </section>}
+        </section>
+      : <div className="panel hc-results">
+          <LoadingChart label={!props.data ? "Loading market data…" : loading ? "Loading market history…" : "Loading 1986–89 history…"}/>
+        </div>}
   </div>;
 }

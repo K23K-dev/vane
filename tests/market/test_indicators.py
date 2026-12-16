@@ -10,6 +10,8 @@ from backend.market.indicators import (
     EASTERN,
     FEAR_GREED,
     FEAR_GREED_CSV,
+    FORWARD_PE,
+    FORWARD_PE_JSON,
     INDICATORS,
     MarketService,
     NYFED_EFFR_CSV,
@@ -17,6 +19,7 @@ from backend.market.indicators import (
     SPX,
     _equity,
     _fear_greed,
+    _forward_pe,
     _indicator,
     _latest_close_check,
     _read_csv,
@@ -26,6 +29,58 @@ from backend.market.indicators import (
     _yahoo_closes,
     is_current_sentiment,
 )
+
+
+def _forward_payload(*points):
+    return {
+        "_license": "Data (/api/**.json): CC BY 4.0.",
+        "_canonical": FORWARD_PE_JSON,
+        "_attribution": "History of Market (historyofmarket.com)",
+        "_terms": "https://historyofmarket.com/license/",
+        "_license_exceptions": {"forward": "Display only"},
+        "forward": [{"date": "2026-12-11", "value": 999}],
+        "current": {"forwardOwn": 777},
+        "forwardOwn": [{"date": day, "value": value, "basis": "dl-blended-fy1fy2"} for day, value in points],
+    }
+
+
+def test_forward_pe_uses_only_dated_own_estimates_and_preserves_credit(tmp_path):
+    now = datetime(2026, 12, 15, 18, tzinfo=EASTERN)
+    payload = _forward_payload(
+        ("2026-12-15", 16.1), ("2026-12-14", 16.30), ("2026-12-15", 16.05),
+        ("2026-12-13", 20), ("2026-12-16", 17), ("invalid", 7),
+        ("2026-12-15", None), ("2026-12-15", 0), ("2026-12-15", True), ("2026-12-15", -1),
+    )
+    payload["forwardOwn"].append({"date": "2026-12-15", "value": 23, "basis": "other"})
+
+    def response(request):
+        assert str(request.url) == FORWARD_PE_JSON
+        return httpx.Response(200, json=payload)
+
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        rows, warning = MarketService(DiskCache(tmp_path))._series(FORWARD_PE, client, now)
+    assert warning is None and rows == [(date(2026, 12, 14), 16.3), (now.date(), 16.05)]
+    reading = _indicator(FORWARD_PE, rows)
+    assert (reading.unit, reading.as_of, reading.value, reading.change) == ("multiple", now.date(), 16.05, -0.25)
+    assert reading.attribution == {k: payload[k] for k in ("_license", "_canonical", "_attribution", "_terms")}
+    assert reading.source == payload["_attribution"]
+    assert reading.source_url == "https://historyofmarket.com/sp500/forward-pe/"
+    gap = _indicator(FORWARD_PE, [(date(2026, 12, 4), 17), rows[-1]])
+    assert gap.change is gap.change_pct is None
+
+
+@pytest.mark.parametrize("payload", [
+    _forward_payload(),
+    _forward_payload(("2026-12-01", 17)),
+    _forward_payload(("2026-12-15", 16.05)) | {"_license_exceptions": {"forwardOwn": "Display only"}},
+    _forward_payload(("2026-12-15", 16.05)) | {"_license": "Restricted"},
+], ids=["absent", "stale", "excluded", "changed-license"])
+def test_forward_pe_rejects_missing_stale_or_restricted_series(tmp_path, payload):
+    now = datetime(2026, 12, 15, 18, tzinfo=EASTERN)
+    service = MarketService(DiskCache(tmp_path))
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))) as client:
+        rows, warning = service._series(FORWARD_PE, client, now)
+    assert not rows and warning.startswith("Forward P/E: data unavailable")
 
 
 def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rating():
@@ -451,6 +506,8 @@ def test_first_snapshot_from_disk_needs_no_http_client(tmp_path, monkeypatch):
     def download(info, *_):
         if info == FEAR_GREED:
             return [(now.date(), 40.0, "fear")]
+        if info == FORWARD_PE:
+            return _forward_pe(_forward_payload((now.date().isoformat(), 16.58)), now.date())
         return [(now.date(), 100.0)]
 
     monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("cache hit initialized HTTPX"))

@@ -3,7 +3,6 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot } from "../../lib/market";
 import { TabCacheProvider } from "../../lib/tabCache";
-import CryptoPanel from "../../features/market/CryptoPanel";
 import MarketOverview from "../../features/market/MarketOverview";
 import MarketHistory from "../../charts/MarketHistory";
 
@@ -29,12 +28,11 @@ const fear: Indicator = {
   source_url: "https://alternative.me/crypto/fear-and-greed-index/", note: null,
   history: [369, 392, 398, 399].map(i => ({date: utc(i), value: i === 399 ? 0 : 10, rating: "extreme fear"})),
 };
-const cryptoPanel = <TabCacheProvider>
-  <CryptoPanel open onToggle={() => {}} revision={0}/>
-</TabCacheProvider>;
+const cryptoPanel = (revision = 0) => <MarketOverview data={null} loading={false} error="" onRefresh={() => {}}
+  cryptoOpen onCryptoChange={() => {}} revision={revision}/>;
 const reply = (body: unknown) => Promise.resolve({ok: true, json: async () => body});
 
-it("shares the chart with Market and closes Crypto when another indicator is selected", async () => {
+it("switches to Crypto and restores the selected stock indicator when returning to Stocks", async () => {
   const data: MarketSnapshot = {
     as_of: "2026-12-11", warnings: [], sectors: [],
     indicators: [{
@@ -56,17 +54,19 @@ it("shares the chart with Market and closes Crypto when another indicator is sel
   });
   vi.stubGlobal("fetch", request);
   render(<TabCacheProvider><Overview/></TabCacheProvider>);
-  const toggle = screen.getByRole("button", {name: /^Crypto/, expanded: false});
+  const qqq = {name: "View Nasdaq-100 history"};
+  fireEvent.click(screen.getByRole("button", qqq));
+  expect(screen.getByRole("region", {name: "Nasdaq-100 history"})).toBeVisible();
   expect(request).not.toHaveBeenCalled();
-  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole("button", {name: "Crypto", pressed: false}));
   const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect(screen.getByRole("button", {name: /BTC vs all-time high/})).toBeDisabled();
-  const qqq = screen.getByRole("button", {name: "View Nasdaq-100 history"});
-  fireEvent.click(qqq);
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", {name: "Crypto", pressed: true})).toBeVisible();
+  expect(screen.getByRole("button", {name: /BTC drawdown/})).toBeDisabled();
+  expect(screen.queryByRole("button", qqq)).toBeNull();
+  expect(screen.queryByRole("region", {name: "Nasdaq-100 history"})).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "Stocks", pressed: false}));
   expect(chart).not.toBeInTheDocument();
-  expect(qqq).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", {...qqq, pressed: true})).toBeVisible();
   expect(screen.getByRole("region", {name: "Nasdaq-100 history"})).toBeVisible();
 });
 
@@ -83,19 +83,22 @@ it("uses the same Bitcoin all-time high for the preview, chart and intraday upda
     return Promise.reject(new Error("Sentiment unavailable"));
   });
   vi.stubGlobal("fetch", request);
-  render(cryptoPanel);
+  render(cryptoPanel(), {wrapper: TabCacheProvider});
   const priceButton = await screen.findByRole("button", {name: /Bitcoin · BTC\/USD.*90\.00/});
   expect(priceButton).toHaveTextContent("24h -10.00%");
   expect(screen.getByRole("button", {name: /Crypto Fear/})).toBeDisabled();
   expect(priceButton).toHaveAttribute("aria-pressed", "true");
   const chart = within(await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"}));
-  expect(chart.getByRole("button", {name: "Candlestick chart", pressed: true})).toBeVisible();
+  expect(chart.getByRole("img", {name: /candlesticks/})).toBeVisible();
+  expect(chart.queryByRole("group", {name: "Chart type"})).toBeNull();
   expect(chart.getByText(/In progress/)).toBeVisible();
   expect(chart.getByText(/-10.00% 24h/)).toBeVisible();
-  const drawdown = screen.getByRole("button", {name: /BTC vs/});
-  expect(drawdown).toHaveTextContent("BTC vs all-time high-40.00%$150.00");
+  const drawdown = screen.getByRole("button", {name: /BTC drawdown/});
+  expect(drawdown).toHaveTextContent("-40.00%");
+  expect(drawdown).toHaveTextContent(/ATH\s*\$150\.00/);
   fireEvent.click(drawdown);
   const drawdownChart = screen.getByRole("region", {name: "BTC drawdown history"});
+  expect(within(drawdownChart).queryByRole("link", {name: /Kraken/})).toBeNull();
   fireEvent.click(within(drawdownChart).getByRole("button", {name: "1Y"}));
   expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$150.00High dateSep 17, 2014");
   expect(drawdownChart).toHaveTextContent("-40.00%");
@@ -115,29 +118,34 @@ it("retains Bitcoin after an unsuccessful refresh, then clears the warning on re
     if (url.endsWith("/btc")) return reply({series: offline ? {...btc, history:[]} : btc});
     return reply({series:fear});
   }));
-  const panel = (revision: number) => <CryptoPanel open onToggle={() => {}} revision={revision}/>;
-  const view = render(panel(0), {wrapper:TabCacheProvider});
+  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
   const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
   offline = true;
-  view.rerender(panel(1));
+  view.rerender(cryptoPanel(1));
   expect(await screen.findByText(/Showing previous Bitcoin data/)).toBeVisible();
   expect(chart).toBeVisible();
   offline = false;
-  await act(async () => view.rerender(panel(2)));
+  await act(async () => view.rerender(cryptoPanel(2)));
   expect(screen.queryByText(/Showing previous Bitcoin data/)).toBeNull();
 });
 
-it("shows an attributed, dated zero sentiment score when Bitcoin is offline", async () => {
+it("shows daily sentiment change until the reading goes stale and credits the source on the chart", async () => {
   vi.useFakeTimers({toFake: ["Date"]});
-  vi.setSystemTime(new Date(utc(400) + "T00:30:00Z"));
+  vi.setSystemTime(new Date(utc(399) + "T23:30:00Z"));
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     if (url === "/api/crypto/crypto_fear_greed") return reply({series: fear});
     if (url === "/api/crypto/crypto_fear_greed/history") return reply(fear);
     return Promise.reject(new Error("Price unavailable"));
   }));
-  render(cryptoPanel);
+  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
   const button = await screen.findByRole("button", {name: /Crypto Fear.*Extreme fear/});
-  expect(button).toHaveTextContent("Alternative.me0Extreme fearAs of");
+  expect(button).toHaveTextContent(/0\s*Extreme fear/);
+  expect(button).toHaveTextContent("-10.00 pts");
+  expect(button).not.toHaveTextContent(fear.source);
+  expect(button).toHaveAttribute("title", fear.source);
+  vi.setSystemTime(new Date(utc(400) + "T00:30:00Z"));
+  view.rerender(cryptoPanel());
+  expect(button).toHaveTextContent("As of");
   expect(screen.getByRole("button", {name: /Bitcoin · BTC/})).toBeDisabled();
   fireEvent.click(button);
   const chart = within(await screen.findByRole("region", {name: "Crypto Fear & Greed history"}));
@@ -148,6 +156,7 @@ it("shows an attributed, dated zero sentiment score when Bitcoin is offline", as
 });
 
 it("keeps daily averages aligned to candle closes and restores the normal range after a cycle view", () => {
+  localStorage.setItem("disclosed.market-chart.v1", "area");
   const history = Array.from({length: 2000}, (_, i) => ({
     date: new Date(Date.UTC(2024, 3, 21) - (1999 - i) * 86_400_000).toISOString().slice(0, 10),
     open: i + 1, high: i + 2, low: i + 1, value: i + 1,
@@ -168,10 +177,14 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   expect(button("All")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/Year 1 · 1 day since Apr 20, 2024/)).toBeVisible();
   expect(container.querySelectorAll("[data-halving]")).toHaveLength(2);
+  expect(screen.queryByRole("link", {name: /Halving dates|Kraken/})).toBeNull();
+  expect(screen.getByRole("link", {name: /TradingView/})).toBeVisible();
   expect(long()).toHaveTextContent("$1,900.50");
   fireEvent.click(button("Log scale"));
   expect(button("Log scale")).toHaveAttribute("aria-pressed", "false");
-  fireEvent.click(button("Area chart"));
+  expect(screen.queryByRole("button", {name: "Area chart"})).toBeNull();
+  expect(screen.getByRole("img", {name: /candlesticks/})).toBeVisible();
+  expect(localStorage.getItem("disclosed.market-chart.v1")).toBe("area");
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
   fireEvent.click(short());
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(1);

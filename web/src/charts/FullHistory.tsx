@@ -1,8 +1,15 @@
 import { useMemo } from "react";
+import { LoadingChart } from "../components/Loading";
 import { useHistory } from "../lib/useHistory";
 import { drawdownSeries } from "./drawdown";
 import type { Indicator } from "../lib/market";
 import MarketHistory from "./MarketHistory";
+
+export function LoadingHistory({ focus, label = "Loading history…" }: { focus: string; label?: string }) {
+  return <section className="market-panel market-history loading-history" data-indicator={focus}>
+    <LoadingChart label={label}/>
+  </section>;
+}
 
 export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison }: {
   id: string; snapshot: string; focus: string; revision?: number; crypto?: Indicator;
@@ -24,9 +31,10 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
     return focus === id ? series : drawdownSeries(series);
   }, [entry, focus, id, crypto, snapshot]);
   const missing = !indicator && entry?.snapshot === snapshot;
+  if (!indicator && !failed && !missing) return <LoadingHistory focus={focus}/>;
   if (!indicator) return <section className="market-panel market-history market-wait" role="status">
     <h2>Indicator history</h2>
-    <p>{failed || missing ? "History unavailable. Refresh to retry." : "Loading history…"}</p>
+    <p>History unavailable. Refresh to retry.</p>
   </section>;
   const notice = failed ? "Refresh failed. Showing the previous chart."
     : entry?.snapshot !== snapshot ? "Updating chart…" : undefined;

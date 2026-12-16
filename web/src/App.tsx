@@ -8,10 +8,17 @@ import { normalizeTicker } from "./lib/ticker";
 import { readLocal, saveLocal } from "./lib/storage";
 import { TabCacheProvider } from "./lib/tabCache";
 
-const MarketSignals = lazyView(() => import("./features/signals/MarketSignals"));
-const OptionsMonitor = lazyView(() => import("./features/options/OptionsMonitor"));
-const Calendar = lazyView(() => import("./features/calendar/Calendar"));
-const Backtest = lazyView(() => import("./features/backtest/Backtest"));
+const loaders = {
+  market: undefined,
+  signals: () => import("./features/signals/MarketSignals"),
+  options: () => import("./features/options/OptionsMonitor"),
+  calendar: () => import("./features/calendar/Calendar"),
+  backtest: () => import("./features/backtest/Backtest"),
+};
+const MarketSignals = lazyView(loaders.signals);
+const OptionsMonitor = lazyView(loaders.options);
+const Calendar = lazyView(loaders.calendar);
+const Backtest = lazyView(loaders.backtest);
 const backtestEnabled = import.meta.env.VITE_HOSTED_RESEARCH === "1"
   || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const views = ([
@@ -22,6 +29,11 @@ const views = ([
   { id: "calendar", label: "Calendar", icon: CalendarDays },
 ] as const).filter(item => backtestEnabled || item.id !== "backtest");
 type AppView = typeof views[number]["id"];
+
+// Warm only the module. Data requests and error handling belong to the opened tab.
+function warmView(id: AppView) {
+  void loaders[id]?.().catch(() => {});
+}
 
 function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
   if (view === "market") return "/";
@@ -80,7 +92,7 @@ export default function App() {
 function Dashboard() {
   const [{ view, side = "put", symbol, cryptoOpen = false }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => readLocal(compactKey) === "true");
-  const market = useMarket(view === "market" || view === "signals" || view === "options");
+  const market = useMarket((view === "market" && !cryptoOpen) || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
     if (market.saved) return null;
     const reading = market.data?.indicators.find(indicator => indicator.id === id);
@@ -122,6 +134,7 @@ function Dashboard() {
           <nav className="global-nav" aria-label="Primary navigation">
             {views.map(({ id, label, icon: Icon }) => (
               <a key={id} href={viewUrl(id)} aria-current={view === id ? "page" : undefined}
+                onPointerEnter={() => warmView(id)} onFocus={() => warmView(id)}
                 onClick={event => handleClientNavigation(event, () => openView(id))} aria-label={label} title={label}>
                 <Icon aria-hidden="true"/><span>{label}</span>
               </a>
@@ -141,6 +154,7 @@ function Dashboard() {
       <ViewBoundary key={view} label={views.find(item => item.id === view)!.label}>
         {view === "market" && <MarketOverview {...market} onSignals={() => openView("signals")}
           cryptoOpen={cryptoOpen} onCryptoChange={open => {
+            if (open === cryptoOpen) return;
             window.history.replaceState(window.history.state, "", open ? bitcoinUrl : "/");
             setPage({ view: "market", cryptoOpen: open });
           }}/>}

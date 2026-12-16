@@ -11,7 +11,7 @@ import "./PriceOverlays.css";
 const periods = [50, 200] as const;
 const defaults = { 50: true, 200: true, cycle: false, log: true };
 type Settings = typeof defaults;
-type Chart = {bars: Candle[]; slots: number} | null;
+type Chart = {bars: Candle[]; slots: number};
 
 function preferences(key: string): Settings {
   const stored = readLocalJson(key) as Partial<Settings> | null;
@@ -77,7 +77,7 @@ export function OverlayControls({ overlays, lines, index, date, onCycle, symbol 
 }
 
 export const AveragePaths = memo(function AveragePaths({ lines, chart, points, x, y }: {
-  lines: Lines; chart: Chart; points: Observation[];
+  lines: Lines; chart: Chart | null; points: Observation[];
   x: (point: Observation) => number; y: (value: number) => number;
 }) {
   return <g aria-hidden="true">{lines.map(({days, enabled, values}) => {
@@ -101,7 +101,6 @@ function position(date: string, chart: Chart, first: string, last: string) {
   if (date <= first) return 0;
   if (date > last) return 100;
   const time = Date.parse(date);
-  if (!chart) return .1 + 99.8 * (time - Date.parse(first)) / (Date.parse(last) - Date.parse(first));
   const bar = chart.bars.find(bar => bar.date >= date);
   if (!bar) return 100;
   const begin = Date.parse(bar.startDate);

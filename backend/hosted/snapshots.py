@@ -27,11 +27,13 @@ from backend.feed_http import calendar_client
 from backend.market.api import market_service
 from backend.market.indicators import (
     FEAR_GREED,
+    FORWARD_PE,
     MONTHLY_MAX_AGE,
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
     SPX,
     MarketSnapshot,
+    _indicator,
     is_current_sentiment,
 )
 
@@ -268,7 +270,7 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         if info == FEAR_GREED:
             if not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
                 continue
-        elif info == SPX:
+        elif info in (SPX, FORWARD_PE):
             if saved.value <= 0 or not today - timedelta(days=7) <= saved.as_of <= today:
                 continue
         elif saved.value <= 0 or not today - MONTHLY_MAX_AGE <= saved.as_of <= today:
@@ -279,6 +281,13 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
+                if info == FORWARD_PE:
+                    # A cold worker has no disk history if the provider returns a shorter window.
+                    values = {p.date: p.value for p in saved.history}
+                    values.update((p.date, p.value) for p in fresh.history)
+                    if len(values) > len(fresh.history):
+                        merged = _indicator(info, sorted(values.items()))
+                        indicators[index] = merged.model_copy(update={"attribution": fresh.attribution})
                 continue
             indicators[index] = saved
         warnings.append(f"{info.label}: showing the saved reading from {saved.as_of}.")

@@ -255,20 +255,41 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     assert recovered["indicators"][1]["as_of"] == "2026-12-18" and not recovered["warnings"]
 
 
-def test_spx_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed):
+@pytest.mark.parametrize("info", [cloud.SPX, cloud.FORWARD_PE], ids=lambda info: info.id)
+def test_daily_indicator_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed, info):
     clock, _, data = deployed
     market = data["market"]
-    spx = {**market["indicators"][0], "id": "spx", "unit": "index", "as_of": "2026-12-09"}
-    market["indicators"].append(spx)
+    reading = {**market["indicators"][0], "id": info.id, "label": info.label, "unit": info.unit, "as_of": "2026-12-09"}
+    market["indicators"].append(reading)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    market["warnings"] = ["S&P 500 · SPX: data unavailable from Yahoo Finance."]
-    market["indicators"][1] = {**spx, "as_of": None, "value": None, "history": []}
+    market["warnings"] = [f"{info.label}: data unavailable from {info.source}."]
+    market["indicators"][1] = {**reading, "as_of": None, "value": None, "history": []}
+    market["indicators"][0]["value"] = 555
     clock.now = datetime(2026, 12, 16, 23, tzinfo=UTC)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert snapshot_data("market")["indicators"][1]["as_of"] == "2026-12-09"
+    spy, saved = snapshot_data("market")["indicators"]
+    assert spy["value"] == 555 and saved["as_of"] == "2026-12-09"
     clock.now += timedelta(days=1)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     assert snapshot_data("market")["indicators"][1]["value"] is None
+
+
+def test_forward_pe_keeps_earlier_estimates_on_a_short_refresh(deployed):
+    clock, _, data = deployed
+    market = data["market"]
+    credit = {"_attribution": cloud.FORWARD_PE.source}
+    first = {"date": "2026-12-10", "value": 16.47}
+    latest = {"date": "2026-12-11", "value": 16.58}
+    pe = {**market["indicators"][0], "id": "forward_pe", "label": "Forward P/E", "unit": "multiple",
+          "value": first["value"], "history": [first], "attribution": credit}
+    market["indicators"].append(pe)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    clock.now = datetime(2026, 12, 11, 23, tzinfo=UTC)
+    pe.update(value=latest["value"], as_of=latest["date"], history=[latest], change=None)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    saved = snapshot_data("market")["indicators"][1]
+    assert saved["history"] == [first, latest] and saved["change"] == .11
+    assert saved["attribution"] == credit
 
 
 def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(deployed):

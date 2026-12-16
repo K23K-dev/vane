@@ -1,66 +1,74 @@
 import { useMemo, useRef, useState } from "react";
-import {
-  Boxes, Cpu, Factory, Fuel, HeartPulse, House, Landmark, RadioTower, ShoppingBag,
-  ShoppingBasket, Zap, type LucideIcon,
-} from "lucide-react";
+import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
 import { changeLabel, level, type Sector } from "../../lib/market";
 import { openingIndicator } from "../../lib/historyStore";
 import { tradingViewChart } from "../../lib/tradingView";
-import { signedPct, todayEastern } from "../../lib/format";
+import { formatDate, signedPct, todayEastern } from "../../lib/format";
 import { drawdownSeries } from "../../charts/drawdown";
-import FullHistory from "../../charts/FullHistory";
+import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import MarketHighlights from "./MarketHighlights";
 import DipSignals from "./DipSignals";
 import MarketHistory, { Sparkline } from "../../charts/MarketHistory";
 import { debtAmount } from "../../charts/MarginDebt";
 import CryptoPanel from "./CryptoPanel";
+import { useCrypto } from "./useCrypto";
 import MarketPage, { type MarketPageProps } from "./MarketPage";
 
 const metrics = [
-  ["spy", "S&P 500", "SPY"], ["qqq", "Nasdaq-100", "QQQ"], ["sector_breadth", "Sector breadth", "Breadth"],
+  ["spy", "S&P 500", "SPY"], ["qqq", "Nasdaq-100", "QQQ"], ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
   ["vix", "S&P 500 volatility", "VIX"], ["vxn", "Nasdaq volatility", "VXN"], ["cape", "Shiller P/E", "CAPE"],
-  ["margin_debt", "Margin debt", "Margin debt"],
+  ["forward_pe", "Forward P/E", "Forward P/E", "Estimated"], ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
   ["treasury10y", "10-year Treasury", "10Y"], ["yield_curve", "Yield curve", "10Y − 2Y"], ["effr", "Fed funds rate", "EFFR"],
 ] as const;
-const sectorsByTicker: Record<string, LucideIcon> = {
-  XLC: RadioTower, XLK: Cpu, XLY: ShoppingBag, XLRE: House, XLI: Factory, XLB: Boxes,
-  XLV: HeartPulse, XLF: Landmark, XLP: ShoppingBasket, XLU: Zap, XLE: Fuel,
-};
+
 const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as const;
 
-function SectorTable({ sectors }: { sectors: Sector[] }) {
+function SectorPerformance({ sectors = [], loading }: { sectors?: Sector[]; loading: boolean }) {
   const [period, setPeriod] = useState<typeof periods[number][0]>("day_pct");
-  const sorted = [...sectors].sort((a, b) => (b[period] ?? -Infinity) - (a[period] ?? -Infinity));
-  const scale = Math.max(0.01, ...sectors.map(s => Math.abs(s[period] ?? 0)));
-  const up = sectors.filter(s => (s[period] ?? 0) > 0).length;
-  const down = sectors.filter(s => (s[period] ?? 0) < 0).length;
-  const flat = sectors.filter(s => s[period] === 0).length;
-  return <section className="market-panel market-sectors">
+  const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name, change: s[period] }))
+    .sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
+  const scale = Math.max(0.01, ...ranked.map(s => Math.abs(s.change ?? 0)));
+  const up = ranked.filter(s => (s.change ?? 0) > 0).length;
+  const down = ranked.filter(s => (s.change ?? 0) < 0).length;
+  const flat = ranked.filter(s => s.change === 0).length;
+
+  return <section className="market-panel market-sectors" aria-label="Sector performance">
     <div className="market-panel-head">
       <h2>Sector performance</h2>
-      {up + down + flat > 0 && <div className="market-participation" aria-label="Sector direction">
-        <span className="market-up">{up} up</span>
-        {flat > 0 && <span>{flat} flat</span>}
-        <span className="market-down">{down} down</span>
-      </div>}
-      <div className="market-segment" aria-label="Sector return period">
+      <div className="market-segment" role="group" aria-label="Sector return period">
         {periods.map(([id, label]) =>
           <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
       </div>
     </div>
-    <div className="market-sector-list">{sorted.map(s => {
-      const v = s[period];
-      const chart = tradingViewChart(s.ticker);
-      const Icon = sectorsByTicker[s.ticker];
-      return <div key={s.ticker} className="market-sector-row">
-        <span>{Icon && <Icon aria-hidden="true"/>}{s.name}</span>
-        <small>{chart ? <a href={chart} target="_blank" rel="noreferrer" aria-label={`View ${s.ticker} on TradingView`}>{s.ticker}</a> : s.ticker}</small>
-        <i className="market-bar-track" aria-hidden="true">
-          <i className={v != null && v < 0 ? "neg" : "pos"} style={{width: (Math.abs(v ?? 0) / scale * 50) + "%"}}/>
-        </i>
-        <b className={v ? (v < 0 ? "market-down" : "market-up") : undefined}>{signedPct(v)}</b>
-      </div>;
-    })}</div>
+    {loading ? <div className="sector-grid" aria-busy="true">
+      {Array.from({length: 12}, (_, i) => <span key={i} className="skeleton"/>)}
+    </div> : ranked.length ? <div className="sector-grid">
+      {ranked.map(({ ticker, name, change }) => {
+        const chart = tradingViewChart(ticker);
+        const value = signedPct(change);
+        const tint = change ? 5 + 16 * Math.abs(change) / scale : 0;
+        return <a key={ticker} className="sector-tile" href={chart} target="_blank" rel="noreferrer"
+          aria-label={chart ? `View ${ticker} on TradingView` : undefined} aria-description={`${name} ${value}`}
+          data-direction={change ? (change > 0 ? "up" : "down") : undefined}
+          style={{backgroundColor: `color-mix(in srgb, var(--move) ${tint}%, var(--surface))`}}>
+          <span>{name}</span>
+          <small>{ticker}{chart && <ArrowUpRight size={13} aria-hidden="true"/>}</small>
+          <strong>{value}</strong>
+        </a>;
+      })}
+      <div className="sector-totals" aria-live="polite">
+        {up + down + flat > 0 ? <>
+          <div>
+            <span className="market-up">{up} up</span>
+            {flat > 0 && <span>{flat} flat</span>}
+            <span className="market-down">{down} down</span>
+          </div>
+          <div className="sector-distribution" aria-hidden="true">{ranked.map(({ticker, change}) =>
+            <i key={ticker} className={change ? (change > 0 ? "market-up" : "market-down") : undefined}/>
+          )}</div>
+        </> : "Returns unavailable"}
+      </div>
+    </div> : <p className="sector-empty">Sector returns are unavailable.</p>}
   </section>;
 }
 
@@ -71,13 +79,13 @@ type Props = MarketPageProps & {
 };
 
 export default function MarketOverview({data, revision, onSignals, cryptoOpen = false, onCryptoChange, ...status}: Props) {
-  const {loading} = status;
+  const initial = status.loading && !data;
   const dashboard = useRef<HTMLDivElement>(null);
-  const [marketFocus, setMarketFocus] = useState<string>(openingIndicator);
-  const focus = cryptoOpen ? "" : marketFocus;
+  const [focus, setFocus] = useState<string>(openingIndicator);
+  const bitcoin = useCrypto("btc", cryptoOpen, revision);
+  const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, revision);
   function selectMarket(id: string) {
-    if (cryptoOpen) onCryptoChange(false);
-    setMarketFocus(id);
+    setFocus(id);
     // On narrow screens the selector sits below the chart.
     requestAnimationFrame(() => {
       const chart = dashboard.current?.querySelector(".market-history");
@@ -97,55 +105,64 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
     }
     const spx = drawdown("spx")?.history.at(-1);
     const marketDate = ["spy", "qqq", "spx"].map(id => indicators.get(id)?.as_of ?? "").sort()[2];
-    // A hosted snapshot can outlive the sentiment feed's seven-day fallback.
-    const day = indicators.get("fear_greed")?.as_of;
-    if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
-      indicators.delete("fear_greed");
+    // A hosted snapshot can outlive these feeds' seven-day fallback.
+    for (const id of ["fear_greed", "forward_pe"]) {
+      const day = indicators.get(id)?.as_of;
+      if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
+        indicators.delete(id);
+      }
     }
     return { indicators, spy: drawdown("spy"), qqq: drawdown("qqq"), spx, marketDate };
   }, [data, today]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
   const sourceId = focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
-  return <MarketPage title="Market overview" marketDate={marketDate} {...status}>
+  const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
+    <button type="button" aria-pressed={!cryptoOpen} onClick={() => onCryptoChange(false)}>
+      <ChartCandlestick size={16} aria-hidden="true"/>Stocks
+    </button>
+    <button type="button" aria-pressed={cryptoOpen} onClick={() => onCryptoChange(true)}>
+      <Bitcoin size={16} aria-hidden="true"/>Crypto
+    </button>
+  </div>;
+  const page = cryptoOpen ? {loading: bitcoin.loading || sentiment.loading, onRefresh: status.onRefresh, error: ""}
+    : {...status, marketDate};
+  return <MarketPage title="Market overview" selector={selector} {...page}>
+    {cryptoOpen ? <CryptoPanel bitcoin={bitcoin} sentiment={sentiment} revision={revision}/> :
     <div className="market-columns" ref={dashboard}>
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
-        marketDate={marketDate} today={today}
+        marketDate={marketDate} today={today} loading={initial}
         focus={focus} onFocusChange={selectMarket}/>
-      <CryptoPanel open={cryptoOpen} onToggle={() => onCryptoChange(!cryptoOpen)} revision={revision}/>
-      <section className="market-panel market-indicators" aria-label="Market indicators">
+      <section className="market-panel market-indicators" aria-label="Market indicators" aria-busy={initial}>
         <div className="market-indicator-head">
           <h2>Market indicators</h2><span>Value</span><span>Change</span>
         </div>
-        <div className="market-tape">{metrics.map(([id, label, symbol]) => {
+        <div className="market-tape">{metrics.map(([id, label, symbol, subtitle = label]) => {
           const series = indicators.get(id);
-          const isDebt = id === "margin_debt";
-          const subtitle = isDebt ? "FINRA · Monthly" : id === "sector_breadth" ? "Above 50-day avg" : label;
+          const detail = id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle;
           const change = series?.unit === "usd" ? series.change_pct : series?.change;
-          return <button key={id} className="market-metric" type="button"
+          return <button key={id} className="market-metric" type="button" data-indicator={id}
             aria-label={"View " + label + " history"} aria-pressed={focus === id}
             data-trend={change ? (change > 0 ? "up" : "down") : undefined}
             onClick={() => selectMarket(id)}>
-            <span className="market-symbol"><b>{symbol}</b><span>{subtitle}</span></span>
-            <strong>{!series ? "—" : isDebt ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
-            <span className="market-change">{series ? changeLabel(series) : "—"}</span>
+            <span className="market-symbol"><b>{symbol}</b><span>{detail}</span></span>
+            <strong>{initial ? <span className="skeleton"/> : !series ? "—" : id === "margin_debt" ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
+            <span className="market-change">{initial ? <span className="skeleton"/> : series ? changeLabel(series) : "—"}</span>
             {series && <Sparkline points={series.history}/>}
           </button>;
         })}</div>
       </section>
-      {!cryptoOpen && (selected && data?.partial_history?.includes(sourceId) ?
+      {initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :
+        selected && data?.partial_history?.includes(sourceId) ?
         <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}
           preview={indicators.get(sourceId)} comparison={indicators.get("spy")}/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}
           spy={focus === "margin_debt" ? indicators.get("spy") : undefined}/> :
         <section className="market-panel market-history market-wait" role="status">
-          <h2>Indicator history</h2><p>{loading ? "Loading market history…" : "Market history is unavailable."}</p>
-        </section>)}
-      {data ? <SectorTable sectors={data.sectors}/> :
-        <section className="market-panel market-sectors market-wait" aria-busy={loading}>
-          <h2>Sector performance</h2><p>{loading ? "Loading sector returns…" : "Sector returns are unavailable."}</p>
+          <h2>Indicator history</h2><p>Market history is unavailable.</p>
         </section>}
-      <DipSignals spx={spx} vix={indicators.get("vix")}
+      <SectorPerformance sectors={data?.sectors} loading={initial}/>
+      <DipSignals spx={spx} vix={indicators.get("vix")} loading={initial}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
-    </div>
+    </div>}
   </MarketPage>;
 }

@@ -58,7 +58,7 @@ export function useMarket(active: boolean) {
 
   const data = live ?? preview;
   return {
-    data, loading, saved: !live && !!preview, revision,
+    data, loading: loading || (active && !data && !error), saved: !live && !!preview, revision,
     error: data && error ? "Showing earlier data. " + error : error,
     onRefresh: () => setRevision(value => value + 1),
   };

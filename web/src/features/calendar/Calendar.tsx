@@ -1,9 +1,10 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Landmark, Moon, RefreshCw, Search, Sunrise, X } from "lucide-react";
 import { money, timeEastern, todayEastern } from "../../lib/format";
 import { tradingViewStockChart } from "../../lib/tradingView";
 import { CompanyLogo } from "../../components/CompanyLogo";
 import Dropdown from "../../components/Dropdown";
+import { LoadingRows } from "../../components/Loading";
 import { useCalendar, type EarningsEvent, type Release } from "./useCalendar";
 import "./Calendar.css";
 
@@ -173,7 +174,7 @@ function ReleaseRow({ event }: {event: Release}) {
   </li>;
 }
 
-function EventDay({ day, today, events, empty }: { day: string; today: string; events: CalendarEvent[]; empty: string }) {
+function EventDay({ day, today, events, empty }: { day: string; today: string; events: CalendarEvent[]; empty: ReactNode }) {
   const date = asDate(day);
   const { earnings, economic } = eventCounts(events);
   return <section className="panel earnings-day" aria-labelledby={"events-" + day}>
@@ -194,7 +195,7 @@ function EventDay({ day, today, events, empty }: { day: string; today: string; e
       ? <ul>{events.map(event => "symbol" in event
         ? <ReportRow key={event.symbol} event={event}/>
         : <ReleaseRow key={event.title + event.time_et} event={event}/>)}</ul>
-      : <p className="earnings-empty" role="status">{empty}</p>}
+      : empty}
   </section>;
 }
 
@@ -255,10 +256,12 @@ export default function Calendar() {
   const reportWarning = failed || !!data?.warnings.length;
   const releaseWarning = releases.failed || !!releases.data?.unavailable_sources?.length;
   const loading = (showReports && !data && !failed) || (showReleases && !releases.data && !releases.failed);
-  const empty = !days.size && loading ? "Loading events…"
-    : !days.size && term ? category === "Earnings" ? "No matching companies." : "No matching events."
-    : !days.size && filter !== "all" ? "No reports match this index in the current calendar."
-    : "No events listed for this date.";
+  const empty = !days.size && loading ? <LoadingRows label="Loading events…" rows={5}/>
+    : <p className="earnings-empty" role="status">
+      {!days.size && term ? category === "Earnings" ? "No matching companies." : "No matching events."
+        : !days.size && filter !== "all" ? "No reports match this index in the current calendar."
+        : "No events listed for this date."}
+    </p>;
 
   function changeCategory(next: Category) {
     if (category === next) return;

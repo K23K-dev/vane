@@ -55,6 +55,8 @@
 }
 .pm-analysis {
   --pm-pad: clamp(16px,3.6cqi,26px);
+  --pm-plot-height: clamp(208px,25vh,310px);
+  --loading-plot-height: var(--pm-plot-height);
   grid-area: analysis; container: analysis / inline-size;
   display: grid; grid-template-columns: minmax(0,1fr); gap: var(--gap);
 }
@@ -99,6 +101,7 @@
   flex: 1 1 0; contain: size; min-height: 330px; overflow: auto; position: relative;
   border-block: 1px solid var(--line); scroll-padding-top: 40px;
 }
+.pm-chain-loading { overflow: clip; --loading-row-height: 47px; }
 .pm-chain-table { width: 100%; border-collapse: separate; border-spacing: 0; }
 .pm-chain-table :is(th,td) {
   padding: 11px clamp(6px,1.7cqi,10px); text-align: right; white-space: nowrap;
@@ -145,6 +148,8 @@
 /* Contract and model */
 .pm-contract-head { align-items: center; padding: var(--pm-pad) var(--pm-pad) 0; }
 .pm-contract-head > div { flex: 1 1 148px; }
+.pm-contract-head .skeleton { width: min(76%, 180px); height: 26px; }
+.pm-metrics .skeleton { width: min(76%, 108px); height: .9em; }
 .pm-contract-head h2 { font: 590 clamp(22px,4cqi,28px)/1.2 var(--display); letter-spacing: -.04em; }
 .pm-quote-status { display: flex; align-items: center; gap: 7px; margin-top: 7px; color: var(--muted); font: 440 12px/1.45 var(--sans); }
 .pm-quote-status::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--subtle); }
@@ -192,7 +197,7 @@
 .pm-payoff-reading dd { margin-top: 3px; font: 550 20px/1.25 var(--display); letter-spacing: -.03em; }
 .pm-plot { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 4px 14px; }
 .pm-plot-surface {
-  position: relative; height: clamp(208px,25vh,310px); min-width: 0; cursor: crosshair;
+  position: relative; height: var(--pm-plot-height); min-width: 0; cursor: crosshair;
   touch-action: pan-y; user-select: none;
 }
 .pm-plot-surface svg { display: block; width: 100%; height: 100%; overflow: visible; }

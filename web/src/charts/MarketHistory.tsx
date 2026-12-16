@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { changeLabel, level, observationDate, sentimentLabel, type Indicator, type Observation } from "../lib/market";
 import { drawdownLabel, type Drawdown, type DrawdownPoint } from "./drawdown";
@@ -8,6 +8,7 @@ import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles 
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
+import { useForwardArchive } from "./useForwardArchive";
 
 const dayMs = 86_400_000;
 
@@ -31,12 +32,12 @@ function monthsBefore(date: string, months: number) {
   return cutoff.getTime();
 }
 
-function rangeStarts(history: Observation[]) {
+function rangeStarts(history: Observation[], shortRanges: boolean) {
   const starts = new Map<number, number>();
   const latest = history.at(-1);
   if (!latest) return starts;
   let previous = history.length - 1;
-  const periods = latest.open == null ? [12, 24, 60, 120, 360] : [1, 3, 12, 24, 60, 120, 360];
+  const periods = shortRanges || latest.open != null ? [1, 3, 12, 24, 60, 120, 360] : [12, 24, 60, 120, 360];
   for (const months of periods) {
     const start = firstAtOrAfter(history, monthsBefore(latest.date, months));
     if (!start) break; // The entire history is already available under All.
@@ -153,6 +154,8 @@ type Props = {
 
 export default function MarketHistory({ indicator, spy, notice }: Props) {
   const isCape = indicator.id === "cape";
+  const isForwardPE = indicator.id === "forward_pe";
+  const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
   const margin = useMemo(() => indicator.id === "margin_debt"
     ? marginSeries(indicator.history, spy?.history) : null, [indicator.id, indicator.history, spy]);
   const [showGrowth, setShowGrowth] = useState(true);
@@ -163,33 +166,44 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
   const isDrawdown = indicator.unit === "drawdown";
   const overlays = useOverlaySettings(indicator.id);
   const { bitcoin: isBitcoin, cycle, logScale } = overlays;
-  const [period, setPeriod] = useState<number | null>(isCape ? null : isBitcoin ? 3 : 60);
+  const [period, setPeriod] = useState<number | null>(isCape || isForwardPE ? null : isBitcoin ? 3 : 60);
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const selected = cycle ? cyclePeriod : period;
   const setSelected = cycle ? setCyclePeriod : setPeriod;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
-  const all = compare ? margin.annual : indicator.history;
+  const cursor = useRef<HTMLDivElement>(null);
+  const all = useMemo(() => {
+    if (archive?.length) return [...archive, ...indicator.history];
+    return compare ? margin.annual : indicator.history;
+  }, [archive, indicator.history, compare, margin]);
   const end = Date.parse(all.at(-1)?.date ?? "");
-  const ranges = useMemo(() => rangeStarts(all), [all]);
+  const ranges = useMemo(() => rangeStarts(all, isForwardPE), [all, isForwardPE]);
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
+  const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
   const points = useMemo(() => start ? all.slice(start) : all, [all, start]);
-  const { plot, chart, available, selectMode } = useCandles(points);
+  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, isBitcoin);
+  useLayoutEffect(() => {
+    cursor.current?.style.removeProperty("--pointer-x");
+    setHover(null);
+  }, [archive, chart?.interval]);
   const visible = chart?.bars ?? points;
   const lines = useAverageLines(all, visible, overlays);
   const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
+  const onArchive = currentIndex < archiveCount;
   const candle = chart?.bars[currentIndex];
   const current = visible[currentIndex];
   const debt = current && margin?.readings.get(current.date);
-  const isLatestBTC = (isBitcoin || indicator.id.startsWith("btc_")) && current?.date === new Date().toISOString().slice(0, 10);
+  const isBitcoinSeries = isBitcoin || indicator.id.startsWith("btc_");
+  const isLatestBTC = isBitcoinSeries && current?.date === new Date().toISOString().slice(0, 10);
   const rolling = isBitcoin && isLatestBTC && (!candle || hover == null);
   const drawdown = isDrawdown ? indicator.history[(start ?? 0) + currentIndex] : undefined;
   const externalChart = tradingViewChart(indicator.id);
   const x0 = Date.parse(points[0]?.date ?? "");
   const dx = Math.max(1, end - x0);
-  const {ticks, path, spyPath, x, y} = useMemo(() => {
+  const {ticks, path, spyPath, archivePath, x, y} = useMemo(() => {
     const values = chart ? chart.bars.flatMap(bar => [bar.low, bar.high]) : points.map(point => point.value);
     const spyValue = (point: Observation) => margin?.readings.get(point.date)?.spy;
     if (compare) {
@@ -211,12 +225,17 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
     const x = (point: Observation) => 1 + 998 * (Date.parse(point.date) - x0) / dx;
     const y = (value: number) => 133 - 125 * (transform(value) - low) / range;
     const spyPath = compare ? marginPath(points, x, y, spyValue) : "";
-    const path = chart ? "" : margin ? marginPath(points, x, y, p => p.value) : points.map((point, index) =>
+    const line = (rows: Observation[]) => rows.map((point, index) =>
       (index ? "L" : "M") + x(point).toFixed(2) + "," + y(point.value).toFixed(2)
     ).join(" ");
-    return { ticks, path, spyPath, x, y };
-  }, [points, x0, dx, indicator.unit, isSentiment, chart, lines, logScale, margin, compare]);
+    // Draw independent paths, including when both feeds cover the transition date.
+    const archivePath = archiveCount ? line(points.slice(0, archiveCount)) : "";
+    const path = chart ? "" : margin ? marginPath(points, x, y, p => p.value)
+      : line(archiveCount ? points.slice(archiveCount) : points);
+    return { ticks, path, spyPath, archivePath, x, y };
+  }, [points, x0, dx, indicator.unit, isSentiment, chart, lines, logScale, margin, compare, archiveCount]);
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
+  const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
   const change = debt ? debt.monthly : candle && !rolling ? (candle.value / candle.open - 1) * 100
     : indicator.unit === "usd" ? indicator.change_pct : indicator.change;
@@ -225,26 +244,44 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
     if (chart) return chart.labels;
     return dateTicks(x0, end);
   }, [x0, end, points.length, chart]);
+  // Hide an entire tick if the date badge can cover it anywhere within the selected candle.
+  function coveredTick(left: number, label: string, index: number) {
+    if (hover == null || crosshair == null) return false;
+    const center = Math.max(50, Math.min(plotWidth - 50, crosshair * plotWidth / 1000));
+    const offset = index === 0 ? 1 : index === dates.length - 1 ? -1 : 0;
+    const halfLabel = label.length * 3.5;
+    const tick = left * plotWidth / 100 + offset * halfLabel;
+    return Math.abs(tick - center) < 56 + halfLabel + (chart ? plotWidth / (2 * chart.slots) : 0);
+  }
   function selectPointer(event: React.PointerEvent<SVGSVGElement>) {
     const { left, width } = event.currentTarget.getBoundingClientRect();
     if (!width) return;
     const fraction = Math.max(0, Math.min(1, (event.clientX - left) / width));
     if (chart) {
+      // Follow the pointer within each candle without re-rendering its readings on every pixel.
+      cursor.current?.style.setProperty("--pointer-x", fraction * 100 + "%");
       const slot = Math.min(chart.slots - 1, Math.floor(fraction * chart.slots));
-      const index = chart.bars.findIndex(bar => bar.slot === slot);
-      setHover(index === -1 ? null : index);
+      setHover(chart.indexBySlot.get(slot) ?? null);
       return;
     }
-    const target = x0 + fraction * dx;
+    // Invert the line's 1..999 SVG coordinates, including the narrow end gutters.
+    const target = x0 + Math.max(0, Math.min(1, (fraction * 1000 - 1) / 998)) * dx;
     const next = Math.min(firstAtOrAfter(points, target), points.length - 1);
     const prior = Math.max(0, next - 1);
     setHover(target - Date.parse(points[prior].date) < Date.parse(points[next].date) - target ? prior : next);
   }
   function selectKey(event: React.KeyboardEvent<SVGSVGElement>) {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    let next: number;
+    switch (event.key) {
+      case "Home": next = 0; break;
+      case "End": next = last; break;
+      case "ArrowLeft": next = currentIndex - 1; break;
+      case "ArrowRight": next = currentIndex + 1; break;
+      default: return;
+    }
     event.preventDefault();
-    const step = event.key === "ArrowLeft" ? -1 : 1;
-    setHover(Math.max(0, Math.min(last, currentIndex + step)));
+    cursor.current?.style.removeProperty("--pointer-x");
+    setHover(Math.max(0, Math.min(last, next)));
   }
   const reading = debt?.balance ?? current?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
@@ -252,8 +289,11 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
     {notice && <p className="chart-notice" role="status">{notice}</p>}
     <div className="market-history-top">
       <div className="market-history-heading">
-        <h2>{isCape ? "Shiller P/E" : indicator.label}{isCape && <span aria-hidden="true">CAPE</span>}</h2>
-        {available && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
+        <h2>{isCape ? "Shiller P/E" : indicator.label}
+          {isCape && <span aria-hidden="true">CAPE</span>}
+          {isForwardPE && <span>{archiveCount ? "SPX" : "SPX est."}</span>}
+        </h2>
+        {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
         {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
           {[true, false].map(growth => <button key={String(growth)} type="button" aria-pressed={growth === showGrowth}
             onClick={() => { setShowGrowth(growth); setHover(null); }}>{growth ? "YoY growth" : "Balance"}</button>)}
@@ -275,28 +315,36 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
       {(current || indicator.as_of) && <span>{candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
         {isLatestBTC ? " · In progress (UTC)" : isBitcoin ? " UTC" : ""}</span>}
     </div>
+    {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
+      {archive === null ? "Loading earlier readings…" : "Earlier readings unavailable. Showing daily estimates."}
+    </p>}
+    {archiveCount > 0 && <div className="forward-legend" role="group" aria-label="Forward P/E series">
+      <span className="pe-archive" aria-current={onArchive}>12M consensus</span>
+      <span aria-current={!onArchive}>Daily estimate</span>
+    </div>}
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
-    {overlays.enabled && points.length > 1 && <OverlayControls symbol={indicator.id}
+    {overlays.enabled && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
       overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
       onCycle={() => { overlays.toggle("cycle"); setHover(null); }}/>}
-    {points.length > 1 && <>
+    {isBitcoin && !chart ? <p className="chart-notice" role="status">Bitcoin candles unavailable for this period.</p> :
+      points.length > 1 && <>
       <div className="market-chart-layout" data-cycle={cycle || undefined}>
         <div className="market-plot" ref={plot}>
-        {cycle && <CycleGuide chart={chart} first={points[0].date} last={points[points.length - 1].date}/>}
+        {cycle && chart && <CycleGuide chart={chart} first={points[0].date} last={points[points.length - 1].date}/>}
         <svg viewBox="0 0 1000 145" preserveAspectRatio="none" role="img" tabIndex={0}
           aria-label={indicator.label + " history. " + (compare ? "Yearly growth compared with SPY. " : chart ? chart.interval + " candlesticks. " : "") + "Use left and right arrow keys to explore observations."}
           onPointerMove={selectPointer} onPointerDown={selectPointer} onKeyDown={selectKey}
+          onPointerCancel={() => setHover(null)}
           onPointerLeave={event => { if (event.pointerType !== "touch") setHover(null); }} onBlur={() => setHover(null)}>
           {isSentiment && <>
             <rect y={y(100)} width="1000" height={y(75) - y(100)} fill="var(--purchase)" opacity=".065"/>
             <rect y={y(25)} width="1000" height={y(0) - y(25)} fill="var(--sale)" opacity=".065"/>
           </>}
           {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)} className="market-chart-grid"/>)}
-          {hover != null && crosshair != null && <line x1={crosshair} x2={crosshair} y1="0" y2="145" className="market-crosshair" />}
           <g className="chart-series" key={[months, !!chart, !!compare, cycle, logScale].join("-")}>
             {chart ? <CandleMarks chart={chart} y={y}/> : <>
-              {!isSentiment && !margin && <>
+              {!isSentiment && !margin && !archivePath && <>
                 <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
                   <stop stopColor="var(--chart-color)" stopOpacity=".4"/>
                   <stop offset=".65" stopColor="var(--chart-color)" stopOpacity=".12"/>
@@ -305,12 +353,21 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
                 <path d={path + (isDrawdown ? " L999,8 L1,8 Z" : " L999,145 L1,145 Z")} fill={"url(#" + gradient + ")"} />
               </>}
               {spyPath && <path d={spyPath} className="market-chart-line margin-spy"/>}
+              {archivePath && <path d={archivePath} className="market-chart-line pe-archive"/>}
               <path d={path} className="market-chart-line" />
             </>}
             {overlays.enabled && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
           </g>
         </svg>
-        {!chart && crosshair != null && markerY != null && <i className="market-point" aria-hidden="true" style={{left: (crosshair / 10) + "%", top: (markerY / 145 * 100) + "%"}}/>}
+        <div className="market-cursor" ref={cursor} aria-hidden="true">
+          {hover != null && current && <>
+            <i className="market-crosshair" style={{left: cursorX}}/>
+            <time dateTime={current.date} style={{left: `clamp(7.5ch, ${cursorX}, 100% - 7.5ch)`}}>
+              {observationDate(current.date, isCape || !!margin)}
+            </time>
+          </>}
+        </div>
+        {!chart && crosshair != null && markerY != null && <i className={onArchive ? "market-point pe-archive" : "market-point"} aria-hidden="true" style={{left: (crosshair / 10) + "%", top: (markerY / 145 * 100) + "%"}}/>}
         {compare && debt?.spy != null && crosshair != null && <i className="market-point margin-spy" aria-hidden="true"
           style={{left: (crosshair / 10) + "%", top: (y(debt.spy) / 145 * 100) + "%"}}/>}
         </div>
@@ -319,26 +376,26 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
             {margin && !compare ? debtAmount(tick) : isBitcoin && tick >= 1000 ? (tick / 1000) + "k" : tick.toFixed(indicator.unit === "percent" ? 2 : Number.isInteger(tick) ? 0 : 2)}{(isDrawdown || compare) && "%"}
           </span>)}</div>
       </div>
-      <div className="market-x-labels" aria-hidden="true">{dates.map(({label, left}) =>
-        <span key={left} style={{left: left + "%"}}>{label}</span>
+      <div className="market-x-labels" aria-hidden="true">{dates.map(({label, left}, i) =>
+        <span key={left} hidden={coveredTick(left, label, i)} style={{left: left + "%"}}>{label}</span>
       )}</div>
     </>}
     {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC}/>}
     {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
     {!isDrawdown && current && (isCape || indicator.id === "vix" || indicator.id === "vxn") &&
       <HistoricalPercentiles indicator={indicator} current={current}/>}
-    <div className="market-history-foot">
+    {(!isBitcoinSeries || externalChart) && <div className="market-history-foot">
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
-      {cycle && <a href="https://bitcoin.org/en/halving" target="_blank" rel="noreferrer">
-        Halving dates<ArrowUpRight size={13} aria-hidden="true"/>
-      </a>}
-      <a href={indicator.source_url} target="_blank" rel="noreferrer"
-        title={indicator.id === "effr" ? indicator.note ?? undefined : undefined}>
+      {!isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
+        title={indicator.id === "effr" || isForwardPE ? indicator.note ?? undefined : undefined}>
         {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
-      </a>
+      </a>}
+      {isForwardPE && <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
+        Daily estimates · CC BY 4.0<ArrowUpRight size={13} aria-hidden="true"/>
+      </a>}
       {externalChart && <a href={externalChart} target="_blank" rel="noreferrer" aria-label={`View ${indicator.label} on TradingView`}>TradingView<ArrowUpRight size={13} aria-hidden="true"/></a>}
-    </div>
+    </div>}
   </section>;
 }

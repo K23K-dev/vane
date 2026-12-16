@@ -14,6 +14,7 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Percentiles show the share of earlier closes below the selected close over one year, five years and all available history. |
 | Rates | U.S. Treasury 10-year par yield, the 10-year minus 2-year spread and the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr). See [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse). FRED backs up rates and volatility. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
+| Forward P/E | [History of Market (historyofmarket.com)](https://historyofmarket.com/sp500/forward-pe/) supplies two distinct series. The daily estimate blends two fiscal years of forecasts using ETF weights. Vane saves weekday estimates from August 2026 onward under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For earlier dates the chart reads 12-month consensus directly from the publisher for [display only](https://historyofmarket.com/license/). This history starts in 1990 and stays out of Vane’s API, snapshots and storage. |
 | Margin debt | [FINRA customer balances](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics) since January 1997. The growth gap subtracts SPY annual price growth from debt growth in percentage points. The percentile compares the last 120 annual readings. FINRA reports with a lag. |
 | CNN Fear & Greed | Daily score and rating from a [community archive](https://github.com/whit3rabbit/fear-greed-data) starting February 1, 2021. Vane hides readings older than seven days. |
 
@@ -67,11 +68,11 @@ The browser remembers the last ticker and pinned contracts. An active tab can re
 
 ## Bitcoin
 
-Open **Crypto** in [Market overview](http://127.0.0.1:8765/?asset=btc) to see Bitcoin, its drawdown from the all-time high and Crypto Fear & Greed in the main chart. Select a market indicator to switch back.
+Select **Crypto** in [Market overview](http://127.0.0.1:8765/?asset=btc) to chart Bitcoin, its drawdown from the all-time high or Crypto Fear & Greed. Select **Stocks** to return to the previous stock indicator.
 
 [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) supplies recent BTC/USD prices. [Yahoo Finance](https://finance.yahoo.com/quote/BTC-USD/history/) fills older daily prices back to September 17, 2014. Exchange prices can differ. The 24-hour comparison uses the nearest five-minute boundary one day earlier. Trading days begin at midnight UTC, and the current candle is provisional.
 
 - Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day.
 - Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable.
 - The cycle overlay starts each year on the anniversary of a [recorded halving](https://bitcoin.org/en/halving) until the next halving.
-- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while the panel is open and the page is visible.
+- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while Crypto is selected and the page is visible.

@@ -8,6 +8,7 @@ import { useTabCache } from "../../lib/tabCache";
 import { tradingViewChart, tradingViewStockChart } from "../../lib/tradingView";
 import Payoff from "./Payoff";
 import Dropdown from "../../components/Dropdown";
+import { LoadingChart, LoadingRows } from "../../components/Loading";
 import TickerInput, { submittedTicker } from "../../components/TickerInput";
 import {
   daysToExpiration, expirationPosition, loadChain, positive, selectStrike,
@@ -191,6 +192,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
   const [fillChoice, setFillChoice] = useState("bid");
   const [pinWarning, setPinWarning] = useState("");
   const displayedExpiry = expiry || data?.expiry || "";
+  const waitingForChain = loading && !data;
+  const placeholder = waitingForChain ? <span className="skeleton" aria-hidden="true"/> : null;
 
   function refresh() {
     setExpiry(displayedExpiry);
@@ -336,7 +339,11 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     const label = formatDate(day, today);
     return { value: day, label: days === null ? label + " · expired" : label + " (" + days + "d)", disabled: days === null };
   });
-  if (expiry && !availableExpirations.includes(expiry)) expiryOptions.unshift({ value: expiry, label: formatDate(expiry, today) + " · unavailable", disabled: true });
+  if (waitingForChain) {
+    expiryOptions.push({ value: expiry, label: expiry ? formatDate(expiry, today) : "Loading…", disabled: true });
+  } else if (expiry && !availableExpirations.includes(expiry)) {
+    expiryOptions.unshift({ value: expiry, label: formatDate(expiry, today) + " · unavailable", disabled: true });
+  }
 
   return <main className="pm-page">
     <header className="pm-header">
@@ -359,7 +366,9 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           <Dropdown label="Expiration" value={displayedExpiry} options={expiryOptions} onChange={selectExpiry}/>
           <button className="pm-secondary" type="button" disabled={loading} onClick={refresh}><RefreshCw aria-hidden="true"/>Refresh</button>
         </div>
-        {loading && !data ? <p className="pm-empty" role="status">Loading {ticker} option chain…</p>
+        {waitingForChain ? <div className="pm-table-scroll pm-chain-loading">
+          <LoadingRows label={`Loading ${ticker} option chain…`} rows={14}/>
+        </div>
           : chain?.rows.length ? <QuoteTable chain={chain} selected={contract?.symbol} onSelect={selectContract}/>
           : <div className="pm-empty" role="status"><h3>{error || "No contracts available"}</h3>
             {data?.quote_issue && <p>{data.quote_issue}</p>}
@@ -382,7 +391,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
         <div className="panel">
           <div className="pm-contract-head">
             <div>
-              <h2>{positive(strike) ? ticker + " " + strikePrice(strike) + " " + side : "Select a contract"}</h2>
+              {placeholder ?? <h2>{positive(strike) ? ticker + " " + strikePrice(strike) + " " + side : "Select a contract"}</h2>}
               {status && <span className="pm-quote-status">{status}</span>}
             </div>
             {contract && exp && <button type="button" className="pm-secondary" aria-pressed={pinIsActive}
@@ -393,17 +402,17 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           <dl className="pm-metrics">
             <div>
               <dt>{historical ? "Scenario credit" : "Gross credit"}</dt>
-              <dd>{money(fill === null ? null : fill * 100)}</dd>
+              <dd>{placeholder ?? money(fill === null ? null : fill * 100)}</dd>
               {positive(fill) && positive(cost) && <small>{(100 * fill / cost).toFixed(2)}% of {covered ? "share cost" : "reserved cash"}</small>}
             </div>
             {covered ? <div>
               <dt>{position && position.bestPnl < 0 ? "Best P&L at expiry" : "Max profit"}</dt>
-              <dd>{money(position?.bestPnl)}</dd>
+              <dd>{placeholder ?? money(position?.bestPnl)}</dd>
               {position && positive(strike) && <small>At {strikePrice(strike)} or higher</small>}
-            </div> : <div><dt>Cash for 100 shares</dt><dd>{money(positive(strike) ? strike * 100 : null, 0)}</dd></div>}
+            </div> : <div><dt>Cash for 100 shares</dt><dd>{placeholder ?? money(positive(strike) ? strike * 100 : null, 0)}</dd></div>}
             <div>
               <dt>Break-even at expiry</dt>
-              <dd>{position && breakeven === null ? "None" : money(breakeven)}</dd>
+              <dd>{placeholder ?? (position && breakeven === null ? "None" : money(breakeven))}</dd>
               {cushion !== null && <small>{Math.abs(cushion).toFixed(2)}% {cushion >= 0 ? "below" : "above"} spot</small>}
               {position && breakeven === null && <small>{position.bestPnl < 0 ? "Loss at every price" : "Credit exceeds cost"}</small>}
             </div>
@@ -418,7 +427,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
               options={[{ value: "bid", label: "Bid" }, { value: "mid", label: "Midpoint" }]}/>}
           </div>}
         </div>
-        {positive(spot) && positive(strike) && position &&
+        {waitingForChain ? <div className="panel"><LoadingChart label="Loading expiration payoff…"/></div>
+          : positive(spot) && positive(strike) && position &&
           <Payoff key={contract?.symbol} ticker={ticker} spot={spot} strike={strike} breakeven={breakeven} pnlAt={position.pnlAt}/>}
       </section>
     </div>

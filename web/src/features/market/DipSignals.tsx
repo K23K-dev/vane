@@ -11,6 +11,7 @@ import "./DipSignals.css";
 type Preset = typeof presets[number];
 
 type Props = {
+  loading?: boolean;
   spx?: DrawdownPoint;
   vix?: Indicator;
   today: string;
@@ -37,7 +38,7 @@ function remaining(preset:Preset, spx:DrawdownPoint, vix:number | null) {
   return moves;
 }
 
-export default function DipSignals({spx, vix, today, marketDate, onOpen}:Props) {
+export default function DipSignals({spx, vix, today, marketDate, onOpen, loading}:Props) {
   const cache = useTabCache();
   const current = spx && validDate(spx.date) && spx.date === marketDate && spx.date <= today
     && Date.parse(today) - Date.parse(spx.date) <= 4 * 86_400_000 ? spx : undefined;
@@ -61,11 +62,11 @@ export default function DipSignals({spx, vix, today, marketDate, onOpen}:Props) 
     onOpen?.();
   }
 
-  return <section className="market-panel dip-signals" aria-label="SPX dip signals">
+  return <section className="market-panel dip-signals" aria-label="SPX dip signals" aria-busy={loading}>
     <div className="dip-summary">
       <h2>SPX dip signals</h2>
       <div className="dip-level" aria-live="polite">
-        {!current ? "Unavailable" : deepest ? <AddSize tier={deepest}/> : "Waiting"}
+        {loading ? <span className="skeleton"/> : !current ? "Unavailable" : deepest ? <AddSize tier={deepest}/> : "Waiting"}
       </div>
     </div>
     {signals.map(({preset, moves, missing, active}) =>
@@ -76,7 +77,7 @@ export default function DipSignals({spx, vix, today, marketDate, onOpen}:Props) 
         </span>
         <span className="dip-name">{preset.label}</span>
         <span className="dip-status">
-          {active ? "Triggered" :
+          {loading ? <span className="skeleton"/> : active ? "Triggered" :
             <>{!missing && <span>Needs </span>}{moves.join(" · ")}</>}
         </span>
         <ArrowUpRight size={16} aria-hidden="true"/>

@@ -26,35 +26,38 @@ function candleLabels(dates: (string | undefined)[], limit: number, points: Obse
   return ticks;
 }
 
-export function useCandles(points: Observation[]) {
+export function useCandles(points: Observation[], candlesOnly: boolean) {
   const plot = useRef<HTMLDivElement>(null);
-  const [limit, setLimit] = useState(100);
+  const [width, setWidth] = useState(600);
+  // Reserve room for each body, wick and the gap between candles.
+  const limit = Math.max(32, Math.floor(width / 6));
   const [enabled, setEnabled] = useState(() => readLocal(preferenceKey) !== "area");
-  const hasPrices = points.length > 1 && points.at(-1)?.open != null;
+  const hasPlot = points.length > 1;
+  const hasPrices = hasPlot && points.at(-1)?.open != null;
   useLayoutEffect(() => {
     const el = plot.current;
-    if (!hasPrices || !el) return;
+    if (!el) return;
     const resize = () => {
-      // Reserve room for the body, wick and a gap between consecutive bars.
-      if (el.clientWidth) setLimit(Math.max(32, Math.floor(el.clientWidth / 6)));
+      if (el.clientWidth) setWidth(el.clientWidth);
     };
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasPrices]);
+  }, [hasPlot, hasPrices]);
   const chart = useMemo(() => {
     if (!hasPrices) return null;
     const { bars, interval, slotDates } = groupCandles(points, limit);
     // A close-only last period must never make an older price look current.
     if (bars.length < 2 || bars.at(-1)?.date !== points.at(-1)?.date) return null;
-    return { bars, interval, slots: slotDates.length, labels: candleLabels(slotDates, limit, points) };
+    const indexBySlot = new Map(bars.map((bar, i) => [bar.slot, i]));
+    return { bars, interval, slots: slotDates.length, indexBySlot, labels: candleLabels(slotDates, limit, points) };
   }, [hasPrices, points, limit]);
   function selectMode(candles: boolean) {
     setEnabled(candles);
     saveLocal(preferenceKey, candles ? "candles" : "area");
   }
-  return { plot, chart: enabled ? chart : null, available: !!chart, selectMode };
+  return { plot, width, chart: candlesOnly || enabled ? chart : null, canSwitch: !candlesOnly && !!chart, selectMode };
 }
 
 export function ChartMode({ candles, onChange }: { candles: boolean; onChange: (candles: boolean) => void }) {

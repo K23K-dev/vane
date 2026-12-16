@@ -4,6 +4,7 @@ import { changeLabel, sentimentLabel, type Indicator } from "../../lib/market";
 import { Sparkline } from "../../charts/MarketHistory";
 
 type Props = {
+  loading: boolean;
   sentiment?: Indicator;
   spy?: Drawdown;
   qqq?: Drawdown;
@@ -13,7 +14,7 @@ type Props = {
   onFocusChange: (id: string) => void;
 };
 
-function SentimentGauge({ score }: { score: number }) {
+export function SentimentGauge({ score }: { score: number }) {
   const angle = Math.max(0, Math.min(100, score)) * 1.8;
   return <svg className="sentiment-gauge" viewBox="0 0 108 62" aria-hidden="true">
     {([["#ff778e", 0, 25], ["#ffa371", 25, 20], ["#edcb7c", 45, 10], ["#94d5ab", 55, 20], ["#51dbae", 75, 25]] as const).map(([color, start, width]) =>
@@ -27,18 +28,18 @@ function SentimentGauge({ score }: { score: number }) {
   </svg>;
 }
 
-export default function MarketHighlights({ sentiment, spy, qqq, marketDate, today, focus, onFocusChange }: Props) {
+export default function MarketHighlights({ loading, sentiment, spy, qqq, marketDate, today, focus, onFocusChange }: Props) {
   const score = sentiment?.value;
   const day = sentiment?.as_of;
   const lagging = day && (day < marketDate || Date.parse(today) - Date.parse(day) > 4 * 86_400_000);
   const rating = sentimentLabel(sentiment?.rating);
-  return <section className="market-highlights" aria-label="Sentiment and drawdowns">
+  return <section className="market-highlights" aria-label="Sentiment and drawdowns" aria-busy={loading}>
     <button type="button" className="market-highlight market-sentiment"
       aria-pressed={focus === "fear_greed"} disabled={score == null}
       onClick={() => onFocusChange("fear_greed")}>
       <span className="highlight-label">CNN Fear &amp; Greed</span>
       <span className="highlight-value">
-        <strong>{score == null ? "—" : score.toFixed(1)}</strong>
+        <strong>{loading ? <span className="skeleton"/> : score == null ? "—" : score.toFixed(1)}</strong>
         {score != null && <span className="sentiment-rating" data-rating={sentiment?.rating}>{rating}</span>}
       </span>
       {score != null && sentiment && <>
@@ -52,7 +53,7 @@ export default function MarketHighlights({ sentiment, spy, qqq, marketDate, toda
         aria-pressed={focus === series?.id} disabled={!current}
         onClick={() => series && onFocusChange(series.id)}>
         <span className="highlight-label">{ticker} drawdown</span>
-        <strong className="highlight-value">{current ? drawdownLabel(current.value) : "—"}</strong>
+        <strong className="highlight-value">{loading ? <span className="skeleton"/> : current ? drawdownLabel(current.value) : "—"}</strong>
         {current && series && <>
           <span className="highlight-meta">ATH <b>{money(current.peak)}</b></span>
           <Sparkline points={series.history} drawdown/>

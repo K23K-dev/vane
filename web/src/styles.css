@@ -79,7 +79,8 @@ button:enabled, summary { cursor: pointer; }
 .app-shell > main h1 {
   margin: 0; font: 610 clamp(27px, 2.1vw, 32px)/1.2 var(--display); letter-spacing: -.045em;
 }
-.app-shell > main[role=status] { color: var(--muted); font-size: 14px; }
+.view-loading header { display: flex; align-items: center; }
+.view-loading header .skeleton { width: min(60%, 188px); height: 24px; }
 .view-failure { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 20px 24px; }
 .view-failure p { margin: 0 auto 0 0; color: var(--muted); font-size: 14px; line-height: 1.5; }
 .view-failure button {
@@ -179,7 +180,9 @@ button:enabled, summary { cursor: pointer; }
 @keyframes view-in { from { opacity: .72; } }
 @keyframes series-in { from { opacity: .42; } }
 @keyframes reveal { from { opacity: .5; transform: translateY(-3px); } }
-.app-shell > main:not([role=status]) { animation: view-in 160ms ease-out; }
+.app-shell > main { animation: view-in 160ms ease-out; }
+@keyframes show-loading { from { opacity: 0; } }
+.app-shell > .view-loading { animation: show-loading 120ms ease-out 100ms backwards; }
 .chart-series { animation: series-in 170ms ease-out; }
 .popover { animation: reveal 140ms cubic-bezier(.2,.7,.2,1); }
 button[aria-expanded] > svg:last-child, summary > svg:last-child, summary::after {

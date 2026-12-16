@@ -49,14 +49,17 @@ export function changeLabel(series: Indicator) {
   return sign + n.toFixed(2) + (series.unit === "multiple" ? "×" : " pts");
 }
 
+const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", timeZone: "UTC" });
+const reading = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
 export function observationDate(date: string | null, monthly = false): string {
   if (!date) return "Date unavailable";
   if (!monthly) return formatDate(date);
-  return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "short", timeZone: "UTC" });
+  return monthLabel.format(Date.parse(date));
 }
 export function level(value: number | null, unit: Indicator["unit"]): string {
   if (value == null) return "—";
   if (unit === "count") return value + "/11";
-  const digits = value.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const digits = reading.format(value);
   return (unit === "usd" ? "$" : "") + digits + (unit === "percent" ? "%" : unit === "multiple" ? "×" : "");
 }

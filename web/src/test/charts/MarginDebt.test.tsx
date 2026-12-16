@@ -45,7 +45,8 @@ it("keeps monthly readings and percentiles in sync when switching periods, point
   expect(stats).toHaveTextContent("100%");
   fireEvent.keyDown(screen.getByRole("img"), {key: "ArrowLeft"});
   expect(stats).toHaveTextContent("10Y percentile0%");
-  expect(screen.getByText("Jan 2026")).toBeVisible();
+  expect(screen.getByText("Jan 2026", {selector: ".market-reading span"})).toBeVisible();
+  expect(screen.getByText("Jan 2026", {selector: "time"})).toBeVisible();
   fireEvent.click(screen.getByRole("button", {name: "Balance"}));
   expect(container.querySelector("path.margin-spy")).toBeNull();
   expect(container.querySelector(".market-reading")).toHaveTextContent("$1.20T+20.00% MoM");

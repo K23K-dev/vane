@@ -101,6 +101,7 @@
 .earnings-agenda {
   container: agenda / inline-size; display: grid; gap: var(--gap); min-width: 0;
   --inset: clamp(16px, 2.7cqi, 24px);
+  --loading-row-height: 70px;
 }
 .earnings-day header {
   position: sticky; z-index: 1; top: var(--bar-height);

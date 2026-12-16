@@ -46,8 +46,14 @@ describe("Option chain tab cache", () => {
     vi.stubGlobal("fetch", load);
     render(options);
     expect(load).toHaveBeenCalledTimes(1);
+    const expiration = screen.getByRole("combobox", {name: "Expiration"});
+    expect(expiration).toBeDisabled();
+    expect(expiration).toHaveTextContent("Loading…");
+    expect(screen.getByText("Loading expiration payoff…")).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(load.mock.calls[1][0]).toBe("/api/puts/QQQ/saved");
+    expect(expiration).toBeEnabled();
+    expect(screen.queryByText("Loading expiration payoff…")).toBeNull();
     expect(screen.getByText(/^Saved bid \/ ask · Oct 16, 2030/)).toBeVisible();
     expect(screen.getByText("$490.00")).toBeVisible();
     await act(async () => { finish(response({ ...payload, puts: [{...quote, bid: 5}] })); });
@@ -562,6 +568,9 @@ describe("Put decisions", () => {
     fireEvent.click(screen.getByRole("combobox", { name: "Expiration" }));
     fireEvent.click(screen.getByRole("option", { name: /Dec 20/ }));
     expect(screen.getByText(/Loading QQQ option chain/)).toBeInTheDocument();
+    const expiration = screen.getByRole("combobox", { name: "Expiration" });
+    expect(expiration).toHaveTextContent(/Dec 20/);
+    expect(expiration).not.toHaveTextContent(/unavailable/i);
     expect(screen.queryByLabelText("Selected contract quote")).not.toBeInTheDocument();
     expect(screen.queryByRole("slider")).not.toBeInTheDocument();
     resolveChain({ ...initial, expiry: alternate, puts: [{ ...quote, symbol: "QQQ301220P00475000", bid: 5 }] });

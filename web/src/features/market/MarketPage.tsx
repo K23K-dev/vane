@@ -13,11 +13,12 @@ type Status = {
 
 export type MarketPageProps = Status & { data: MarketSnapshot | null; revision?: number };
 
-export default function MarketPage({title, marketDate, children, loading, error, saved, onRefresh}:
-  Status & {title: string; marketDate?: string; children: ReactNode}) {
+export default function MarketPage({title, selector, marketDate, children, loading, error, saved, onRefresh}:
+  Status & {title: string; selector?: ReactNode; marketDate?: string; children: ReactNode}) {
   return <main className="market-shell">
     <header className="market-title-row">
       <h1>{title}</h1>
+      {selector}
       {marketDate && <span className="market-close"><CalendarDays size={15} aria-hidden="true"/>Close · {formatDate(marketDate)}</span>}
       {saved && <span className="market-saved" role="status">Saved overview</span>}
       <button className="market-refresh" type="button" onClick={onRefresh} disabled={loading} aria-label="Refresh market data">

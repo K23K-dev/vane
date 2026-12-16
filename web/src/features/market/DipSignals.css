@@ -3,21 +3,21 @@
   padding: 0 20px 8px;
 }
 .dip-summary {
-  min-height: 75px; display: flex; align-items: center; justify-content: space-between;
-  gap: 10px; padding-block: 18px;
+  min-height: 57px; display: flex; align-items: center; justify-content: space-between;
+  gap: 10px; padding-block: 12px;
 }
 .dip-level { color: var(--subtle); font: 500 12px/1.4 var(--sans); }
 .dip-level .add-size { background: var(--accent-soft); color: var(--accent); border-radius: var(--radius-small); padding: 5px 9px; }
 .dip-preset {
   flex: 1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "icon name arrow" "icon status arrow"; align-items: center;
-  align-content: center; column-gap: 13px; row-gap: 5px; text-align: left;
+  align-content: center; column-gap: 12px; row-gap: 3px; text-align: left;
   font: 540 14px/1.35 var(--sans); font-variant-numeric: tabular-nums;
-  width: 100%; min-height: 73px; padding: 12px 0;
+  width: 100%; min-height: 55px; padding: 8px 0;
   background: transparent; border: 0; border-top: 1px solid var(--row-line);
 }
 .dip-icon {
-  grid-area: icon; display: grid; place-items: center; width: 34px; height: 34px;
+  grid-area: icon; display: grid; place-items: center; width: 31px; height: 31px;
   background: var(--surface-soft); color: var(--muted); border-radius: var(--radius-control);
 }
 .dip-icon svg { width: 17px; height: 17px; }

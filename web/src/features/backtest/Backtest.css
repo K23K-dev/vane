@@ -10,7 +10,10 @@
   display: grid; grid-template-columns: minmax(0,1fr) clamp(332px, 31cqw, 396px);
   align-items: start; gap: var(--gap); font-size: 13.5px;
 }
-.bt-results { grid-area: 1 / 1; display: grid; gap: var(--gap); min-width: 0; container: bt-results / inline-size; grid-template-columns: minmax(0,1fr); }
+.bt-results {
+  grid-area: 1 / 1; display: grid; gap: var(--gap); min-width: 0; container: bt-results / inline-size;
+  grid-template-columns: minmax(0,1fr); --loading-plot-height: clamp(330px, 38cqw + 90px, 475px);
+}
 .bt-empty { display: grid; place-items: center; min-height: 390px; color: var(--muted); }
 .bt-alert { background: #30281b; color: #f4c485; border-radius: var(--radius-control); padding: 9px 14px; }
 

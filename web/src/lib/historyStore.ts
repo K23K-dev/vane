@@ -6,7 +6,7 @@ import { readLocalJson, saveLocal } from "./storage";
 export const openingIndicator = "spy";
 const openingKey = `vane.market-${openingIndicator}.v1`;
 const eligible = new Set([
-  "spx", "vix", "cape", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
+  "spx", "vix", "cape", "forward_pe", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
   "treasury10y", "yield_curve", "effr",
 ]);
 const store = "histories";

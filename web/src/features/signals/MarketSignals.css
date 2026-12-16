@@ -13,7 +13,10 @@
     }
   }
 }
-.hc-results { display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr); container: study / inline-size; }
+.hc-results {
+  display: grid; gap: var(--gap); grid-template-columns: minmax(0,1fr); container: study / inline-size;
+  --loading-plot-height: clamp(290px, 39cqw + 75px, 470px);
+}
 .hc-head, .hc-head h2, .hc-enable, .hc-overlap {
   display: flex; align-items: center; gap: 9px;
 }

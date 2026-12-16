@@ -1,5 +1,6 @@
 import { Component, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
+import { LoadingRows } from "./Loading";
 
 // React caches failed lazy imports. Remounting the same view can only retry render errors.
 class ViewLoadError extends Error {}
@@ -24,7 +25,10 @@ export default class ViewBoundary extends Component<Props, State> {
   render() {
     const {label, children} = this.props;
     if (!this.state.failure) {
-      return <Suspense fallback={<main role="status">Loading {label.toLowerCase()}…</main>}>
+      return <Suspense fallback={<main className="view-loading">
+        <header aria-hidden="true"><span className="skeleton"/></header>
+        <div className="panel"><LoadingRows label={`Loading ${label.toLowerCase()}…`} rows={6}/></div>
+      </main>}>
         {children}
       </Suspense>;
     }

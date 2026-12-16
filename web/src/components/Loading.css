@@ -1,0 +1,36 @@
+/* Quick cache hits can paint immediately, without waiting for an animation. */
+@keyframes loading-pulse { 50% { opacity: .52; } }
+.skeleton, .loading-rows, .loading-chart-header, .loading-axis {
+  animation: loading-pulse 1.8s ease-in-out 180ms infinite;
+}
+.skeleton, .loading-rows div > span, .loading-chart-header > span, .loading-axis > span {
+  display: block; height: 11px; border-radius: var(--radius-small);
+  background: color-mix(in srgb, var(--line-strong) 62%, var(--surface));
+}
+.loading-rows { padding-inline: var(--gap); }
+.loading-rows > div {
+  display: grid; align-items: center; grid-template-columns: 1.5fr 1fr 1fr;
+  height: var(--loading-row-height, 52px); gap: 8%;
+}
+.loading-rows > div + div { border-top: 1px solid var(--row-line); }
+.loading-rows div > span:first-child { width: 78%; }
+.loading-rows div:nth-child(3n) > span:first-child { width: 56%; }
+.loading-rows div > span:not(:first-child) { width: 63%; justify-self: end; }
+.loading-chart {
+  display: flex; flex-direction: column; flex: 1; gap: 18px;
+  padding: clamp(16px, 2vw, 26px); color: var(--muted); font: 460 13px/1.4 var(--sans);
+}
+.loading-chart-header {
+  display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 16px;
+}
+.loading-chart-header span:first-child { width: min(90%, 154px); height: 16px; }
+.loading-chart-header span:nth-child(2) { width: min(85%, 175px); height: 24px; justify-self: end; }
+.loading-chart-header span:last-child { width: min(78%, 121px); height: 30px; }
+.loading-plot {
+  flex: 1; min-height: var(--loading-plot-height, clamp(230px, 34dvh, 410px));
+  display: grid; place-items: center;
+  background: linear-gradient(var(--row-line) 1px, transparent 1px) 0 0 / 100% 20%;
+  border-bottom: 1px solid var(--row-line);
+}
+.loading-axis { display: flex; justify-content: space-between; }
+.loading-axis span { height: 9px; width: min(12%, 42px); }

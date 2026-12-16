@@ -10,6 +10,7 @@ import EntryEditor from "./components/EntryEditor";
 import EntryActivity from "./components/EntryActivity";
 import DateField from "../../components/DateField";
 import Dropdown from "../../components/Dropdown";
+import { LoadingChart } from "../../components/Loading";
 import TickerInput from "../../components/TickerInput";
 import PortfolioChart, { seriesColor } from "./components/PortfolioChart";
 import "./Backtest.css";
@@ -223,9 +224,8 @@ export default function Backtest() {
           <div className="panel"><PortfolioChart result={run.result}/></div>
           <BacktestPerformance result={run.result} rates={run.rates}/>
           <EntryActivity result={run.result} draft={run.draft}/>
-        </> : <div className="panel bt-empty" role="status">
-          {busy ? "Loading adjusted prices…" : "Check the settings and run your backtest."}
-        </div>}
+        </> : busy ? <div className="panel"><LoadingChart label="Loading adjusted prices…"/></div>
+          : <div className="panel bt-empty" role="status">Check the settings and run your backtest.</div>}
       </div>
     </div>
   </main>;
