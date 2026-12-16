@@ -88,6 +88,29 @@ def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
     assert reads == [("earnings", {}), ("calendar", {})]
 
 
+def test_public_calendar_repairs_partial_saved_day_offline(hosted, monkeypatch):
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=UTC):
+            return cls(2026, 12, 16, 16, tzinfo=UTC).astimezone(tz)
+
+    stamp = "2026-12-15T23:31:00Z"
+    saved = {"events": [], "fetched_at": stamp, "warnings": ["BLS calendar unavailable."],
+             "unavailable_sources": ["BLS"],
+             "unavailable_releases": ["Consumer Price Index", "Employment Situation"],
+             "release_fetched_at": {"Producer Price Index": stamp}}
+    monkeypatch.setattr(vercel_api, "datetime", Clock)
+    monkeypatch.setattr(vercel_api.cloud_snapshots, "read_snapshot", lambda section: saved)
+    monkeypatch.setattr(vercel_api, "economic_calendar", lambda: pytest.fail("network request on saved day"))
+    response = hosted.get("/api/calendar")
+    assert response.status_code == 200
+    result = response.json()
+    assert len(result["events"]) == 18
+    assert result["events"][0]["date"] == "2027-01-08"
+    assert result["unavailable_sources"] == []
+    assert not saved["events"]
+
+
 def test_serverless_defaults_to_temp_and_keeps_hosted_imports_private(monkeypatch):
     monkeypatch.setenv("VANE_SERVERLESS", "1")
     monkeypatch.delenv("VANE_CACHE_DIR", raising=False)

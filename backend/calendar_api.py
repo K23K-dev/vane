@@ -22,6 +22,7 @@ from backend.settings import Settings
 EASTERN = ZoneInfo("America/New_York")
 CALENDAR_HORIZON = timedelta(days=183)
 BLS = "https://www.bls.gov/schedule/news_release/bls.ics"
+BLS_MIRROR = "https://k23k-dev.github.io/vane/bls-calendar.json"
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FRED_RELEASES = "https://fred.stlouisfed.org/releases/calendar"
 FRED_IDS = {"Consumer Price Index": 10, "Employment Situation": 50, "Producer Price Index": 46}
@@ -76,6 +77,23 @@ class CalendarEvent(BaseModel):
 class Schedule(BaseModel):
     fetched_at: datetime
     events: list[CalendarEvent]
+
+
+def validate_bls_schedule(schedule: Schedule, now: datetime) -> Schedule:
+    """Reject error pages, truncated tables and unexpected source links before use."""
+    if not schedule.fetched_at.tzinfo or schedule.fetched_at > now:
+        raise ValueError("Invalid BLS verification time")
+    start = schedule.fetched_at.astimezone(EASTERN).date()
+    dates: dict[str, set[date]] = {title: set() for title in RELEASE_PAGES}
+    for row in schedule.events:
+        if (row.title not in RELEASE_PAGES or row.source_url != RELEASE_PAGES[row.title]
+                or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", row.time_et or "")
+                or row.date in dates[row.title] or not start <= row.date <= start + timedelta(days=730)):
+            raise ValueError("Invalid BLS release")
+        dates[row.title].add(row.date)
+    if any(sum(day <= start + CALENDAR_HORIZON for day in days) < 3 for days in dates.values()):
+        raise ValueError("Incomplete BLS release schedule")
+    return schedule
 
 
 class EconomicCalendar(Schedule):
@@ -408,12 +426,16 @@ class CalendarService:
 
     @staticmethod
     def _download(client: httpx.Client, now: datetime, needed: set[str]) -> dict[str, list[CalendarEvent]]:
-        today = now.astimezone(EASTERN).date()
+        local = now.astimezone(EASTERN)
+        today = local.date()
+        end = today + CALENDAR_HORIZON
         results: dict[str, list[CalendarEvent]] = {}
 
         def add(rows: list[CalendarEvent], wanted: set[str]) -> None:
             for event in rows:
-                if event.title in wanted and event.date >= today:
+                # An elapsed release from this morning must not suppress the
+                # next provider or overwrite a schedule that still has dates.
+                if event.title in wanted and event.date <= end and event.is_upcoming(local):
                     results.setdefault(event.title, []).append(event)
 
         # A historical-only BLS iCalendar file can lag the individual release

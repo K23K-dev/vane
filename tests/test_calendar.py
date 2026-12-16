@@ -125,6 +125,27 @@ def test_fred_time_zone_and_release_identity():
     assert untimed.date == date(2026, 7, 10) and untimed.time_et is None
 
 
+def test_evening_refresh_ignores_elapsed_and_out_of_window_reports(tmp_path):
+    now = datetime(2026, 12, 15, 23, 31, tzinfo=UTC)
+    title = "Producer Price Index"
+
+    def source(request):
+        url = str(request.url)
+        if url == RELEASE_PAGES[title]:
+            return httpx.Response(200, text=bls_page(title, "Dec. 15, 2026"))
+        if url == BLS:
+            return httpx.Response(200, text=event(title, ":20270817T123000Z"))
+        if url.startswith(FRED_RELEASES) and request.url.params["rid"] == "46":
+            return httpx.Response(200, text=fred_page(46, title, "Thursday January 14, 2027"))
+        return published(request)
+
+    with httpx.Client(transport=httpx.MockTransport(source)) as client:
+        schedule = CalendarService(DiskCache(tmp_path)).upcoming(client, now)
+    [ppi] = [row for row in schedule.events if row.title == title]
+    assert ppi.date == date(2027, 1, 14)
+    assert ppi.source_url.startswith(FRED_RELEASES)
+
+
 def nyfed_month(title, day, content):
     return f"""<p>All Eastern Time.</p><table><tr><td class="ts-data-table-head">
       <div>{title}</div></td></tr></table><table class="research-table-1col"><tr><td>

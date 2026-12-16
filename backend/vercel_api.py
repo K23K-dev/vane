@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import os
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
@@ -14,6 +15,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from backend import cloud_snapshots
 from backend.cache import DiskCache
 from backend.calendar_api import EconomicCalendar, economic_calendar
+from backend.calendar_backup import supplement_bls
 from backend.earnings_api import EarningsCalendar, earnings_calendar
 from backend.market import MarketSnapshot
 from backend.market_api import market_service, market_snapshot, router as market_router
@@ -76,7 +78,8 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     @app.get("/api/calendar", response_model=EconomicCalendar)
     def calendar():
         saved = cloud_snapshots.read_snapshot("calendar")
-        return saved if saved is not None else economic_calendar()
+        schedule = EconomicCalendar.model_validate(saved if saved is not None else economic_calendar())
+        return supplement_bls(schedule, datetime.now(UTC))
 
     @app.get("/api/earnings", response_model=EarningsCalendar)
     def earnings(wait: bool = False):

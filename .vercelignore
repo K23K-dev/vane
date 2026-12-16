@@ -5,6 +5,7 @@
 .git/
 .github/
 data/*
+!data/bls-calendar.json
 !data/tsp-fund-prices.csv
 !data/treasury-3mo.csv
 tests/

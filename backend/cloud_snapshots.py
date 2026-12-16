@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import gzip
 import io
+import logging
 import os
 import threading
 import time
+import zlib
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import UTC, date, datetime, timedelta
@@ -19,7 +21,9 @@ from backend.calendar_api import (
     EconomicCalendar,
     economic_calendar,
 )
+from backend.calendar_backup import supplement_bls
 from backend.earnings_api import EarningsCalendar, earnings_calendar
+from backend.feed_http import calendar_client
 from backend.market import (
     FEAR_GREED,
     MONTHLY_MAX_AGE,
@@ -41,6 +45,7 @@ _locks = {name: threading.Lock() for name in MODELS}
 _pool = ThreadPoolExecutor(max_workers=len(MODELS), thread_name_prefix="hosted-feed")
 _batch_lock = threading.Lock()
 _running: dict[str, Future] = {}
+log = logging.getLogger(__name__)
 
 
 def _configured() -> bool:
@@ -108,6 +113,18 @@ def _decode(section: str, raw: bytes) -> dict:
     return MODELS[section].model_validate_json(body).model_dump(mode="json")
 
 
+def _read_valid(section: str, path: str) -> dict | None:
+    raw = _blobs.get(path)
+    if raw is None:
+        return None
+    try:
+        return _decode(section, raw)
+    except (ValueError, gzip.BadGzipFile, EOFError, zlib.error) as exc:
+        # One corrupt or obsolete object must not hide older verified copies.
+        log.warning("Skipping invalid %s snapshot (%s)", section, type(exc).__name__)
+        return None
+
+
 def _load(section: str, today: date) -> tuple[date, dict] | None:
     # Most warm requests use memory; most cold requests need just one cheap
     # private GET. Only a missed publication needs the more expensive list API.
@@ -115,18 +132,18 @@ def _load(section: str, today: date) -> tuple[date, dict] | None:
     for day in (today, _previous_weekday(today)):
         path = _key(section, day)
         tried.add(path)
-        raw = _blobs.get(path)
-        if raw is not None:
-            return day, _decode(section, raw)
+        data = _read_valid(section, path)
+        if data is not None:
+            return day, data
     for path in _blobs.list(section, 3):
         if path in tried:
             continue
         day = date.fromordinal(date.max.toordinal() - int(path.rsplit("/", 1)[1].split(".")[0]))
         if path != _key(section, day) or day > today:
             continue
-        raw = _blobs.get(path)
-        if raw is not None:
-            return day, _decode(section, raw)
+        data = _read_valid(section, path)
+        if data is not None:
+            return day, data
     return None
 
 
@@ -178,7 +195,8 @@ def _fetch(section: str):
     if section == "earnings":
         return earnings_calendar(wait=True)
     if section == "calendar":
-        return economic_calendar()
+        current = economic_calendar()
+        return supplement_bls(current, datetime.now(UTC), calendar_client.get())
     raise ValueError(f"Unknown snapshot section: {section}")
 
 
@@ -206,14 +224,18 @@ def _calendar_snapshot(current: EconomicCalendar, previous: dict | None, now: da
         for title in sorted(titles):
             rows, stamp = current.release(group, title)
             old_rows, old_stamp = prior.release(group, title) if prior else ([], None)
+            rows = [event for event in rows if event.is_upcoming(local)]
+            old_rows = [event for event in old_rows if event.is_upcoming(local)]
+            # A timestamp alone doesn't verify future coverage. This also
+            # handles older snapshots captured just after a release.
+            if old_rows and (not rows or (stamp and old_stamp and stamp < old_stamp)):
+                failed.add(group)
+                missing.add(title)
             if title in missing:
-                if old_stamp and (not stamp or old_stamp >= stamp):
+                if old_rows and old_stamp and (not rows or not stamp or old_stamp >= stamp):
                     rows, stamp = old_rows, old_stamp
             elif stamp:
-                if old_stamp and stamp < old_stamp:
-                    return None
                 succeeded = True
-            rows = [event for event in rows if event.is_upcoming(local)]
             if stamp and (rows or title not in missing):
                 observed[group] = min(stamp, observed.get(group, stamp))
                 release_stamps[title] = stamp
@@ -312,7 +334,7 @@ def _capture(section: str, today: date, deadline: float) -> str:
         _blobs.put(path, gzip.compress(body, compresslevel=5))
     except Exception:
         # A simultaneous invocation may already have created the same immutable day.
-        if _blobs.get(path) is not None:
+        if _read_valid(section, path) is not None:
             return "already_saved"
         raise
     with _locks[section]:
@@ -341,8 +363,9 @@ def refresh_snapshots() -> dict:
     for name, job in jobs.items():
         try:
             sections[name] = job.result() if job in completed else "timeout"
-        except Exception:
+        except Exception as exc:
             # Internal provider errors may contain credentials or request headers.
+            log.warning("Refresh failed for %s (%s)", name, type(exc).__name__)
             sections[name] = "unavailable"
     good = all(value in {"already_saved", "saved"} for value in sections.values())
     return {"status": "complete" if good else "partial", "sections": sections}

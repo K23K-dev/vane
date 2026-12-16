@@ -131,6 +131,37 @@ def test_informational_warnings_are_usable(deployed):
     assert cloud.refresh_snapshots()["status"] == "complete"
 
 
+@pytest.mark.parametrize("bad", [b"invalid", gzip.compress(b"truncated")[:-5], gzip.compress(b'{"events":[]}')])
+@pytest.mark.parametrize("section", ["market", "calendar", "earnings"])
+def test_corrupt_snapshot_does_not_mask_previous_verified_day(deployed, section, bad):
+    clock, store, _ = deployed
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    store.put(cloud._key(section, clock.now.date()), bad)
+    cloud._memory.clear()
+    previous = cloud.read_snapshot(section)
+    assert any("snapshot from 2026-12-09" in w for w in previous["warnings"])
+
+
+def test_elapsed_row_with_new_stamp_does_not_erase_previous_future_schedule(deployed):
+    clock, _, data = deployed
+    title = "Producer Price Index"
+    saved_at = clock.now
+    ppi = {**data["calendar"]["events"][0], "title": title, "date": "2027-01-14"}
+    gdp = {**ppi, "title": "GDP", "date": "2027-01-28"}
+    data["calendar"].update(events=[ppi, gdp], warnings=[])
+    assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
+    clock.now = datetime(2026, 12, 15, 23, tzinfo=UTC)
+    changed = {**gdp, "date": "2027-01-29"}
+    data["calendar"].update(events=[{**ppi, "date": "2026-12-15"}, changed],
+                            fetched_at=clock.now.isoformat(), release_fetched_at={title: clock.now.isoformat()})
+    assert cloud.refresh_snapshots()["sections"]["calendar"] == "saved"
+    result = cloud.read_snapshot("calendar")
+    assert result["events"] == [ppi, changed]
+    assert datetime.fromisoformat(result["release_fetched_at"][title]) == saved_at
+    assert title in result["unavailable_releases"]
+
+
 def sentiment(day=None):
     score = 20 if day else None
     rating = "extreme fear" if day else None
