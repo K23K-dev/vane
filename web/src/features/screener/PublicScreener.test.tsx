@@ -20,9 +20,33 @@ const companies = () => screen.getAllByRole("button", {name: /^View .* details/}
 
 describe("Public SEC screener", () => {
   beforeEach(() => {
+    vi.stubEnv("VITE_HOSTED_RESEARCH", "0");
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ok: true, json: async () => data}));
   });
-  afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
+  afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it("loads the weekly snapshot without downloading the backup", async () => {
+    vi.stubEnv("VITE_HOSTED_RESEARCH", "1");
+    const weekly = {as_of: "2026-12-15", source: "SEC EDGAR · Original 10-K filings",
+      stocks: Array.from({length: 490}, (_, i) => ({...first, symbol: "CO" + i, cik: i+1}))};
+    vi.mocked(fetch).mockResolvedValueOnce({ok: true, json: async () => weekly} as Response);
+    render(<PublicScreener/>);
+    expect(await screen.findByText(/490 stocks/)).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith("https://k23k-dev.github.io/vane/sec-fundamentals.json",
+      expect.objectContaining({credentials: "omit", referrerPolicy: "no-referrer"}));
+  });
+
+  it.each(["unreachable", "incomplete"])("uses the local snapshot if Pages is %s", async reason => {
+    vi.stubEnv("VITE_HOSTED_RESEARCH", "1");
+    if (reason === "unreachable") vi.mocked(fetch).mockRejectedValueOnce(new Error("network"));
+    else vi.mocked(fetch).mockResolvedValueOnce({ok: true, json: async () => ({stocks: []})} as Response);
+    render(<PublicScreener/>);
+    await screen.findByRole("table");
+    expect(companies()).toEqual(["AGC", "BET", "GM"]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenLastCalledWith("/data/sec-fundamentals.json", expect.anything());
+  });
 
   it("sorts missing metrics last, applies presets and keeps filtering in the browser", async () => {
     const user = userEvent.setup();

@@ -24,6 +24,32 @@ type Company = {
   quality: Metric; roic: Metric; growth: Metric; margin: Metric; net_leverage: Metric; annual: Annual[];
 };
 type Snapshot = {as_of: string; source: string; stocks: Company[]};
+
+// Only the public build uses the weekly Actions output. The bundled file is
+// independently deployable and also works during a Pages outage.
+const published = "https://k23k-dev.github.io/vane/sec-fundamentals.json";
+async function readSnapshot(signal: AbortSignal): Promise<Snapshot> {
+  if (import.meta.env.VITE_HOSTED_RESEARCH === "1") {
+    try {
+      const response = await fetch(published, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+        credentials: "omit", referrerPolicy: "no-referrer", redirect: "error",
+      });
+      if (response.ok) {
+        const snapshot: Snapshot = await response.json();
+        if (snapshot.source === "SEC EDGAR · Original 10-K filings"
+            && /^\d{4}-\d{2}-\d{2}$/.test(snapshot.as_of)
+            && Array.isArray(snapshot.stocks) && snapshot.stocks.length >= 400
+            && snapshot.stocks.every(s => typeof s.symbol === "string" && typeof s.name === "string"
+              && Array.isArray(s.annual) && s.annual.length)) return snapshot;
+      }
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+  }
+  return fetchJson<Snapshot>("/data/sec-fundamentals.json", signal);
+}
+
 const columns = [
   ["symbol", "Company"], ["sector", "Sector"], ["quality", "Quality"], ["roic", "3Y ROIC"],
   ["growth", "3Y sales CAGR"], ["margin", "Net margin"], ["net_leverage", "Net debt / EBITDA"],
@@ -163,7 +189,7 @@ export default function PublicScreener() {
     const controller = new AbortController();
     const {signal} = controller;
     setError(false);
-    fetchJson<Snapshot>("/data/sec-fundamentals.json", signal).then(snapshot => {
+    readSnapshot(signal).then(snapshot => {
       if (!Array.isArray(snapshot.stocks) || !snapshot.stocks.length) throw new Error();
       if (!signal.aborted) setData(snapshot);
     }).catch(() => { if (!signal.aborted) setError(true); });

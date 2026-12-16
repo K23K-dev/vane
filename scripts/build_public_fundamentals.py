@@ -16,11 +16,14 @@ import argparse
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 import time
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta
+from email.utils import parsedate_to_datetime
+from functools import partial
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -46,6 +49,8 @@ PARTS = {
 TICKERS = "https://www.sec.gov/files/company_tickers.json"
 SEC = "https://data.sec.gov"
 SOURCE = "SEC EDGAR · Original 10-K filings"
+_RETRIES = 3
+_RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
 
 def sector(sic: str) -> str:
@@ -205,6 +210,43 @@ def _annual(payload: dict, issuer: dict, as_of: date) -> list[dict]:
     return years
 
 
+def _retry_after(response: httpx.Response) -> float:
+    value = response.headers.get("Retry-After", "").strip()
+    if value.isdecimal():
+        return float(value)
+    if value:
+        try:
+            deadline = parsedate_to_datetime(value)
+            if deadline.tzinfo is not None:
+                return deadline.timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return 30 if response.status_code == 429 else 0
+
+
+def _sec_json(client: httpx.Client, url: str) -> dict:
+    # All issuers share this sequential reader. Space even the first attempt
+    # of each new URL so a refresh cannot exceed four requests per second.
+    delay = .25
+    attempt = 0
+    while True:
+        time.sleep(delay)
+        retry_after = 0
+        try:
+            response = client.get(url)
+        except (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError):
+            if attempt == _RETRIES:
+                raise
+        else:
+            if response.status_code not in _RETRYABLE_STATUS or attempt == _RETRIES:
+                return response.raise_for_status().json()
+            retry_after = _retry_after(response)
+            if retry_after > 300:  # Leave a longer cooldown to the next scheduled run.
+                response.raise_for_status()
+        delay = max(2 ** attempt, retry_after)
+        attempt += 1
+
+
 def refresh(previous: dict, as_of: date, get) -> list[dict]:
     """Refresh a fixed cohort using SEC submissions and only changed Company Facts."""
     if previous["source"] != SOURCE or date.fromisoformat(previous["as_of"]) > as_of:
@@ -226,12 +268,18 @@ def refresh(previous: dict, as_of: date, get) -> list[dict]:
         issuer = _identity(cik, symbol, profile)
         recent = profile["filings"]["recent"]
         prior = old["annual"][-1]
-        changed = any(form == "10-K" and prior["filed"] < filed <= as_of.isoformat()
-                      for form, filed in zip(recent["form"], recent["filingDate"], strict=True))
-        if changed or issuer["sector"] != old["sector"]:
+        latest = max((filed for form, filed in zip(recent["form"], recent["filingDate"], strict=True)
+                      if form == "10-K" and prior["filed"] < filed <= as_of.isoformat()), default=None)
+        if latest or issuer["sector"] != old["sector"]:
             payload = get(f"{SEC}/api/xbrl/companyfacts/CIK{cik:010d}.json")
             item = stock(issuer, _annual(payload, issuer, as_of), as_of)
-            if not item or (changed and item["annual"][-1]["filed"] <= prior["filed"]):
+            if latest and (not item or item["annual"][-1]["filed"] != latest):
+                # Submissions can precede Company Facts. Retry from the seed next run.
+                logging.getLogger(__name__).warning(
+                    "Omitting %s because SEC Company Facts lack a usable 10-K filed %s.", symbol, latest
+                )
+                continue
+            if not item:
                 raise ValueError(f"Incomplete Company Facts update for {symbol}.")
             result.append(item)
         elif (as_of - date.fromisoformat(prior["end"])).days <= 550:
@@ -251,17 +299,14 @@ def main() -> None:
         stocks = seed(args.archive_cache)
         minimum = 400
     else:
-        user_agent = os.environ.get("SEC_USER_AGENT")
-        if not user_agent:
+        user_agent = os.environ.get("SEC_USER_AGENT", "").strip()
+        if not (user_agent.isascii() and user_agent.isprintable()
+                and re.search(r"[A-Za-z].*\s+[^\s@]+@[^\s@.]+(?:\.[A-Za-z0-9-]+)+\b", user_agent)):
             parser.error("Set SEC_USER_AGENT to your organization and contact email for EDGAR access.")
         previous = json.loads(args.refresh.read_bytes())
         day = datetime.now(ZoneInfo("America/New_York")).date() - timedelta(days=1)
         with httpx.Client(headers={"User-Agent": user_agent}, timeout=45) as client:
-            def get(url):
-                time.sleep(.25)
-                return client.get(url).raise_for_status().json()
-
-            stocks = refresh(previous, day, get)
+            stocks = refresh(previous, day, partial(_sec_json, client))
         minimum = max(400, .95 * len(previous["stocks"]))
     if (len(stocks) < minimum or len({row["symbol"] for row in stocks}) != len(stocks)
             or len({row["cik"] for row in stocks}) != len(stocks)):

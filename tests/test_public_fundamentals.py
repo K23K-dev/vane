@@ -1,7 +1,10 @@
 import hashlib
 import json
+import sys
 from datetime import date
+from functools import partial
 
+import httpx
 import pytest
 
 from scripts import build_public_fundamentals as feed
@@ -93,6 +96,31 @@ def test_direct_updates_use_company_facts_only_for_changed_annual_reports():
         feed.refresh(previous, DAY, inputs.__getitem__)
 
 
+@pytest.mark.parametrize("latest_parsed_year", [None, 2023, 2024, 2025])
+def test_refresh_requires_latest_10k_at_cutoff_and_keeps_other_issuers(monkeypatch, caplog, latest_parsed_year):
+    cutoff = date(2026, 2, 1)
+    old = feed.stock(ISSUER, [annual(2023)], date(2024, 3, 1))
+    other = {**feed.stock(ISSUER, [annual(2025)], cutoff), "cik": 46, "symbol": "XYZ"}
+    previous = {"source": feed.SOURCE, "as_of": cutoff.isoformat(), "stocks": [old, other]}
+    inputs = {feed.TICKERS: {}, f"{feed.SEC}/api/xbrl/companyfacts/CIK0000000045.json": {}}
+    for cik, symbol in [(45, "ABC"), (46, "XYZ")]:
+        inputs[feed.TICKERS][str(cik)] = {"ticker": symbol, "cik_str": cik}
+        inputs[f"{feed.SEC}/submissions/CIK{cik:010d}.json"] = {
+            "cik": cik, "tickers": [symbol], "name": "Example", "sic": "3571", "sicDescription": "Computers",
+            "filings": {"recent": {"form": ["10-K", "10-K", "10-K", "10-Q"],
+                                   "filingDate": ["2027-02-01", "2025-02-01", "2026-02-01", "2026-03-01"]}},
+        }
+    parsed = [annual(latest_parsed_year)] if latest_parsed_year else []
+    monkeypatch.setattr(feed, "_annual", lambda payload, issuer, as_of: parsed)
+    result = feed.refresh(previous, cutoff, inputs.__getitem__)
+    if latest_parsed_year == 2025:
+        assert result == [feed.stock(ISSUER, parsed, cutoff), other]
+        assert not caplog.records
+    else:
+        assert result == [other]
+        assert "Omitting ABC" in caplog.text and "2026-02-01" in caplog.text
+
+
 def test_contract_fees_alone_are_not_consolidated_bank_revenue():
     year = annual(2025, operating_income=10, revenue=5)
     fee = {"item": "RevenueFromContractWithCustomerExcludingAssessedTax", "unit_type": "USD",
@@ -106,3 +134,68 @@ def test_contract_fees_alone_are_not_consolidated_bank_revenue():
              {**fee, "item": "InterestIncomeExpenseNet", "val_text": 30}]
     feed._reconcile_revenue(bank, [year], items)
     assert year["revenue"] == 40
+
+
+def test_sec_reader_paces_separate_urls_and_retries_transient_errors(monkeypatch):
+    waits = []
+    monkeypatch.setattr(feed.time, "sleep", waits.append)
+    results = iter([httpx.ReadTimeout("timeout"), httpx.RemoteProtocolError("interrupted"), 503, 200, 200])
+
+    def handler(request):
+        result = next(results)
+        if isinstance(result, Exception):
+            raise result
+        return httpx.Response(result, json={"url": str(request.url)})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        for url in (feed.TICKERS, f"{feed.SEC}/submissions/CIK0000000045.json"):
+            assert feed._sec_json(client, url) == {"url": url}
+    assert waits == [.25, 1, 2, 4, .25]
+
+
+@pytest.mark.parametrize(("header", "delay"), [
+    ("13", 13), ("Thu, 01 Jan 1970 00:00:20 GMT", 20), ("invalid", 30), ("0", 1),
+])
+def test_sec_throttling_respects_retry_after(monkeypatch, header, delay):
+    waits = []
+    monkeypatch.setattr(feed.time, "sleep", waits.append)
+    monkeypatch.setattr(feed.time, "time", lambda: 0)
+    replies = iter([httpx.Response(429, headers={"Retry-After": header}), httpx.Response(200, json={})])
+    with httpx.Client(transport=httpx.MockTransport(lambda request: next(replies))) as client:
+        assert feed._sec_json(client, feed.TICKERS) == {}
+    assert waits == [.25, delay]
+
+
+@pytest.mark.parametrize(("status", "waits"), [
+    (403, [.25]), (404, [.25]), (429, [.25]), (502, [.25, 1, 2, 4]),
+])
+def test_sec_request_failures_preserve_snapshot(tmp_path, monkeypatch, status, waits):
+    snapshot = tmp_path / "screen.json"
+    previous = json.dumps({"source": feed.SOURCE, "as_of": "2020-01-01", "stocks": []})
+    snapshot.write_text(previous)
+    monkeypatch.setenv("SEC_USER_AGENT", "Vane <research@example.org>")
+    monkeypatch.setattr(sys, "argv", ["build", "--refresh", str(snapshot), "--output", str(snapshot)])
+    slept = []
+    monkeypatch.setattr(feed.time, "sleep", slept.append)
+
+    def send(request):
+        assert request.headers["User-Agent"] == "Vane <research@example.org>"
+        headers = {"Retry-After": "600"} if status == 429 else {}
+        return httpx.Response(status, headers=headers)
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(send)))
+    with pytest.raises(httpx.HTTPStatusError) as exc:
+        feed.main()
+    assert exc.value.response.status_code == status
+    assert slept == waits
+    assert snapshot.read_text() == previous
+
+
+@pytest.mark.parametrize("identity", ["", "Vane", "research@example.org", "Vane research@example.org\nInjected: bad"])
+def test_sec_requires_identifying_header_before_refresh(monkeypatch, identity, capsys):
+    monkeypatch.setenv("SEC_USER_AGENT", identity)
+    monkeypatch.setattr(sys, "argv", ["build", "--refresh", "missing.json", "--output", "screen.json"])
+    with pytest.raises(SystemExit) as exc:
+        feed.main()
+    assert exc.value.code == 2
+    assert "SEC_USER_AGENT" in capsys.readouterr().err

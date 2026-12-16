@@ -1,0 +1,57 @@
+name: Refresh SEC screener
+
+on:
+  schedule:
+    - cron: "23 10 * * 6" # Saturday morning, after Friday's filings
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sec-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'K23K-dev/vane' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.8.17"
+          enable-cache: true
+          cache-suffix: hosted
+      - run: uv sync --locked
+      - name: Build and validate the public 10-K data
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          mkdir "$RUNNER_TEMP/screen"
+          .venv/bin/python -m scripts.build_public_fundamentals \
+            --refresh web/public/data/sec-fundamentals.json \
+            --output "$RUNNER_TEMP/screen/sec-fundamentals.json"
+      - name: Package only the generated data
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: ${{ runner.temp }}/screen
+          retention-days: 1
+
+  publish:
+    needs: refresh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}sec-fundamentals.json
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

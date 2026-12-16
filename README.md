@@ -4,7 +4,7 @@ A dashboard for tracking U.S. markets, earnings, options strategies and Bitcoin,
 
 ## Public research tools
 
-**[Screener](https://vane.k23k.dev/?view=screener)** filters a dated sample of 497 issuers using original SEC 10-K figures through October 4, 2026. Search or sort, compare growth, profitability, ROIC and leverage, and open any company to see the annual results and links to its filings. Stars save a watchlist in the browser. The sample is fixed. It does not track current index membership or prices.
+**[Screener](https://vane.k23k.dev/?view=screener)** filters a fixed sample of up to 497 issuers using original SEC 10-K figures. The header shows the filing cutoff for the data you are viewing. Search or sort, compare growth, profitability, ROIC and leverage, and open any company to see the annual results and links to its filings. Stars save a watchlist in the browser. The sample does not track current index membership or prices.
 
 The public Quality score uses the first five factors in the local Quality table below. It rescales 90 possible points to 100 and requires all five inputs. Share dilution needs split history, so the public calculation omits it. Financials and real estate have different capital structures and are left unscored. Gaps in comparable filing data leave some metrics blank.
 
@@ -12,10 +12,18 @@ The public Quality score uses the first five factors in the local Quality table 
 
 ### Public data and updates
 
-- The browser reads the published [SEC filing data](https://www.sec.gov/about/webmaster-frequently-asked-questions) from `web/public/data/sec-fundamentals.json`. The initial build used [archived Company Facts](https://huggingface.co/datasets/DenyTranDFW/edgar_xbrl_companyfacts/tree/e4088db1b10363c29719508935991a851587d17c) and [SEC submissions](https://huggingface.co/datasets/syncster-data/economic-data/blob/10990903244941e14a354db9882057f32968a2a7/sec/README.md). The sample updates on publication of a new file. With a descriptive `SEC_USER_AGENT` containing a contact address, run `uv run python -m scripts.build_public_fundamentals --refresh web/public/data/sec-fundamentals.json --output web/public/data/sec-fundamentals.json` and review the results before publishing.
+- The browser reads [SEC filing data](https://www.sec.gov/about/webmaster-frequently-asked-questions) from the [weekly snapshot](https://k23k-dev.github.io/vane/sec-fundamentals.json). If the file cannot be loaded, it uses the bundled October 4, 2026 snapshot in `web/public/data/sec-fundamentals.json`. The initial build used [archived Company Facts](https://huggingface.co/datasets/DenyTranDFW/edgar_xbrl_companyfacts/tree/e4088db1b10363c29719508935991a851587d17c) and [SEC submissions](https://huggingface.co/datasets/syncster-data/economic-data/blob/10990903244941e14a354db9882057f32968a2a7/sec/README.md).
 - The historical sample uses daily closes adjusted for splits and dividends from Boris Marjanovic’s [Huge Stock Market Dataset, v3](https://www.kaggle.com/datasets/borismarjanovic/price-volume-data-for-all-us-stocks-etfs) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)). The earliest series start in 1990. Missing sessions stay missing. Rebuild with `python -m scripts.build_price_archive path/to/archive.zip`.
 - The hosted API checks [TSP share prices](https://www.tsp.gov/data/fund-price-history.csv) and the Federal Reserve Board’s [three-month Treasury series via FRED](https://fred.stlouisfed.org/series/DGS3MO). Bundled observations run through December 15 and December 14, 2026 respectively. If a provider fails, Vane uses those observations and can extend yields with the [Treasury's daily curve](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics). The last shared close appears above the results.
-- The public tools require no sign-in, new subscription or new scheduled worker. Static files are served from the CDN. Successful fund and rate requests can be cached for one hour. Personal-use stock-price queries and the full scan remain local.
+- The public tools require no sign-in or subscription. Static files are served from the CDN. Successful fund and rate requests can be cached for one hour. Personal-use stock-price queries and the full scan remain local.
+
+### GitHub Actions
+
+[CI](https://github.com/K23K-dev/vane/actions/workflows/ci.yml) runs on pull requests, pushes to `main` and manual dispatch. It runs pytest and Vitest, type-checks and builds the public dashboard, then exercises FastAPI with external data providers offline. It only reads the repository. Vercel deploys pushes to `main` independently.
+
+[Refresh SEC screener](https://github.com/K23K-dev/vane/actions/workflows/refresh-sec.yml) runs on Saturdays at 10:23 UTC and can be started from **Run workflow** on `main`. Set the Actions secret `SEC_USER_AGENT` to a descriptive name and contact email per the [SEC access guidelines](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data). Under **Settings → Pages**, select **GitHub Actions** as the source. Only the generated JSON goes to Pages. The workflow never writes to Git or triggers a Vercel deployment.
+
+Each run checks the original sample against SEC submissions through the previous Eastern calendar day. Issuers missing results for a newer filing are omitted and retried next time. A download error, inconsistent identifiers, duplicate issuers or coverage below 95% stops publication and leaves the last successful snapshot in place. To check a refresh locally, set `SEC_USER_AGENT` in the environment and run `uv run python -m scripts.build_public_fundamentals --refresh web/public/data/sec-fundamentals.json --output screen.json`.
 
 ## Using Vane
 
