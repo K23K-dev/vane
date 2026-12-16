@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from quantdesk.screener import archive as feed
+from backend.screener import archive as feed
 
 
 def test_only_verified_ranges_are_cached_and_reused_across_sessions(tmp_path, monkeypatch):

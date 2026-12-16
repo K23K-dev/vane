@@ -4,9 +4,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from quantdesk import cloud_snapshots, market_api
-from quantdesk.market import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, SPX, MarketSnapshot, _equity, _indicator
-from quantdesk.vercel_api import create_hosted_app
+from backend import cloud_snapshots, market_api
+from backend.market import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, SPX, MarketSnapshot, _equity, _indicator
+from backend.vercel_api import create_hosted_app
 
 
 @pytest.fixture(params=["local", "hosted"])

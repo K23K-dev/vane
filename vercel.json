@@ -1,19 +1,17 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "framework": null,
-  "installCommand": "npm --prefix web ci --no-audit --no-fund",
-  "buildCommand": "npm --prefix web run build",
-  "outputDirectory": "web/dist",
+  "framework": "fastapi",
+  "buildCommand": "npm --prefix web ci --no-audit --no-fund && VITE_HOSTED_RESEARCH=1 npm --prefix web run build",
+  "build": { "env": { "VERCEL_FASTAPI_STATIC_CDN": "1" } },
+  "env": { "VANE_SERVERLESS": "1" },
   "regions": ["iad1"],
   "functions": {
-    "api/index.py": {
+    "backend/main.py": {
       "maxDuration": 300,
-      "excludeFiles": "{web/**,data/**,tests/**,scripts/**,.venv/**,.env*,.git/**}"
+      "includeFiles": "{web/dist/**,data/tsp-fund-prices.csv,data/treasury-3mo.csv}",
+      "excludeFiles": "{web/node_modules/**,web/src/**,web/public/**,data/cache/**,tests/**,scripts/**,.venv/**,.env*,.git/**}"
     }
   },
-  "rewrites": [
-    { "source": "/api/:path*", "destination": "/api/index" }
-  ],
   "crons": [
     { "path": "/api/cron/refresh", "schedule": "0 23 * * 1-5" }
   ],

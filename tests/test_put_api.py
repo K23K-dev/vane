@@ -8,8 +8,8 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from quantdesk import option_opcalc, put_api, put_monitor
-from quantdesk.option_chain import YAHOO_SOURCE, CallRow, CallSnapshot, PutRow, PutSnapshot
+from backend import option_opcalc, put_api, put_monitor
+from backend.option_chain import YAHOO_SOURCE, CallRow, CallSnapshot, PutRow, PutSnapshot
 
 
 URL = "/api/puts/QQQ"
@@ -42,7 +42,7 @@ def call_snapshot(requested, now, ticker, *, source=YAHOO_SOURCE, two_sided=True
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     config = {"token": "", "now": NOW}
-    monkeypatch.delenv("QUANTDESK_HOSTED", raising=False)
+    monkeypatch.delenv("VANE_HOSTED", raising=False)
 
     class Clock(datetime):
         @classmethod
@@ -86,7 +86,7 @@ def test_only_online_chains_are_available(api):
 
 def test_setup_prompt_only_appears_on_desktop(api, monkeypatch):
     assert api.client.get(URL).json()["quote_setup_required"]
-    monkeypatch.setenv("QUANTDESK_HOSTED", "true")
+    monkeypatch.setenv("VANE_HOSTED", "true")
     put_api._monitor.cache_clear()
     assert not api.client.get(URL).json()["quote_setup_required"]
     assert put_api.get_puts("QQQ").quote_setup_required
@@ -131,7 +131,7 @@ def test_saved_call_reads_specific_expiry_preserving_quote_times_and_provider_sc
 
 def test_saved_chain_suppresses_hosted_setup_and_never_waits_on_pending_refresh(api, monkeypatch):
     assert api.client.get(URL).json()["quote_setup_required"]
-    monkeypatch.setenv("QUANTDESK_HOSTED", "true")
+    monkeypatch.setenv("VANE_HOSTED", "true")
     put_api._monitor.cache_clear()
     assert api.client.get(URL + "/saved").status_code == 404
     hosted = api.client.get(URL).json()
@@ -262,7 +262,7 @@ def test_wrong_side_from_configured_provider_falls_back_to_yahoo_calls(api):
 def test_hosted_call_chain_keeps_last_trade_without_desktop_key_prompt(api, monkeypatch):
     api.yahoo_calls.side_effect = lambda *args: call_snapshot(*args, two_sided=False)
     assert api.client.get(CALL_URL).json()["quote_setup_required"]
-    monkeypatch.setenv("QUANTDESK_HOSTED", "true")
+    monkeypatch.setenv("VANE_HOSTED", "true")
     put_api._monitor.cache_clear()
     chain = api.client.get(CALL_URL).json()
     assert not chain["quote_setup_required"]

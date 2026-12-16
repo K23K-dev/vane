@@ -18,6 +18,7 @@ export const recentlyLoaded = (received: number) => Date.now() >= received && Da
 class TabCache {
   study?: StudySetup;
   backtest?: BacktestSession;
+  readonly importedPrices = new Map<string, Price[]>();
   treasury?: { rates: Price[]; received: number };
   screener?: { data: Scan; received: number };
   screenState?: ScreenState;

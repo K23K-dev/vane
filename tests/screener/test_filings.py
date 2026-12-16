@@ -1,6 +1,6 @@
 import pytest
 
-from quantdesk.screener.filings import history, parse_filings
+from backend.screener.filings import history, parse_filings
 
 
 def report(period, end, filed, *, start, sales, income, extra=()):

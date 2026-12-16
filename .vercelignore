@@ -4,7 +4,9 @@
 .venv/
 .git/
 .github/
-data/
+data/*
+!data/tsp-fund-prices.csv
+!data/treasury-3mo.csv
 tests/
 scripts/
 .pytest_cache/

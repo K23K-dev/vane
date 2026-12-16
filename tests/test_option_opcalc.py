@@ -4,8 +4,8 @@ from hashlib import sha256
 import httpx
 import pytest
 
-from quantdesk import option_opcalc as provider
-from quantdesk.cache import DiskCache
+from backend import option_opcalc as provider
+from backend.cache import DiskCache
 
 NOW = datetime(2026, 12, 10, 18, tzinfo=UTC)
 EXPIRY = date(2027, 1, 8)

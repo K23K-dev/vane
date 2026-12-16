@@ -3,8 +3,8 @@ from datetime import datetime, timedelta
 import httpx
 import pytest
 
-from quantdesk.screener import quotes as feeds
-from quantdesk.cache import DiskCache
+from backend.screener import quotes as feeds
+from backend.cache import DiskCache
 
 
 SP = b"""<table id="constituents">

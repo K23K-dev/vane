@@ -13,6 +13,7 @@
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.2.6",
     "lucide-react": "^1.89.0",
+    "papaparse": "^5.7.2",
     "react": "^19.1.1",
     "react-dom": "^19.1.1"
   },
@@ -20,6 +21,7 @@
     "@testing-library/jest-dom": "^6.8.0",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19.1.10",
     "@types/react-dom": "^19.1.7",
     "@vitejs/plugin-react": "^5.0.2",

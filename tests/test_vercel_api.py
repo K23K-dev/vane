@@ -6,7 +6,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from quantdesk import settings, vercel_api
+from backend import settings, vercel_api
 
 
 @pytest.fixture
@@ -89,8 +89,8 @@ def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
 
 
 def test_serverless_defaults_to_temp_and_keeps_hosted_imports_private(monkeypatch):
-    monkeypatch.setenv("QUANTDESK_SERVERLESS", "1")
-    monkeypatch.delenv("QUANTDESK_CACHE_DIR", raising=False)
+    monkeypatch.setenv("VANE_SERVERLESS", "1")
+    monkeypatch.delenv("VANE_CACHE_DIR", raising=False)
     monkeypatch.delenv("OPC_API_KEY", raising=False)
     assert settings.is_hosted() and settings.Settings.from_env().cache_dir == Path(gettempdir()) / "disclosed" / "cache"
     monkeypatch.setattr(settings, "dotenv_values", lambda *a, **k: pytest.fail("local secrets file read"))

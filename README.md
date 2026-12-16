@@ -1,6 +1,21 @@
 # Vane
 
-A local dashboard for tracking U.S. markets, earnings, options strategies, and Bitcoin, with a stock screener and portfolio backtester.
+A dashboard for tracking U.S. markets, earnings, options strategies and Bitcoin, with a stock screener and portfolio backtester. [Open Vane](https://vane.k23k.dev).
+
+## Public research tools
+
+**[Screener](https://vane.k23k.dev/?view=screener)** filters a dated sample of 497 issuers using original SEC 10-K figures through October 4, 2026. Search or sort, compare growth, profitability, ROIC and leverage, and open any company to see the annual results and links to its filings. Stars save a watchlist in the browser. The sample is fixed. It does not track current index membership or prices.
+
+The public Quality score uses the first five factors in the local Quality table below. It rescales 90 possible points to 100 and requires all five inputs. Share dilution needs split history, so the public calculation omits it. Financials and real estate have different capital structures and are left unscored. Gaps in comparable filing data leave some metrics blank.
+
+**[Backtest](https://vane.k23k.dev/?view=backtest)** starts with the C Fund and a 60% C / 40% F allocation. Choose among 16 [Thrift Savings Plan funds](https://catalog.data.gov/dataset/share-price-data), or compare selected stocks and ETFs in the historical archive. The 45 archive series end November 10, 2017. Use **Compare SPY & QQQ** for a historical example. To use other tickers or newer prices, choose **Import price history** and select files such as `NVDA.csv` with `Date` (YYYY-MM-DD) and `Adj Close` columns. Select the imported tickers in Allocations. Imported histories stay in the browser tab and take precedence over matching archive symbols until reload.
+
+### Public data and updates
+
+- The browser reads the published [SEC filing data](https://www.sec.gov/about/webmaster-frequently-asked-questions) from `web/public/data/sec-fundamentals.json`. The initial build used [archived Company Facts](https://huggingface.co/datasets/DenyTranDFW/edgar_xbrl_companyfacts/tree/e4088db1b10363c29719508935991a851587d17c) and [SEC submissions](https://huggingface.co/datasets/syncster-data/economic-data/blob/10990903244941e14a354db9882057f32968a2a7/sec/README.md). The sample updates on publication of a new file. With a descriptive `SEC_USER_AGENT` containing a contact address, run `uv run python -m scripts.build_public_fundamentals --refresh web/public/data/sec-fundamentals.json --output web/public/data/sec-fundamentals.json` and review the results before publishing.
+- The historical sample uses daily closes adjusted for splits and dividends from Boris Marjanovic’s [Huge Stock Market Dataset, v3](https://www.kaggle.com/datasets/borismarjanovic/price-volume-data-for-all-us-stocks-etfs) ([CC0](https://creativecommons.org/publicdomain/zero/1.0/)). The earliest series start in 1990. Missing sessions stay missing. Rebuild with `python -m scripts.build_price_archive path/to/archive.zip`.
+- The hosted API checks [TSP share prices](https://www.tsp.gov/data/fund-price-history.csv) and the Federal Reserve Board’s [three-month Treasury series via FRED](https://fred.stlouisfed.org/series/DGS3MO). Bundled observations run through December 15 and December 14, 2026 respectively. If a provider fails, Vane uses those observations and can extend yields with the [Treasury's daily curve](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics). The last shared close appears above the results.
+- The public tools require no sign-in, new subscription or new scheduled worker. Static files are served from the CDN. Successful fund and rate requests can be cached for one hour. Personal-use stock-price queries and the full scan remain local.
 
 ## Using Vane
 
@@ -55,7 +70,7 @@ The browser remembers the last ticker with available contracts and one pinned co
 - **Bitcoin drawdowns** compare the current price or a historical close with the highest intraday price over 52 weeks or all available history through that day. Select either figure to see the peak price and date. A gap in daily highs disables the affected comparison.
 - **Crypto Fear & Greed** uses the daily 0–100 score and rating from [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/). Its chart compares each day with 1, 7 and 30 days earlier. Delayed scores show the observation date and disappear after two days.
 
-### Portfolio backtest
+### Local portfolio backtest
 
 Open [Backtest](http://127.0.0.1:8765/?view=backtest) locally to test one portfolio or compare up to three. The editable example compares BRK.B with a 60% VTI / 40% BND portfolio. On a phone, choose **Edit portfolios** to see the inputs. Enter up to ten distinct US-listed USD stocks or ETFs per portfolio and assign positive weights that total 100%. **Equal weight** distributes whole hundredths of a percent. **Run backtest** applies edits, and the browser saves the last successful setup. Switching tabs preserves the draft and the previous result separately.
 
@@ -145,7 +160,7 @@ Run `python -m scripts.screen_replay <folder> --download-prices` with the suppli
 
 The fixed 30-company sample has survivorship bias and incomplete coverage. Each June from 2015 through 2025, the replay uses earlier original filings only, sector peers within the sample and the last June close. Portfolios rebalance equally at the next session's close and hold to the following July rebalance. Total returns use adjusted closes, idle cash earns zero and costs and taxes are omitted. The replay approximates invested capital with debt plus equity, EBITDA with operating income plus D&A, and market cap with last reported shares times price. It cannot establish how the full historical index membership would have performed.
 
-The local scan uses Wikipedia index membership, [Yahoo Finance through yfinance](https://github.com/ranaroussi/yfinance) and [Cboe options listings](https://www.cboe.com/markets/us/options/symbol-directory/equity-index-options). It needs no key. The screener is available on loopback addresses and excluded from the Vercel API. Yahoo data is intended for personal use.
+The local scan uses Wikipedia index membership, [Yahoo Finance through yfinance](https://github.com/ranaroussi/yfinance) and [Cboe options listings](https://www.cboe.com/markets/us/options/symbol-directory/equity-index-options). It needs no key. This scan runs only in the local version. Yahoo data is intended for personal use.
 
 ## Loading and refreshing
 
@@ -182,7 +197,7 @@ npm --prefix web run build
 Then start the app with:
 
 ```powershell
-uv run --extra screener quantdesk
+uv run --extra screener vane
 ```
 
 Open `http://127.0.0.1:8765` in a browser. Keep the terminal open while using the app and press `Ctrl+C` to stop it.
@@ -195,7 +210,7 @@ The [public dashboard](https://vane.k23k.dev) runs on Vercel Hobby, which serves
 
 The weekday refresh starts in the 23:00–23:59 UTC window, after the US market closes. It writes market data, earnings, and economic events to the project's private Blob store. Option chains load on demand. The hosted schedule runs independently of the Windows task. [Vercel Hobby cron timing](https://vercel.com/docs/cron-jobs/usage-and-pricing)
 
-Pushing to `main` in [the GitHub repository](https://github.com/K23K-dev/vane) triggers a production deployment. Check the release in the [Vercel project](https://vercel.com/kevin-kous-projects/disclosed/deployments).
+Pushing to `main` in [the GitHub repository](https://github.com/K23K-dev/vane) triggers a production deployment. Check the release in the [Vercel project](https://vercel.com/kevin-kous-projects/vane/deployments). The FastAPI entry point is `backend.main:app` for both local and hosted use. Vercel sets `VANE_SERVERLESS=1` for the backend and builds React with `VITE_HOSTED_RESEARCH=1`. For local development, leave both flags unset.
 
 ## Private deployment with Docker
 
@@ -212,9 +227,9 @@ If you already have a `disclosed-data` volume, keep that name in the mount to re
 
 Open `http://127.0.0.1:8766`. For a remote host, keep access private through a VPN or an authenticated HTTPS gateway covering the entire site, including `/api`. The application has no built-in user authentication. Review each data provider's display rights before sharing market data with anyone else.
 
-The container listens on `0.0.0.0` internally. It uses the host's `PORT` when supplied, otherwise `QUANTDESK_PORT` or port `8765`. Docker's health check calls `GET /api/health`. Query the same endpoint through your gateway to check external routing. It reports application health independently of upstream data availability.
+The container listens on `0.0.0.0` internally. It uses the host's `PORT` when supplied, otherwise `VANE_PORT` or port `8765`. Docker's health check calls `GET /api/health`. Query the same endpoint through your gateway to check external routing. It reports application health independently of upstream data availability.
 
-The image enables `QUANTDESK_HOSTED=1`. Its background scheduler uses America/New_York time for the 9:35 a.m. and 3:55 p.m. weekday options checks and the 6:30 p.m. full update. It catches up after restarts. Keep the process running between requests and reuse the same volume across releases. Check the most recent data refresh results inside the container with these commands.
+The image enables `VANE_HOSTED=1`. Its background scheduler uses America/New_York time for the 9:35 a.m. and 3:55 p.m. weekday options checks and the 6:30 p.m. full update. It catches up after restarts. Keep the process running between requests and reuse the same volume across releases. Check the most recent data refresh results inside the container with these commands.
 
 ```powershell
 docker exec vane cat /data/cache/daily-refresh.json
@@ -238,10 +253,13 @@ docker exec vane cat /data/cache/options-refresh.json
 | `web/src/charts/` | Shared price history charts, candle grouping, drawdowns and overlays |
 | `web/src/components/` | Reusable controls and company logos |
 | `web/src/lib/` | Shared requests, formatting, ticker normalization and tab state |
-| `quantdesk/` | Python application, market feeds, options, calendars and daily refresh |
-| `quantdesk/screener/` | Scan assembly, SEC and Yahoo data, scoring and local routes |
+| `backend/main.py` | FastAPI entry point for the web app and API |
+| `backend/` | Market feeds, options, calendars, public fund histories and refresh logic |
+| `backend/screener/` | Scan assembly, SEC and Yahoo data, scoring and local routes |
 | `tests/` | Python tests, with screener tests in `tests/screener/` |
-| `scripts/` | Local refresh installation and historical screen replay |
+| `scripts/` | Public data builds, local refresh installation and historical screen replay |
+| `web/public/data/` | Public SEC sample and historical archive |
+| `data/` | Fallback fund and yield observations plus a gitignored local cache |
 
 Generated files in `data/cache/` and `web/dist/` stay out of source control. The watchlist lives in browser storage.
 
@@ -250,7 +268,7 @@ Generated files in `data/cache/` and `web/dist/` stay out of source control. The
 After [setup](#run), run the API in one terminal:
 
 ```powershell
-uv run --extra screener uvicorn quantdesk.api:app --reload --host 127.0.0.1 --port 8765
+uv run --extra screener uvicorn backend.main:app --reload --host 127.0.0.1 --port 8765
 ```
 
 Run the Vite interface in a second terminal:

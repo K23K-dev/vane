@@ -2,10 +2,10 @@ from datetime import datetime
 
 import yfinance
 
-from quantdesk.cache import DiskCache
-from quantdesk.screener.api import ScreenService
-from quantdesk.screener.history import price_history
-from quantdesk.screener.scan import SNAPSHOT
+from backend.cache import DiskCache
+from backend.screener.api import ScreenService
+from backend.screener.history import price_history
+from backend.screener.scan import SNAPSHOT
 
 
 def provider(monkeypatch, closes):

@@ -18,17 +18,17 @@ WORKDIR /app
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    QUANTDESK_HOST=0.0.0.0 \
-    QUANTDESK_HOSTED=1 \
-    QUANTDESK_CACHE_DIR=/data/cache \
+    VANE_HOST=0.0.0.0 \
+    VANE_HOSTED=1 \
+    VANE_CACHE_DIR=/data/cache \
     XDG_CACHE_HOME=/data/cache
 RUN groupadd --gid 10001 disclosed \
     && useradd --uid 10001 --gid disclosed --create-home disclosed \
     && install -d -o disclosed -g disclosed /data /data/cache
 COPY --from=dependencies /app/.venv /app/.venv
-COPY quantdesk/ /app/quantdesk/
+COPY backend/ /app/backend/
 COPY --from=web /build/web/dist /app/web/dist
 USER disclosed
 EXPOSE 8765
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD ["python", "-c", "import os, urllib.request; port = os.getenv('PORT') or os.getenv('QUANTDESK_PORT', '8765'); urllib.request.urlopen('http://127.0.0.1:' + port + '/api/health', timeout=3).close()"]
-CMD ["python", "-m", "quantdesk"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s CMD ["python", "-c", "import os, urllib.request; port = os.getenv('PORT') or os.getenv('VANE_PORT', '8765'); urllib.request.urlopen('http://127.0.0.1:' + port + '/api/health', timeout=3).close()"]
+CMD ["python", "-m", "backend"]

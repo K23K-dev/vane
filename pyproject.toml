@@ -3,9 +3,9 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "quantdesk"
+name = "vane"
 version = "0.1.0"
-description = "U.S. market indicators, earnings calendars, cash-secured puts and covered calls"
+description = "Vane market dashboard, stock screener and portfolio backtester"
 requires-python = ">=3.11"
 dependencies = [
     "beautifulsoup4>=4.11.1,<5",
@@ -28,10 +28,16 @@ screener = [
 ]
 
 [project.scripts]
-quantdesk = "quantdesk.__main__:main"
+vane = "backend.__main__:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["quantdesk"]
+packages = ["backend"]
+
+[tool.vercel]
+entrypoint = "backend.main:app"
+
+[tool.vercel.fastapi.static]
+cdn = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

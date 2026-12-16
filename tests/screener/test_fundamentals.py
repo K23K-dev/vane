@@ -1,7 +1,7 @@
 import pytest
 from yfinance.exceptions import YFRateLimitError
 
-from quantdesk.screener import fundamentals as feed, valuation_prices, yahoo
+from backend.screener import fundamentals as feed, valuation_prices, yahoo
 
 
 def point(value, year=2024, currency="USD", period="12M"):

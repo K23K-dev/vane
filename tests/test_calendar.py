@@ -5,9 +5,9 @@ from time import time
 import httpx
 import pytest
 
-from quantdesk import calendar_api
-from quantdesk.cache import DiskCache
-from quantdesk.calendar_api import (
+from backend import calendar_api
+from backend.cache import DiskCache
+from backend.calendar_api import (
     BEA,
     BEA_ICS,
     BLS,
@@ -32,7 +32,7 @@ from quantdesk.calendar_api import (
 
 @pytest.fixture(autouse=True)
 def skip_crawl_delay(monkeypatch):
-    monkeypatch.setattr("quantdesk.calendar_api.sleep", lambda _: None)
+    monkeypatch.setattr("backend.calendar_api.sleep", lambda _: None)
 
 
 def event(summary, stamp, status="CONFIRMED"):
@@ -213,10 +213,10 @@ def test_calendar_route_reads_disk_without_initializing_httpx(tmp_path, monkeypa
 def test_feed_clients_reused_until_lifespan_shutdown(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from quantdesk import __version__
-    from quantdesk.app import create_app
-    from quantdesk.feed_http import close_feed_clients
-    from quantdesk.market import MarketService
+    from backend import __version__
+    from backend.main import create_app
+    from backend.feed_http import close_feed_clients
+    from backend.market import MarketService
 
     close_feed_clients()
     created = []
@@ -229,7 +229,7 @@ def test_feed_clients_reused_until_lifespan_shutdown(tmp_path, monkeypatch):
         created.append(client)
         return client
 
-    monkeypatch.setattr("quantdesk.app.is_hosted", lambda: False)
+    monkeypatch.setattr("backend.main.is_hosted", lambda: False)
     app = create_app()
     monkeypatch.setattr(httpx, "Client", factory)
     now = datetime(2026, 12, 10, 12, tzinfo=UTC)

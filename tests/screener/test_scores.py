@@ -1,6 +1,6 @@
 import pytest
 
-from quantdesk.screener.scan import add_peers, metrics
+from backend.screener.scan import add_peers, metrics
 
 
 def year(i):

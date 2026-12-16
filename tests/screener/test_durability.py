@@ -1,6 +1,6 @@
 import pytest
 
-from quantdesk.screener.durability import durability
+from backend.screener.durability import durability
 
 
 @pytest.fixture

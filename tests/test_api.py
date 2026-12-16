@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
-from quantdesk.app import create_app
-from quantdesk.errors import SecurityNotFoundError, UpstreamDataError
-from quantdesk.models import ChartResponse, SearchResponse
+from backend.main import create_app
+from backend.errors import SecurityNotFoundError, UpstreamDataError
+from backend.models import ChartResponse, SearchResponse
 
 
 class StubService:

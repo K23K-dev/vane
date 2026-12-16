@@ -13,9 +13,11 @@ import { pollVisible } from "./lib/refresh";
 import { recentlyLoaded, TabCacheProvider } from "./lib/tabCache";
 
 const MarketSignals = lazy(() => import("./features/signals/MarketSignals"));
+const hosted = import.meta.env.VITE_HOSTED_RESEARCH === "1";
 const StockScreener = lazy(() => import("./features/screener/StockScreener"));
+const PublicScreener = lazy(() => import("./features/screener/PublicScreener"));
 const Backtest = lazy(() => import("./features/backtest/Backtest"));
-const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+const research = hosted || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const views = ([
   { id: "market", label: "Market", icon: ChartCandlestick },
   { id: "signals", label: "Signals", icon: Activity },
@@ -24,7 +26,7 @@ const views = ([
   { id: "options", label: "Options", icon: Layers3 },
   { id: "earnings", label: "Earnings", icon: CalendarDays },
   { id: "crypto", label: "Crypto", icon: Bitcoin },
-] as const).filter(item => local || (item.id !== "screener" && item.id !== "backtest"));
+] as const).filter(item => research || (item.id !== "screener" && item.id !== "backtest"));
 type AppView = typeof views[number]["id"];
 
 function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
@@ -49,7 +51,7 @@ function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; re
     return { view, side: params.get("strategy") === "covered-call" ? "call" : "put", symbol };
   }
   const hash = window.location.hash.slice(1);
-  if (!view && (hash === "earnings" || hash === "crypto" || (local && hash === "backtest"))) {
+  if (!view && (hash === "earnings" || hash === "crypto" || (research && hash === "backtest"))) {
     return { view: hash, replace: viewUrl(hash) };
   }
   return { view: view ?? "market" };
@@ -136,7 +138,7 @@ function Dashboard() {
   return (
     <div className={"app-shell" + (compact ? " compact-nav" : "")}>
       <header className="site-header">
-        <div className={local ? "site-bar local-nav" : "site-bar"}>
+        <div className={research ? "site-bar local-nav" : "site-bar"}>
           <a
             className="wordmark"
             href="/"
@@ -173,7 +175,7 @@ function Dashboard() {
       )}
       {view === "screener" && (
         <Suspense fallback={<main role="status">Loading screener…</main>}>
-          <StockScreener onOptions={ticker => openView("options", "put", ticker)}/>
+          {hosted ? <PublicScreener/> : <StockScreener onOptions={ticker => openView("options", "put", ticker)}/>}
         </Suspense>
       )}
       {view === "backtest" && (

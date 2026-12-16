@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from quantdesk.screener import fundamentals, valuation_prices as feed, yahoo
+from backend.screener import fundamentals, valuation_prices as feed, yahoo
 
 
 def _moment(day, hour=9):

@@ -11,7 +11,7 @@ from statistics import mean
 import pandas as pd
 import yfinance as yf
 
-from quantdesk.screener.scan import add_peers, metrics
+from backend.screener.scan import add_peers, metrics
 from scripts.screen_replay_inputs import annual_asof, load_history
 
 # Fixed groups; never fill a small sector with unrelated companies.

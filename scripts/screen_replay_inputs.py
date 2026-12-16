@@ -18,7 +18,7 @@ import json
 from datetime import date
 from pathlib import Path
 
-from quantdesk.screener.filings import history
+from backend.screener.filings import history
 
 
 def company_history(payload: dict) -> list[dict]:

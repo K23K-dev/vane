@@ -1,0 +1,130 @@
+from datetime import date
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from backend import public_backtest as feed
+from backend.cache import DiskCache
+
+
+def csv_file(*rows):
+    header = "Date," + ",".join(feed._FUNDS.values())
+    data = [f"{day}," + ",".join(
+        "" if column.startswith("L ") and day < "2024-07-02" else value
+        for column in feed._FUNDS.values()
+    ) for day, value in rows]
+    return "\n".join([header, *data, "," * len(feed._FUNDS)])
+
+
+SAMPLE = csv_file(("2024-07-03", "13.5"), ("2024-07-02", "12"), ("2024-07-01", "11"))
+
+
+@pytest.fixture
+def hosted(tmp_path, monkeypatch):
+    requests = []
+    responses = []
+
+    def fetch(request):
+        requests.append(str(request.url))
+        return responses.pop(0)
+
+    monkeypatch.setattr(feed, "_BUNDLE", tmp_path / "missing.csv")
+    app = FastAPI()
+    app.include_router(feed.public_backtest_router(DiskCache(tmp_path)))
+    with httpx.Client(transport=httpx.MockTransport(fetch)) as http, TestClient(app) as client:
+        monkeypatch.setattr(feed.market_client, "get", lambda: http)
+        yield client, requests, responses
+
+
+def test_only_fixed_fund_ids_share_one_download_and_use_actual_start_dates(hosted):
+    client, requests, responses = hosted
+    for symbol in ("AAPL", "C", "TSP-C.US", "TSP2025", "TSP2076", "TSP2080"):
+        assert client.get("/api/backtest/" + symbol).status_code == 422
+    assert requests == []
+    responses.append(httpx.Response(200, text=SAMPLE))
+    result = client.get("/api/backtest/tsp-c")
+    assert result.status_code == 200
+    assert result.json() == {"symbol": "TSP-C", "prices": [
+        {"date": "2024-07-01", "value": 11},
+        {"date": "2024-07-02", "value": 12},
+        {"date": "2024-07-03", "value": 13.5},
+    ]}
+    for symbol in ("TSP-LIN", "TSP2030", "TSP2075"):
+        assert client.get("/api/backtest/" + symbol).json()["prices"] == result.json()["prices"][1:]
+    assert requests == [feed._SOURCE]
+
+
+def test_bundled_snapshot_has_all_16_funds_and_excludes_non_business_days():
+    histories = feed._parse(feed._BUNDLE.read_text(encoding="utf-8"), date(2026, 12, 15))
+    assert len(histories) == 16
+    assert all(series[-1]["date"] == "2026-12-15" for series in histories.values())
+    assert histories["TSP-C"][0]["date"] == "2003-06-02"
+    assert histories["TSP2075"][0]["date"] == "2025-06-30"
+    assert [histories["TSP-" + fund][-1]["value"] for fund in "CSIFG"] == [
+        111.5037, 105.1819, 58.0899, 20.9685, 20.4767,
+    ]
+
+
+@pytest.mark.parametrize("bad", ["NaN", "inf", "-1", "0", ""])
+def test_invalid_fund_prices_are_rejected(bad):
+    with pytest.raises(ValueError):
+        feed._parse(SAMPLE.replace("13.5", bad, 1), date(2024, 7, 3))
+
+
+def test_missing_snapshot_and_failed_feed_return_a_clear_error_with_backoff(hosted):
+    client, requests, responses = hosted
+    responses.append(httpx.Response(403))
+    for symbol in ("TSP-C", "TSP-S"):
+        result = client.get("/api/backtest/" + symbol)
+        assert result.status_code == 502
+        assert "TSP share price history" in result.json()["detail"]
+    assert requests == [feed._SOURCE]
+
+
+def test_offline_fallback_then_refresh_never_regresses_to_older_or_malformed_data(hosted, monkeypatch):
+    client, requests, responses = hosted
+    feed._BUNDLE.write_text(SAMPLE, encoding="utf-8")
+    elapsed = 0
+    monkeypatch.setattr(feed, "monotonic", lambda: elapsed)
+    responses.extend([
+        httpx.Response(403),
+        httpx.Response(200, text=csv_file(("2024-07-02", "12"), ("2024-07-01", "11"))),
+        httpx.Response(200, text=csv_file(("2024-07-05", "15"), ("2024-07-03", "13.5"),
+                                        ("2024-07-02", "12"), ("2024-07-01", "11"))),
+        httpx.Response(200, text="<html>unavailable</html>"),
+    ])
+    for elapsed, end in [(0, "03"), (899, "03"), (900, "03"), (4500, "05"), (8100, "05")]:
+        assert client.get("/api/backtest/TSP-F").json()["prices"][-1]["date"] == "2024-07-" + end
+    assert requests == [feed._SOURCE] * 4
+
+
+def test_treasury_uses_only_the_three_month_series_and_reuses_it(hosted):
+    client, requests, responses = hosted
+    responses.append(httpx.Response(200, text="observation_date,DGS3MO\n2024-07-01,4.25\n"))
+    for _ in range(2):
+        assert client.get("/api/backtest/rates/treasury").json() == {
+            "rates": [{"date": "2024-07-01", "value": 4.25}],
+        }
+    assert requests == ["https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO"]
+
+
+def test_treasury_fallback_extends_the_bundle_without_revising_past_data(hosted, tmp_path, monkeypatch):
+    client, requests, responses = hosted
+    bundle = tmp_path / "treasury.csv"
+    bundle.write_text("observation_date,DGS3MO\n2024-07-01,5.12\n")
+    monkeypatch.setattr(feed, "_RATE_BUNDLE", bundle)
+    responses.extend([httpx.Response(403), httpx.Response(200, text="Date,3 Mo\n07/02/2024,5.13\n07/01/2024,1\n")])
+    for _ in range(2):
+        rates = client.get("/api/backtest/rates/treasury").json()["rates"]
+        assert rates == [{"date": "2024-07-01", "value": 5.12}, {"date": "2024-07-02", "value": 5.13}]
+    assert len(requests) == 2
+
+
+def test_offline_treasury_coverage(hosted):
+    client, _, responses = hosted
+    responses.extend([httpx.Response(502), httpx.Response(502)])
+    rates = client.get("/api/backtest/rates/treasury").json()["rates"]
+    assert len(rates) > 11000
+    assert rates[0]["date"] == "1981-09-01"

@@ -5,6 +5,7 @@ import { todayEastern } from "../../lib/format";
 import { yahooTicker } from "../../lib/ticker";
 import { useTabCache } from "../../lib/tabCache";
 import { entryBudget } from "./entry";
+import { archiveSymbols, funds, hosted } from "./publicFunds";
 
 export type Allocation = { symbol: string; weight: string };
 export type EntryDraft = {
@@ -34,7 +35,7 @@ export function sizeOrders(entry: EntryDraft, initial: number): EntryDraft {
   return {...entry, autoAmounts: true, tiers};
 }
 
-const storageKey = "vane.backtest.v1";
+const storageKey = hosted ? "vane.backtest.public.v1" : "vane.backtest.v1";
 export const earliest = "1900-01-01";
 
 export function yearsBefore(end: string, years: number) {
@@ -48,7 +49,10 @@ export function example(): Draft {
   const end = todayEastern();
   return {
     start: yearsBefore(end, 10), end, initial: "10000", monthly: "0", rebalance: "annually",
-    portfolios: [
+    portfolios: hosted ? [
+      {name: "U.S. large cap", holdings: [{symbol: "TSP-C", weight: "100"}]},
+      {name: "Balanced", holdings: [{symbol: "TSP-C", weight: "60"}, {symbol: "TSP-F", weight: "40"}]},
+    ] : [
       {name: "Berkshire", holdings: [{symbol: "BRK.B", weight: "100"}]},
       {name: "Balanced", holdings: [{symbol: "VTI", weight: "60"}, {symbol: "BND", weight: "40"}]},
     ],
@@ -124,7 +128,8 @@ export function useSharpe(result: Result, appliedRates?: Price[]) {
 }
 
 // Reuse recent symbols across weight changes without downloading the universe.
-async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string, {at: number; prices: Price[]}>) {
+async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string, {at: number; prices: Price[]}>,
+                          imports: Map<string, Price[]>) {
   const tickers = portfolioSymbols(config);
   const histories: Record<string, Price[]> = {};
   for (const symbol of cache.keys()) {
@@ -133,12 +138,20 @@ async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string
   async function worker() {
     while (!signal.aborted && tickers.length) {
       const symbol = tickers.shift()!;
+      const imported = imports.get(symbol);
+      if (hosted && imported) {
+        histories[symbol] = imported;
+        continue;
+      }
       const saved = cache.get(symbol);
       if (saved && Date.now() - saved.at < 60_000) {
         histories[symbol] = saved.prices;
         continue;
       }
-      const data = await fetchJson<History>("/api/backtest/" + encodeURIComponent(symbol), signal);
+      const historical = hosted && archiveSymbols.has(symbol);
+      if (hosted && !historical && !funds.has(symbol)) throw new Error("Import an adjusted price CSV for " + symbol + ".");
+      const url = historical ? "/data/history/" + symbol + ".json" : "/api/backtest/" + encodeURIComponent(symbol);
+      const data = await fetchJson<History>(url, signal);
       if (signal.aborted) return;
       if (data.symbol !== symbol || !Array.isArray(data.prices)) throw new Error("Invalid history for " + symbol + ".");
       histories[symbol] = data.prices;
@@ -156,6 +169,13 @@ export function useBacktest() {
   const [request, setRequest] = useState<{draft: Draft} | null>(() => run ? null : {draft});
   const [error, setError] = useState("");
   const [prices] = useState(() => new Map<string, {at: number; prices: Price[]}>());
+  const [imports, setImports] = useState(() => new Map(cache.importedPrices));
+  function addImports(added: Map<string, Price[]>) {
+    for (const [symbol, rows] of added) cache.importedPrices.set(symbol, rows);
+    setImports(new Map(cache.importedPrices));
+    setError("");
+    setDraft(previous => ({...previous}));
+  }
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);
 
   useEffect(() => {
@@ -167,12 +187,12 @@ export function useBacktest() {
         const config = configFrom(next);
         const cash = config.portfolios.some(({entry}) => entry && (entry.mode !== "lump" || entry.reservePct > 0));
         const [histories, rates] = await Promise.all([
-          loadPrices(config, signal, prices), cash ? loadRates(cache, signal) : undefined,
+          loadPrices(config, signal, prices, imports), cash ? loadRates(cache, signal) : undefined,
         ]);
         if (signal.aborted) return;
         const result = backtest(config, histories, rates);
         setRun({draft: next, result, rates});
-        try {
+        if (!portfolioSymbols(config).some(symbol => imports.has(symbol))) try {
           localStorage.setItem(storageKey, JSON.stringify({draft: next, latest: next.end === todayEastern()}));
         } catch { /* Preferences are optional. */ }
       } catch (cause) {
@@ -185,7 +205,7 @@ export function useBacktest() {
     // A strict-mode remount can discard a run before its first request.
     queueMicrotask(() => { if (!signal.aborted) void execute(request.draft); });
     return () => controller.abort();
-  }, [request, prices, cache]);
+  }, [request, prices, cache, imports]);
 
   function change(next: Draft) {
     setError("");
@@ -198,5 +218,5 @@ export function useBacktest() {
     setRequest({draft: next});
   }
   const dirty = !!run && JSON.stringify(run.draft) !== JSON.stringify(draft);
-  return {draft, run, change, submit, dirty, error, busy: !!request};
+  return {draft, run, change, submit, dirty, error, busy: !!request, imports, addImports};
 }

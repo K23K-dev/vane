@@ -7,8 +7,8 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-from quantdesk import backtest_api as feed
-from quantdesk.cache import DiskCache
+from backend import backtest_api as feed
+from backend.cache import DiskCache
 
 
 def moment(stamp):

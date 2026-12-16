@@ -4,9 +4,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from quantdesk.cache import DiskCache
-from quantdesk.screener import api
-from quantdesk.screener.scan import SNAPSHOT
+from backend.cache import DiskCache
+from backend.screener import api
+from backend.screener.scan import SNAPSHOT
 
 
 def test_refresh_runs_once_and_serves_previous_scan_through_failure(tmp_path, monkeypatch):

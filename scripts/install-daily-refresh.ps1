@@ -15,7 +15,7 @@ if (Get-ScheduledTask -TaskPath '\' -TaskName 'Disclosed Daily Refresh' -ErrorAc
     $taskName = 'Disclosed Daily Refresh'
 }
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
-$action = New-ScheduledTaskAction -Execute $python -Argument '-m quantdesk.daily_refresh --if-due' -WorkingDirectory $project
+$action = New-ScheduledTaskAction -Execute $python -Argument '-m backend.daily_refresh --if-due' -WorkingDirectory $project
 # An offset-free start boundary follows the Windows timezone through daylight saving time.
 $weekdays = 'Monday','Tuesday','Wednesday','Thursday','Friday'
 $morning = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $weekdays -At '9:35 AM'

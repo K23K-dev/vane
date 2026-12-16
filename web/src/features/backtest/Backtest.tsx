@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Copy, Equal, Layers3, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
-import { todayEastern } from "../../lib/format";
+import { formatDate, todayEastern } from "../../lib/format";
+import PriceImport from "./PriceImport";
+import { archiveSymbols, funds, hosted } from "./publicFunds";
 import { earliest, equalWeights, example, useBacktest, yearsBefore, type Allocation, type Basket, type Draft } from "./useBacktest";
 import BacktestPerformance from "./BacktestPerformance";
 import EntryEditor from "./EntryEditor";
@@ -38,16 +40,19 @@ function Settings({draft, change}: Edit) {
   </section>;
 }
 
-function PortfolioEditor({basket, index, count, initial, update, remove, duplicate}: {
+function PortfolioEditor({basket, index, count, initial, update, remove, duplicate, imported}: {
   basket: Basket; index: number; count: number; update: (next: Basket) => void; remove: () => void;
-  initial: number; duplicate: () => void;
+  initial: number; duplicate: () => void; imported: string[];
 }) {
   const {name, holdings} = basket;
   const total = holdings.reduce((sum, h) => sum + Number(h.weight), 0);
   const valid = Math.abs(total - 100) <= .005 && holdings.every(h => Number(h.weight) > 0);
   const prefix = "Portfolio " + (index+1);
   function edit(i: number, patch: Partial<Allocation>) {
-    update({...basket, holdings: holdings.map((h, j) => i === j ? {...h, ...patch} : h)});
+    const autoName = hosted && holdings.length === 1 && patch.symbol
+      && (name === holdings[0].symbol || name === funds.get(holdings[0].symbol)?.split(" · ").at(-1));
+    const nextName = autoName && patch.symbol ? funds.get(patch.symbol)?.split(" · ").at(-1) ?? patch.symbol : name;
+    update({...basket, name: nextName, holdings: holdings.map((h, j) => i === j ? {...h, ...patch} : h)});
   }
   function add() {
     const weight = total < 100 ? String(Math.round((100 - total) * 100) / 100) : "";
@@ -70,9 +75,22 @@ function PortfolioEditor({basket, index, count, initial, update, remove, duplica
     {holdings.map((h, i) => <div className="bt-holding" key={i}>
       <i aria-hidden="true"><span style={{background: seriesColor(index),
         width: Math.min(100, Math.max(0, Number(h.weight))) + "%"}}/></i>
-      <input aria-label={prefix + " ticker " + (i+1)} value={h.symbol} placeholder="Ticker" maxLength={14}
+      {hosted ? <select aria-label={prefix + " ticker " + (i+1)} value={h.symbol}
+        onChange={e => edit(i, {symbol:e.target.value})}>
+        <option disabled value="">Choose a fund</option>
+        {imported.length > 0 && <optgroup label="Imported CSVs">
+          {imported.map(s => <option key={s} value={s}>{s} · CSV</option>)}
+        </optgroup>}
+        <optgroup label="Thrift Savings Plan">
+          {[...funds].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </optgroup>
+        <optgroup label="Historical only · ends Nov 2017">
+          {[...archiveSymbols].filter(s => !imported.includes(s)).map(s =>
+            <option key={s} value={s}>{s} · 2017</option>)}
+        </optgroup>
+      </select> : <input aria-label={prefix + " ticker " + (i+1)} value={h.symbol} placeholder="Ticker" maxLength={14}
         autoComplete="off" spellCheck={false} autoCapitalize="characters"
-        onChange={e => edit(i, {symbol:e.target.value.toUpperCase()})}/>
+        onChange={e => edit(i, {symbol:e.target.value.toUpperCase()})}/>}
       <label><input type="number" aria-label={prefix + " weight " + (i+1)} inputMode="decimal"
         min=".01" max="100" step=".01" placeholder="0" value={h.weight} onChange={e => edit(i,{weight:e.target.value})}/>
         <span aria-hidden="true">%</span></label>
@@ -89,7 +107,7 @@ function PortfolioEditor({basket, index, count, initial, update, remove, duplica
   </section>;
 }
 
-function Allocations({draft, change}: Edit) {
+function Allocations({draft, change, imported}: Edit & {imported: string[]}) {
   const {portfolios} = draft;
   function set(portfolios: Basket[]) { change({...draft, portfolios}); }
   function add() {
@@ -111,18 +129,20 @@ function Allocations({draft, change}: Edit) {
       </button>}
     </div>
     {portfolios.map((basket, i) => <PortfolioEditor key={i} index={i} basket={basket} count={portfolios.length}
-      initial={Number(draft.initial)} duplicate={() => duplicate(basket)}
+      initial={Number(draft.initial)} duplicate={() => duplicate(basket)} imported={imported}
       update={next => set(portfolios.map((p,j) => i === j ? next : p))}
       remove={() => set(portfolios.filter((_,j) => i !== j))}/>)}
   </section>;
 }
 
 export default function Backtest() {
-  const {draft, run, change, submit, error, dirty, busy} = useBacktest();
+  const {draft, run, change, submit, error, dirty, busy, imports, addImports} = useBacktest();
   const [editing, setEditing] = useState(dirty);
   const page = useRef<HTMLElement>(null);
   const reveal = useRef(false);
   const end = draft.end || todayEastern();
+  const usingArchive = hosted && draft.portfolios.some(p => p.holdings.some(h =>
+    archiveSymbols.has(h.symbol) && !imports.has(h.symbol)));
   function request(event: FormEvent) {
     event.preventDefault();
     reveal.current = true;
@@ -152,10 +172,30 @@ export default function Backtest() {
         })}
       </div>
     </header>
+    {hosted && <div className="bt-sources">
+      <span><a href="https://www.tsp.gov/fund-performance/share-price-history/" target="_blank" rel="noreferrer">TSP funds</a>
+        {run && <> · Last shared close {formatDate(run.result.dates.at(-1))}</>}
+        {" · "}<a href="https://fred.stlouisfed.org/series/DGS3MO" target="_blank" rel="noreferrer">Treasury rates</a>
+      </span>
+      <span>
+        <a href="https://www.kaggle.com/datasets/borismarjanovic/price-volume-data-for-all-us-stocks-etfs"
+          target="_blank" rel="noreferrer">Stock &amp; ETF archive</a> ends Nov 2017
+        <button type="button" disabled={busy} onClick={() => {
+          const archiveEnd = "2017-11-10";
+          if (usingArchive) {
+            submit({...draft, end: archiveEnd, start: draft.start < archiveEnd ? draft.start : yearsBefore(archiveEnd, 10)});
+          } else {
+            submit({...example(), start: yearsBefore(archiveEnd, 10), end: archiveEnd,
+              portfolios: ["SPY", "QQQ"].map(symbol => ({name:symbol, holdings:[{symbol, weight:"100"}]}))});
+          }
+        }}>{usingArchive ? "Use archive dates" : "Compare SPY & QQQ"}</button>
+      </span>
+    </div>}
     <div className="bt-workspace">
       <form className="panel bt-editor" id="bt-editor" noValidate onSubmit={request}>
         <Settings draft={draft} change={change}/>
-        <Allocations draft={draft} change={change}/>
+        {hosted && <PriceImport onImport={addImports} reserved={[...funds.keys()]}/>}
+        <Allocations draft={draft} change={change} imported={[...imports.keys()]}/>
         <div className="bt-submit">
           {error && <p role="alert"><CircleAlert size={15}/>{error}</p>}
           <button type="submit" disabled={busy}><Play size={14} fill="currentColor"/>{busy ? "Running…" : "Run backtest"}</button>

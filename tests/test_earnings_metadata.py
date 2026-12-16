@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from quantdesk import earnings_api as earnings
-from quantdesk.cache import DiskCache
+from backend import earnings_api as earnings
+from backend.cache import DiskCache
 
 
 NOW = datetime(2026, 12, 11, 19, tzinfo=UTC)

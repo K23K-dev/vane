@@ -2,9 +2,9 @@
 !Dockerfile
 !pyproject.toml
 !uv.lock
-!quantdesk/
-!quantdesk/**/
-!quantdesk/**/*.py
+!backend/
+!backend/**/
+!backend/**/*.py
 !web/
 !web/package.json
 !web/package-lock.json

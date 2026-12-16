@@ -3,8 +3,8 @@ from datetime import UTC, date, datetime, timedelta
 import httpx
 import pytest
 
-from quantdesk.cache import DiskCache
-from quantdesk.market import (
+from backend.cache import DiskCache
+from backend.market import (
     CBOE_VIX_CSV,
     CBOE_VXN_CSV,
     EASTERN,
@@ -566,7 +566,7 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
     # Give the real file cache the same time source as the simulated feed.
     import os
 
-    monkeypatch.setattr("quantdesk.cache.time.time", lambda: clock.timestamp())
+    monkeypatch.setattr("backend.cache.time.time", lambda: clock.timestamp())
     put = store.put_json
 
     def save(namespace, key, value):

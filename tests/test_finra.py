@@ -7,9 +7,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import httpx
 import pytest
 
-from quantdesk.cache import DiskCache
-from quantdesk.finra import MARGIN_XLSX, MAX_BYTES
-from quantdesk.market import EASTERN, MARGIN_DEBT, MarketService, _indicator
+from backend.cache import DiskCache
+from backend.finra import MARGIN_XLSX, MAX_BYTES
+from backend.market import EASTERN, MARGIN_DEBT, MarketService, _indicator
 
 
 def workbook(*rows, header="Debit Balances in Customers' Securities Margin Accounts"):

@@ -4,9 +4,9 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from quantdesk.bitcoin import DAY, STEP, bitcoin
-from quantdesk.cache import DiskCache
-from quantdesk.feed_http import market_client
+from backend.bitcoin import DAY, STEP, bitcoin
+from backend.cache import DiskCache
+from backend.feed_http import market_client
 
 SATURDAY = datetime(2026, 12, 12, tzinfo=UTC)
 START = int(SATURDAY.timestamp())

@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 
-from quantdesk.cache import DiskCache
-from quantdesk.crypto_sentiment import FEED, crypto_sentiment
-from quantdesk.feed_http import market_client
-from quantdesk.market import EASTERN
+from backend.cache import DiskCache
+from backend.crypto_sentiment import FEED, crypto_sentiment
+from backend.feed_http import market_client
+from backend.market import EASTERN
 
 SATURDAY = datetime(2026, 12, 12, tzinfo=UTC)
 

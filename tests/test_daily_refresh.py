@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from quantdesk import daily_refresh
-from quantdesk.cache import DiskCache
+from backend import daily_refresh
+from backend.cache import DiskCache
 
 
 @pytest.mark.parametrize("failure", ["write", "fsync", "replace"])

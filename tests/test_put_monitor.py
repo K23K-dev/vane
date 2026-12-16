@@ -10,9 +10,9 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from quantdesk import put_api, put_monitor
-from quantdesk.cache import DiskCache
-from quantdesk.option_chain import (
+from backend import put_api, put_monitor
+from backend.cache import DiskCache
+from backend.option_chain import (
     MAX_ROWS,
     CallRow,
     CallSnapshot,
@@ -21,7 +21,7 @@ from quantdesk.option_chain import (
     options_close,
     sorted_strikes,
 )
-from quantdesk.put_monitor import CallMonitor, PutMonitor
+from backend.put_monitor import CallMonitor, PutMonitor
 
 
 @pytest.fixture(autouse=True)

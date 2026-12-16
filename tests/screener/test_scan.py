@@ -1,8 +1,8 @@
 import pytest
 
-from quantdesk import daily_refresh
-from quantdesk.cache import DiskCache
-from quantdesk.screener import scan
+from backend import daily_refresh
+from backend.cache import DiskCache
+from backend.screener import scan
 
 
 QUOTE = {"as_of": "2026-06-30", "price": 75, "high_52w": 100, "market_cap": 300, "pe": 20}

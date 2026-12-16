@@ -2,9 +2,9 @@ from datetime import date, timedelta
 
 import httpx
 
-from quantdesk.cache import DiskCache
-from quantdesk.feed_http import market_client
-from quantdesk.vxo import _closes, vxo_history
+from backend.cache import DiskCache
+from backend.feed_http import market_client
+from backend.vxo import _closes, vxo_history
 
 
 def test_vxo_uses_only_valid_pre_1990_closes():

@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from quantdesk import cloud_snapshots as cloud
+from backend import cloud_snapshots as cloud
 
 
 class PrivateStore:
