@@ -35,6 +35,7 @@ from backend.market.indicators import (
     MarketSnapshot,
     _indicator,
     is_current_sentiment,
+    supplement_spx,
 )
 
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
@@ -281,7 +282,17 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
-                if info == FORWARD_PE:
+                if info == SPX:
+                    merged = supplement_spx(fresh, saved)
+                    # Only reconnect a truncated download at an identical close.
+                    if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
+                        first = fresh.history[0]
+                        overlap = next((i for i, p in enumerate(saved.history)
+                                        if p.date == first.date and p.value == first.value), None)
+                        if overlap is not None:
+                            merged = merged.model_copy(update={"history": saved.history[:overlap] + merged.history})
+                    indicators[index] = merged
+                elif info == FORWARD_PE:
                     # A cold worker has no disk history if the provider returns a shorter window.
                     values = {p.date: p.value for p in saved.history}
                     values.update((p.date, p.value) for p in fresh.history)

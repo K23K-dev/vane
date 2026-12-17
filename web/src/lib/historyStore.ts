@@ -1,3 +1,4 @@
+import { hasPrices } from "../charts/candles";
 import type { Indicator } from "./market";
 import { recentlyLoaded } from "./refresh";
 import { readLocalJson, saveLocal } from "./storage";
@@ -61,10 +62,16 @@ export function validSeries(series: Indicator | undefined, id: string): series i
   return series.history.every(p => typeof p?.date === "string" && Number.isFinite(p.value));
 }
 
+// An older SPX snapshot can gain candles without a new closing price or timestamp.
+// A close-only response is still useful for Signals, but retry it on the next visit.
+export function reusableHistory(series: Indicator) {
+  return series.id !== "spx" || series.history.slice(-252).every(hasPrices);
+}
+
 export async function readHistory(id: string, snapshot: string) {
   if (!canStore(id, snapshot)) return;
   const saved = await access(id);
-  if (!saved || saved.snapshot !== snapshot || !validSeries(saved.series, id)) return;
+  if (!saved || saved.snapshot !== snapshot || !validSeries(saved.series, id) || !reusableHistory(saved.series)) return;
   // Only VXO is a fixed archive. Daily histories must also match the current summary.
   if (recentlyLoaded(saved.savedAt, (id === "vxo" ? 30 : 1) * 86_400_000)) return saved.series;
 }

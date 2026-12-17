@@ -154,7 +154,7 @@ type Props = {
   intraday?: Intraday;
 };
 
-export default function MarketHistory({ indicator, spy, notice, intraday }: Props) {
+export default function MarketHistory({ indicator, spy, notice, intraday: session }: Props) {
   const isCape = indicator.id === "cape";
   const isForwardPE = indicator.id === "forward_pe";
   const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
@@ -166,6 +166,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
   const isCryptoSentiment = indicator.id === "crypto_fear_greed";
   const isSentiment = indicator.id === "fear_greed" || isCryptoSentiment;
   const isDrawdown = indicator.unit === "drawdown";
+  const intraday = isDrawdown ? undefined : session;
   const overlays = useOverlaySettings(indicator.id);
   const { bitcoin: isBitcoin, cycle, logScale } = overlays;
   const [period, setPeriod] = useState<number | null | "1D">();
@@ -198,6 +199,10 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
   const onArchive = currentIndex < archiveCount;
   const candle = chart?.bars[currentIndex];
   const current = visible[currentIndex];
+  const sessionTime = session?.candle && current?.date === session.day ? barTime(session.bars.at(-1)!.date) : null;
+  // The current quote and sidebar use the same daily return, even when
+  // today's price is part of a weekly or monthly candle.
+  const liveDay = !!sessionTime && !!intraday;
   const debt = current && margin?.readings.get(current.date);
   const isBitcoinSeries = isBitcoin || indicator.id.startsWith("btc_");
   const isLatestBTC = isBitcoinSeries && current?.date === new Date().toISOString().slice(0, 10);
@@ -241,6 +246,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
   const change = day ? day.previous && current ? (current.value / day.previous - 1) * 100 : null
+    : liveDay ? indicator.change_pct
     : debt ? debt.monthly : candle && !rolling ? (candle.value / candle.open - 1) * 100
     : indicator.unit === "usd" ? indicator.change_pct : indicator.change;
   const dates = useMemo(() => {
@@ -313,12 +319,13 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
       <strong>{reading == null ? "—" : margin ? debtAmount(reading) : isDrawdown ? drawdownLabel(reading) : isSentiment ? reading.toFixed(isCryptoSentiment ? 0 : 1) : level(reading, indicator.unit)}</strong>
       {isSentiment && current && <span className="sentiment-rating" data-rating={current.rating}>{sentimentLabel(current.rating)}</span>}
       {!isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
-        <span className={change < 0 ? "market-down" : "market-up"} title={day ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
+        <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
           {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
-          {debt ? signedPct(change) + " MoM" : candle ? signedPct(change) : changeLabel(indicator)}{rolling && " 24h"}
+          {debt ? signedPct(change) + " MoM" : candle ? signedPct(change) : changeLabel(indicator)}{rolling && " 24h"}{liveDay && " 1D"}
         </span>}
       {(current || indicator.as_of) && <span>{day && current ? formatDate(day.day) + " · " + barTime(current.date)
         : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
+        {sessionTime && " · " + sessionTime}
         {isLatestBTC ? " · In progress (UTC)" : isBitcoin ? " UTC" : ""}</span>}
     </div>
     {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
@@ -386,7 +393,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
         <span key={left} hidden={coveredTick(left, label, i)} style={{left: left + "%"}}>{label}</span>
       )}</div>
     </>}
-    {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC}/>}
+    {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC || !!sessionTime}/>}
     {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
     {!isDrawdown && current && (isCape || indicator.id === "vix" || indicator.id === "vxn") &&
       <HistoricalPercentiles indicator={indicator} current={current}/>}
@@ -394,8 +401,10 @@ export default function MarketHistory({ indicator, spy, notice, intraday }: Prop
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
-      {day ? <a href="https://www.tiingo.com/" target="_blank" rel="noreferrer">Tiingo<ArrowUpRight size={13} aria-hidden="true"/></a>
-        : !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
+      {session && (day || (session.candle && session.source !== indicator.source)) &&
+        <a href={session.source === "Yahoo Finance" ? "https://finance.yahoo.com/" : "https://www.tiingo.com/"}
+          target="_blank" rel="noreferrer">{session.source}<ArrowUpRight size={13} aria-hidden="true"/></a>}
+      {!day && !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
         title={isForwardPE ? indicator.note ?? undefined : undefined}>
         {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}

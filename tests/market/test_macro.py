@@ -11,6 +11,8 @@ from backend.cache import DiskCache
 from backend.hosted.api import create_hosted_app
 from backend.market import api as market_api
 from backend.market import macro
+from backend.settings import PAGES_URL
+from scripts import build_pages
 
 NOW = datetime(2026, 12, 16, tzinfo=UTC)
 
@@ -69,6 +71,48 @@ def test_macro_refresh_preserves_complete_history_only_until_expiry(tmp_path, mo
         assert macro.macro_snapshot(cache, now=expiry) is None
         restored = macro.macro_snapshot(cache, now=expiry)
         assert restored and restored.as_of == expiry and not restored.stale
+
+
+def test_actions_keeps_last_complete_macro_readings_and_original_timestamp():
+    saved = macro.MacroSnapshot(as_of=NOW, series=macro._parse_archive(_archive(), NOW.date()))
+    responses = iter([_archive(start=1), b"broken upstream", _archive()])
+
+    def serve(request):
+        if str(request.url) == f"{PAGES_URL}/fred-macro.json":
+            return httpx.Response(200, content=saved.model_dump_json())
+        assert request.url.host == "fred.stlouisfed.org"
+        return httpx.Response(200, content=next(responses))
+
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        for day in (1, 2):
+            result = build_pages.build_macro(client, NOW + timedelta(days=day))
+            assert result == saved.model_copy(update={"stale": True})
+        refreshed = build_pages.build_macro(client, NOW + timedelta(days=3))
+        assert not refreshed.stale and refreshed.as_of == NOW + timedelta(days=3)
+
+
+def test_actions_fails_before_publish_if_macro_is_unavailable():
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503))) as client:
+        with pytest.raises(RuntimeError, match="No validated macro history"):
+            build_pages.build_macro(client, NOW)
+
+
+def test_vercel_reads_only_pages_and_honors_original_macro_expiry(tmp_path, monkeypatch):
+    saved = macro.MacroSnapshot(as_of=NOW, series=macro._parse_archive(_archive(), NOW.date()))
+    replies = iter([saved, saved, saved.model_copy(update={"as_of": NOW + timedelta(days=10)}), saved])
+
+    def serve(request):
+        assert str(request.url) == f"{PAGES_URL}/fred-macro.json"
+        return httpx.Response(200, content=next(replies).model_dump_json())
+
+    cache = DiskCache(tmp_path)
+    monkeypatch.setenv("VANE_SERVERLESS", "1")
+    with httpx.Client(transport=httpx.MockTransport(serve)) as client:
+        monkeypatch.setattr(macro.market_client, "get", lambda: client)
+        assert macro.macro_snapshot(cache, now=NOW) == saved
+        for days in (3, 5):
+            assert macro.macro_snapshot(cache, now=NOW + timedelta(days=days)) == saved.model_copy(update={"stale": True})
+        assert macro.macro_snapshot(cache, now=NOW + timedelta(days=7)) is None
 
 
 @pytest.mark.parametrize("hosted", [False, True])

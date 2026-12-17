@@ -1,9 +1,22 @@
-name: Refresh calendar
+name: Refresh market data
 
 on:
   schedule:
+    # After U.S. morning releases and before the Vercel evening snapshot.
+    - cron: "23 15,21 * * 1-5"
     - cron: "23 10 * * 6"
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/refresh-calendar.yml
+      - scripts/build_pages.py
+      - scripts/build_bls_calendar.py
+      - scripts/sources.html
+      - backend/market/macro.py
+      - backend/market/fred_daily.py
+      - backend/market/vxo.py
+      - backend/calendars/economic.py
 
 permissions: {}
 
@@ -28,15 +41,20 @@ jobs:
           enable-cache: true
           cache-suffix: hosted
       - run: uv sync --locked
-      - name: Back up official CPI, jobs and PPI dates
+      - name: Validate and package the calendar and FRED data together
+        env:
+          REFRESH_BLS: ${{ github.event_name != 'schedule' || github.event.schedule == '23 10 * * 6' }}
         run: |
-          mkdir "$RUNNER_TEMP/calendar"
-          .venv/bin/python -m scripts.build_bls_calendar --output "$RUNNER_TEMP/calendar/bls-calendar.json"
-          test -s "$RUNNER_TEMP/calendar/bls-calendar.json"
-      - name: Package the verified calendar
+          args=()
+          if [[ "$REFRESH_BLS" == "true" ]]; then args+=(--refresh-bls); fi
+          .venv/bin/python -m scripts.build_pages --output "$RUNNER_TEMP/pages" "${args[@]}"
+          for file in bls-calendar.json fred-macro.json fred-vxo.csv index.html; do
+            test -s "$RUNNER_TEMP/pages/$file"
+          done
+      - name: Package the verified data
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          path: ${{ runner.temp }}/calendar
+          path: ${{ runner.temp }}/pages
           retention-days: 1
 
   publish:
@@ -48,7 +66,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}bls-calendar.json
+      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

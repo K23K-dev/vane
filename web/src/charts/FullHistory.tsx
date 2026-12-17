@@ -3,7 +3,7 @@ import { LoadingChart } from "../components/Loading";
 import { useHistory } from "../lib/useHistory";
 import { drawdownSeries } from "./drawdown";
 import type { Indicator } from "../lib/market";
-import type { Intraday } from "../features/market/useIntraday";
+import { withSession, type Intraday } from "../features/market/useIntraday";
 import MarketHistory from "./MarketHistory";
 
 export function LoadingHistory({ focus, label = "Loading history…" }: { focus: string; label?: string }) {
@@ -19,8 +19,10 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
   const { entry, failed } = useHistory(id, snapshot, revision, preview);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
   const spy = useHistory(id === "margin_debt" ? "spy" : undefined, snapshot, revision, comparison);
+  const session = entry?.snapshot === snapshot ? intraday : undefined;
   const indicator = useMemo(() => {
     let series = entry?.series;
+    if (session && series) series = withSession(series, session);
     if (crypto && series && entry?.snapshot === snapshot) {
       // The preview includes today's evolving candle. Reuse the completed days
       // instead of downloading a decade of prices every time the quote changes.
@@ -30,7 +32,7 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
       }
     }
     return focus === id ? series : drawdownSeries(series);
-  }, [entry, focus, id, crypto, snapshot]);
+  }, [entry, focus, id, crypto, snapshot, session]);
   const missing = !indicator && entry?.snapshot === snapshot;
   if (!indicator && !failed && !missing) return <LoadingHistory focus={focus}/>;
   if (!indicator) return <section className="market-panel market-history market-wait" role="status">
@@ -39,6 +41,6 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
   </section>;
   const notice = failed ? "Refresh failed. Showing the previous chart."
     : entry?.snapshot !== snapshot ? "Updating chart…" : undefined;
-  return <MarketHistory key={focus} indicator={indicator} notice={notice} intraday={intraday}
+  return <MarketHistory key={focus} indicator={indicator} notice={notice} intraday={session}
     spy={spy.entry?.snapshot === entry?.snapshot ? spy.entry?.series : undefined}/>;
 }

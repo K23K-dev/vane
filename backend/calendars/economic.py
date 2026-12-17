@@ -17,12 +17,13 @@ from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
 from backend.feed_http import calendar_client
-from backend.settings import Settings
+from backend.settings import PAGES_URL, Settings, is_serverless
 
 EASTERN = ZoneInfo("America/New_York")
 CALENDAR_HORIZON = timedelta(days=183)
 BLS = "https://www.bls.gov/schedule/news_release/bls.ics"
-BLS_MIRROR = "https://k23k-dev.github.io/vane/bls-calendar.json"
+BLS_MIRROR = f"{PAGES_URL}/bls-calendar.json"
+CLAIMS_MIRROR = f"{PAGES_URL}/fred-claims.json"
 FED = "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"
 FRED_RELEASES = "https://fred.stlouisfed.org/releases/calendar"
 FRED_IDS = {"Consumer Price Index": 10, "Employment Situation": 50, "Producer Price Index": 46}
@@ -268,6 +269,42 @@ def _fred_schedule(client: httpx.Client, today: date, title: str) -> list[Calend
     return [row.model_copy(update={"title": title}) for row in rows if today <= row.date <= end]
 
 
+def _verify_claims(schedule: Schedule, now: datetime) -> Schedule:
+    if not schedule.fetched_at.tzinfo or not timedelta() <= now - schedule.fetched_at < timedelta(days=7):
+        raise ValueError("Invalid claims verification time")
+    start = schedule.fetched_at.astimezone(EASTERN).date()
+    end = start + CALENDAR_HORIZON
+    source = f"{FRED_RELEASES}?rid=180&vs={start}&ve={end}"
+    seen = set()
+    for row in schedule.events:
+        if (row.title != CLAIMS or row.source_url != source or row.date in seen
+                or not start <= row.date <= end
+                or (row.time_et is not None and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", row.time_et))):
+            raise ValueError("Invalid weekly claims event")
+        seen.add(row.date)
+    local = now.astimezone(EASTERN)
+    if not any(row.is_upcoming(local) for row in schedule.events):
+        raise ValueError("No upcoming claims dates")
+    return schedule
+
+
+def _published_claims(client: httpx.Client, now: datetime) -> Schedule | None:
+    try:
+        response = client.get(CLAIMS_MIRROR).raise_for_status()
+        return _verify_claims(Schedule.model_validate_json(response.content), now)
+    except (httpx.HTTPError, ValueError, OverflowError):
+        return None
+
+
+def build_claims_schedule(client: httpx.Client, now: datetime) -> Schedule | None:
+    """GitHub Actions preserves the last verified schedule when the release page is empty."""
+    try:
+        rows = _fred_schedule(client, now.astimezone(EASTERN).date(), CLAIMS)
+        return _verify_claims(Schedule(fetched_at=now, events=rows), now)
+    except (httpx.HTTPError, ValueError):
+        return _published_claims(client, now)
+
+
 def _ny_fed_month(html: str, month: date, url: str) -> list[CalendarEvent]:
     page = BeautifulSoup(html, "html.parser")
     # Unpublished months redirect to a branded error page that also returns 200.
@@ -425,7 +462,7 @@ class CalendarService:
         return None
 
     @staticmethod
-    def _download(client: httpx.Client, now: datetime, needed: set[str]) -> dict[str, list[CalendarEvent]]:
+    def _download(client: httpx.Client, now: datetime, needed: set[str]) -> dict[str, Schedule]:
         local = now.astimezone(EASTERN)
         today = local.date()
         end = today + CALENDAR_HORIZON
@@ -450,7 +487,8 @@ class CalendarService:
             jobs.append(lambda: _bea_schedule(_read(client, BEA_ICS), today.year))
         if "Retail sales" in needed:
             jobs.append(lambda: _retail_schedule(_read(client, RETAIL)))
-        if CLAIMS in needed:
+        serverless = is_serverless()
+        if CLAIMS in needed and not serverless:
             jobs.append(lambda: _fred_schedule(client, today, CLAIMS))
 
         def fetch(job: Callable[[], list[CalendarEvent]]) -> list[CalendarEvent]:
@@ -460,12 +498,18 @@ class CalendarService:
                 return []
 
         with ThreadPoolExecutor(max_workers=6) as workers:
+            mirror = workers.submit(_published_claims, client, now) if serverless and CLAIMS in needed else None
             for rows in workers.map(fetch, jobs):
                 add(rows, needed)
+            claims = mirror.result() if mirror else None
+            if claims:
+                add(claims.events, {CLAIMS})
 
         missing_bls = (needed - results.keys()) & CALENDAR_GROUPS["BLS"]
         if missing_bls:
             add(fetch(lambda: _bls_schedule(_read(client, BLS))), missing_bls)
+        # Vercel uses the New York Fed and the verified BLS backup for missing dates.
+        if missing_bls and not serverless:
             used_fred = CLAIMS in needed
             for title in sorted(missing_bls - results.keys()):
                 if used_fred:
@@ -483,7 +527,10 @@ class CalendarService:
             add(backup, missing)
             if extend_claims:
                 add([row for row in backup if row.date > last_claim], {CLAIMS})
-        return results
+        return {
+            title: Schedule(events=rows, fetched_at=claims.fetched_at if title == CLAIMS and claims else now)
+            for title, rows in results.items()
+        }
 
     def upcoming(self, client: httpx.Client | None, now: datetime) -> EconomicCalendar:
         local = now.astimezone(EASTERN)
@@ -506,8 +553,7 @@ class CalendarService:
                 if client is None:
                     client = calendar_client.get()
                 updates = self._download(client, now, needed)
-                for title, rows in updates.items():
-                    schedule = Schedule(events=rows, fetched_at=now)
+                for title, schedule in updates.items():
                     self.cache.put_json("economic-calendar", f"v2:{title}", schedule.model_dump(mode="json"))
                     schedules[title] = schedule
                 needed.difference_update(updates)

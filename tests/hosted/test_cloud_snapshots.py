@@ -255,6 +255,24 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     assert recovered["indicators"][1]["as_of"] == "2026-12-18" and not recovered["warnings"]
 
 
+def test_daily_refresh_keeps_spx_ranges_only_on_identical_closes(deployed):
+    clock, _, data = deployed
+    market = data["market"]
+    first = {"date": "2026-12-08", "value": 100, "open": 99, "high": 103, "low": 98}
+    earlier = {**first, "date": "2026-12-07"}
+    second = {**first, "date": "2026-12-09"}
+    spx = {**market["indicators"][0], "id": "spx", "value": 100, "as_of": second["date"],
+           "history": [earlier, first, second]}
+    market["indicators"].append(spx)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    revised = {"date": second["date"], "value": 101}
+    latest = {**first, "date": "2026-12-10", "value": 102}
+    spx.update(history=[{"date": first["date"], "value": 100}, revised, latest], as_of=latest["date"], value=102)
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    assert snapshot_data("market")["indicators"][1]["history"] == [earlier, first, revised, latest]
+
+
 @pytest.mark.parametrize("info", [cloud.SPX, cloud.FORWARD_PE], ids=lambda info: info.id)
 def test_daily_indicator_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed, info):
     clock, _, data = deployed

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchJson } from "./api";
-import { openingIndicator, readHistory, rememberHistory, savedOpeningHistory, validSeries } from "./historyStore";
+import { openingIndicator, readHistory, rememberHistory, reusableHistory, savedOpeningHistory, validSeries } from "./historyStore";
 import type { Indicator } from "./market";
 import { useTabCache } from "./tabCache";
 
@@ -22,7 +22,7 @@ async function loadHistory(id: string, snapshot: string, signal: AbortSignal,
   // persist exact snapshot matches for the next visit.
   const entry = { snapshot, series };
   if (!version || version === snapshot) {
-    void rememberHistory(entry);
+    if (reusableHistory(series)) void rememberHistory(entry);
   } else if (!expectedDate || series.as_of !== expectedDate || series.value !== expectedValue) {
     throw new Error("History and summary refer to different closes");
   }

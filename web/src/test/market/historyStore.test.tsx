@@ -8,7 +8,8 @@ import { useHistory } from "../../lib/useHistory";
 const series: Indicator = {
   id: "spx", label: "SPX", unit: "index", as_of: "2026-04-01", value: 105,
   change: 5, change_pct: 5, source: "Test", source_url: "https://example.com", note: null,
-  history: [{date:"2026-03-31", value:100}, {date:"2026-04-01", value:105}],
+  history: [{date:"2026-03-31", value:100, open:99, low:98, high:102},
+    {date:"2026-04-01", value:105, open:100, low:99, high:106}],
 };
 const snapshot = "2026-04-01T22:00:00Z";
 const next = "2026-04-01T23:30:00Z";
@@ -38,6 +39,20 @@ it("reuses the full daily history across app mounts until the summary changes", 
   await waitFor(() => expect(second.result.current.entry?.snapshot).toBe(next));
   expect(load).toHaveBeenCalledTimes(2);
   expect(await readHistory("spx", snapshot)).toBeUndefined();
+});
+
+it("refetches close-only SPX after a repair without requiring a new snapshot", async () => {
+  const closes = {...series, history:series.history.map(({date,value}) => ({date,value}))};
+  await rememberHistory({snapshot, series:closes});
+  const load = vi.fn().mockResolvedValueOnce(Response.json(closes)).mockResolvedValueOnce(reply());
+  vi.stubGlobal("fetch", load);
+  const first = renderHook(() => useHistory("spx", snapshot));
+  await waitFor(() => expect(first.result.current.entry?.series).toEqual(closes));
+  expect(load).toHaveBeenCalledTimes(1);
+  first.unmount();
+  const second = renderHook(() => useHistory("spx", snapshot));
+  await waitFor(() => expect(second.result.current.entry?.series).toEqual(series));
+  expect(load).toHaveBeenCalledTimes(2);
 });
 
 it("ignores corrupt data and expired snapshots and never persists crypto", async () => {

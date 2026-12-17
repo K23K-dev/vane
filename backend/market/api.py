@@ -11,7 +11,7 @@ from backend.cache import DiskCache
 from backend.market.bitcoin import bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import VXO, MarketIndicator, MarketService, MarketSnapshot, Observation, _indicator
-from backend.market.intraday import Intraday, TiingoFeed
+from backend.market.intraday import Intraday, TiingoFeed, YahooFeed
 from backend.market.macro import MacroSnapshot, macro_snapshot
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
@@ -39,22 +39,25 @@ class MarketSummary(MarketSnapshot):
     intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
-def _private_feed(request: Request) -> TiingoFeed | None:
-    # The public dashboard also mounts this router. Only the local app owns a feed.
+def _feed(request: Request) -> TiingoFeed | YahooFeed | None:
+    feed = getattr(request.app.state, "intraday", None)
+    if isinstance(feed, YahooFeed):
+        return feed
+    # Local Tiingo credentials must never be used on remote requests.
     if (request.client and request.client.host in {"127.0.0.1", "::1"}
             and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
             and request.headers.get("sec-fetch-site") != "cross-site"):
-        return getattr(request.app.state, "intraday", None)
+        return feed
     return None
 
 
 @router.get("/api/market/intraday", include_in_schema=False)
 def intraday(request: Request, response: Response) -> Intraday:
-    feed = _private_feed(request)
+    response.headers["Cache-Control"] = "private, no-store"
+    feed = _feed(request)
     if feed is None:
         raise HTTPException(status_code=404)
-    response.headers["Cache-Control"] = "private, no-store"
-    return feed.read(tiingo_token())
+    return feed.read() if isinstance(feed, YahooFeed) else feed.read(tiingo_token())
 
 
 @router.get("/api/macro")
@@ -72,6 +75,7 @@ def market(snapshot: Snapshot) -> MarketSnapshot:
 
 @router.get("/api/market/summary")
 def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
+    feed = _feed(request)
     indicators = []
     partial = []
     prior_highs = {}
@@ -93,7 +97,7 @@ def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     return MarketSummary(
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
         warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs,
-        intraday_enabled=bool(_private_feed(request) and tiingo_token()),
+        intraday_enabled=isinstance(feed, YahooFeed) or bool(feed and tiingo_token()),
     )
 
 

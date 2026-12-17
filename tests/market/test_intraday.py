@@ -90,12 +90,11 @@ def test_credentials_load_on_demand_never_send_to_browser_or_follow_redirects(ap
         assert not client.get(URL).json()["configured"]
 
 
-def test_hosted_remote_and_rebound_hosts_never_get_a_feed(api, monkeypatch, upstream):
+def test_remote_and_rebound_hosts_never_get_tiingo(api, monkeypatch, upstream):
     app, config = api
     config["TIINGO_API_KEY"] = "private-test-key"
     monkeypatch.setenv("TIINGO_API_KEY", "private-test-key")
     for target, params in [
-        (create_hosted_app(app), LOCAL),
         (app, {**LOCAL, "client": ("192.0.2.4", 12345)}),
         (app, {**LOCAL, "base_url": "http://example.org"}),
         (app, {**LOCAL, "headers": {"sec-fetch-site": "cross-site"}}),
@@ -187,3 +186,111 @@ def test_after_hours_fetches_last_session_once_without_live_sectors(now, final_b
     assert len(result.bars["spy"]) == 1
     assert feed.read("private-test-key", now + timedelta(minutes=15)) == result
     assert len(calls) == 2
+
+
+@pytest.fixture
+def yahoo(monkeypatch):
+    calls = []
+    last = int(NOW.timestamp())
+    opening = last - 12 * 60
+    # Pre-market, two completed bars, the active bar, and a single trade.
+    timestamps = [opening - 300, opening, opening + 300, opening + 600, last]
+    prices = {"open": [99]*5, "high": [102]*5, "low": [98]*5, "close": [99, 100, 101, 102, 102]}
+    charts = {symbol: {
+        "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": "5m", "regularMarketTime": last},
+        "timestamp": timestamps, "indicators": {"quote": [prices.copy()]},
+    } for symbol in ("SPY", "QQQ")}
+    sectors = [{"symbol": symbol, "response": [{"meta": {
+        "symbol": symbol, "currency": "USD", "regularMarketTime": last - 10,
+        "regularMarketPrice": 98, "chartPreviousClose": 100,
+    }}]} for symbol in SECTORS]
+
+    def handle(req):
+        calls.append(req)
+        assert "authorization" not in req.headers and req.url.host == "query1.finance.yahoo.com"
+        assert req.url.params["interval"] == "5m" and req.url.params["range"] == "1d"
+        assert req.url.params["includePrePost"] == "false"
+        if req.url.path == "/v7/finance/spark":
+            assert set(req.url.params["symbols"].split(",")) == SECTORS.keys()
+            return httpx.Response(200, json={"spark": {"result": sectors}})
+        chart = charts[req.url.path.split("/")[-1]]
+        return httpx.Response(200, json={"chart": {"result": [chart]}})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as mock:
+        monkeypatch.setattr(intraday.market_client, "get", lambda: mock)
+        yield calls, charts, sectors
+
+
+def test_yahoo_batches_regular_session_only_and_expires_current_interval(yahoo):
+    calls, charts, sectors = yahoo
+    feed = intraday.YahooFeed()
+    first = feed.read(NOW)
+    assert first.source == "Yahoo Finance" and first.warning is None
+    assert first.previous_session.isoformat() == "2026-12-15"
+    assert len(first.sectors) == len(SECTORS) and first.sectors["XLK"] == pytest.approx(-2)
+    assert first.sector_as_of == NOW - timedelta(seconds=10)
+    for bars in first.bars.values():
+        assert [bar.value for bar in bars] == [100, 101]
+        assert bars[-1].date == NOW.replace(minute=35)
+    assert feed.read(NOW.replace(minute=44)) is first and len(calls) == 3
+
+    # After the next boundary the provider's clock must also advance before
+    # the active bar counts. An older sector batch cannot be blended in.
+    charts["SPY"]["meta"]["regularMarketTime"] = int(NOW.timestamp()) + 300
+    sectors[0]["response"][0]["meta"]["regularMarketTime"] -= 600
+    second = feed.read(NOW.replace(minute=47))
+    assert len(calls) == 6
+    assert [bar.value for bar in second.bars["spy"]] == [100, 101, 102]
+    assert second.bars["qqq"] == first.bars["qqq"]
+    assert second.warning and not second.sectors and second.sector_as_of is None
+
+
+def test_yahoo_rejects_inconsistent_columns_and_unrelated_or_old_quotes(yahoo):
+    calls, charts, sectors = yahoo
+    charts["SPY"]["indicators"]["quote"][0]["open"] = [99]
+    charts["QQQ"]["meta"]["symbol"] = "SPY"
+    sectors.pop()
+    feed = intraday.YahooFeed()
+    failed = feed.read(NOW)
+    assert failed.warning and not failed.sectors and not any(failed.bars.values())
+    assert feed.read(NOW) is failed and len(calls) == 3
+    charts["QQQ"]["meta"]["symbol"] = "QQQ"
+    assert not feed.read(NOW + timedelta(days=1)).bars["qqq"]
+
+
+def test_yahoo_never_replaces_newer_bars_with_an_older_batch(yahoo):
+    _, charts, _ = yahoo
+    feed = intraday.YahooFeed()
+    first = feed.read(NOW)
+    charts["QQQ"]["meta"]["regularMarketTime"] -= 300
+    second = feed.read(NOW + timedelta(minutes=5))
+    assert second.warning and second.bars["qqq"] == first.bars["qqq"]
+    assert not feed.read(NOW + timedelta(days=1)).bars["qqq"]
+
+
+def test_hosted_dashboard_shares_keyless_feed_without_touching_daily_snapshot(api, monkeypatch, yahoo):
+    app, _ = api
+    calls, _, _ = yahoo
+    hosted = create_hosted_app(app)
+    hosted.dependency_overrides[market_snapshot] = app.dependency_overrides[market_snapshot]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(intraday, "datetime", Clock)
+    monkeypatch.setenv("TIINGO_API_KEY", "never-use-on-hosted")
+    monkeypatch.setattr("backend.market.api.tiingo_token", lambda: pytest.fail("hosted read of local key"))
+    with TestClient(hosted, base_url="https://vane.test") as visitor:
+        summary = visitor.get("/api/market/summary").json()
+        assert summary["intraday_enabled"] and not calls
+        res = visitor.get(URL)
+        assert res.status_code == 200 and res.json()["source"] == "Yahoo Finance"
+        assert res.json()["bars"]["spy"][-1]["value"] == 101 and len(calls) == 3
+        assert res.headers["cache-control"] == "private, no-store"
+        assert res.headers["vercel-cdn-cache-control"] == "no-store"
+        assert "never-use-on-hosted" not in res.text
+        assert visitor.get("/api/market/summary").json() == summary
+    with TestClient(hosted, **LOCAL) as other:
+        assert other.get(URL).json() == res.json() and len(calls) == 3

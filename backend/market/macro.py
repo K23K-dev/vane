@@ -14,8 +14,10 @@ from pydantic import AwareDatetime, BaseModel, FiniteFloat, model_validator
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
+from backend.settings import PAGES_URL, is_serverless
 
 _URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+MACRO_FILE = "fred-macro.json"
 _COLUMNS = {
     "CPIAUCNS": "cpi", "CPILFENS": "core", "UNRATE": "unemployment", "PAYEMS": "payrolls",
     "FEDFUNDS": "fedfunds", "GS10": "treasury10y", "GS2": "treasury2y", "M2SL": "m2",
@@ -24,6 +26,7 @@ _COLUMNS = {
 _CACHE_KEY = "macro:fred:v1"
 _FRESH = timedelta(hours=6)
 _MAX_AGE = timedelta(days=7)
+FETCH_ERRORS = (httpx.HTTPError, BadZipFile, zlib.error, csv.Error, KeyError, ValueError, TypeError, OSError, EOFError, RuntimeError)
 _lock = Lock()
 
 
@@ -93,6 +96,29 @@ def _parse_archive(payload: bytes, today: date) -> dict[str, list[tuple[date, fl
     return {name: list(points.items()) for name, points in data.items()}
 
 
+def published_macro(client: httpx.Client, now: datetime) -> MacroSnapshot:
+    response = client.get(f"{PAGES_URL}/{MACRO_FILE}", timeout=5).raise_for_status()
+    snapshot = MacroSnapshot.model_validate_json(response.content)
+    age = now - snapshot.as_of
+    if not timedelta(0) <= age < _MAX_AGE:
+        raise ValueError("Macro snapshot outside the publication window")
+    # The weekend is longer than the local cache lifetime.
+    return snapshot.model_copy(update={"stale": snapshot.stale or age >= timedelta(days=3)})
+
+
+def download_macro(client: httpx.Client, now: datetime) -> MacroSnapshot:
+    response = client.get(_URL, params={"id": ",".join(_COLUMNS)}, timeout=12).raise_for_status()
+    return MacroSnapshot(as_of=now, series=_parse_archive(response.content, now.date()))
+
+
+def check_update(current: MacroSnapshot, saved: MacroSnapshot | None) -> None:
+    if saved and (current.as_of < saved.as_of or any(
+        not dict(points).keys() <= dict(current.series[name]).keys()
+        for name, points in saved.series.items()
+    )):
+        raise ValueError("Older or truncated macro history")
+
+
 def macro_snapshot(cache: DiskCache, *, now: datetime | None = None) -> MacroSnapshot | None:
     with _lock:
         now = now or datetime.now(UTC)
@@ -107,14 +133,10 @@ def macro_snapshot(cache: DiskCache, *, now: datetime | None = None) -> MacroSna
                         return candidate
                     saved = candidate
         try:
-            response = market_client.get().get(_URL, params={"id": ",".join(_COLUMNS)}, timeout=12)
-            response.raise_for_status()
-            current = MacroSnapshot(as_of=now, series=_parse_archive(response.content, now.date()))
-            if saved:
-                for name, points in current.series.items():
-                    if not dict(saved.series[name]).keys() <= dict(points).keys():
-                        raise ValueError("Truncated macro history")
-        except (httpx.HTTPError, BadZipFile, zlib.error, csv.Error, KeyError, ValueError, TypeError, OSError, EOFError, RuntimeError):
+            fetch = published_macro if is_serverless() else download_macro
+            current = fetch(market_client.get(), now)
+            check_update(current, saved)
+        except FETCH_ERRORS:
             return saved.model_copy(update={"stale": True}) if saved else None
         with suppress(OSError):
             cache.put_bytes("market", _CACHE_KEY, current.model_dump_json().encode())

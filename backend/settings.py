@@ -8,6 +8,7 @@ from tempfile import gettempdir
 from dotenv import dotenv_values
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PAGES_URL = "https://k23k-dev.github.io/vane"
 
 
 def is_serverless() -> bool:

@@ -20,6 +20,7 @@ from backend.calendars.economic import EconomicCalendar, economic_calendar
 from backend.hosted import snapshots
 from backend.market.api import market_service, market_snapshot, router as market_router
 from backend.market.indicators import MarketSnapshot
+from backend.market.intraday import YahooFeed
 from backend.settings import Settings
 
 
@@ -80,10 +81,17 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
-    def hosted_market() -> MarketSnapshot:
+    def hosted_market(request: Request) -> MarketSnapshot:
         saved = snapshots.read_snapshot("market")
-        return saved if isinstance(saved, MarketSnapshot) else market_service().snapshot()
+        if not isinstance(saved, MarketSnapshot):
+            return market_service().snapshot()
+        # Keep the summary and unrelated charts independent of Yahoo.
+        if request.path_params.get("indicator_id") == "spx" or request.url.path.endswith("/api/market"):
+            indicators = [market_service().restore_spx(s) if s.id == "spx" else s for s in saved.indicators]
+            return saved.model_copy(update={"indicators": indicators})
+        return saved
 
+    app.state.intraday = YahooFeed()
     app.dependency_overrides[market_snapshot] = hosted_market
     app.include_router(market_router)
     app.include_router(public_backtest_router(DiskCache(Settings.from_env().cache_dir)))

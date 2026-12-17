@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.finra import margin_debt
+from backend.market.fred_daily import daily_history
+from backend.settings import is_serverless
 
 EASTERN = ZoneInfo("America/New_York")
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -583,14 +585,49 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
     )
 
 
+def _has_candle(point: Observation) -> bool:
+    return isinstance(_price_row(point.date, point.value, point.open, point.high, point.low), Candle)
+
+
+def supplement_spx(series: MarketIndicator, other: MarketIndicator) -> MarketIndicator:
+    """Fill missing ranges without changing the snapshot's dates, closes or price scale."""
+    bars = {(p.date, p.value): p for p in other.history if _has_candle(p)}
+    if not bars:
+        return series
+    history = [p if _has_candle(p) else bars.get((p.date, p.value), p) for p in series.history]
+    return series.model_copy(update={"history": history})
+
+
 class MarketService:
     def __init__(self, cache: DiskCache) -> None:
         self.cache = cache
         self._lock = Lock()
         self._snapshot: MarketSnapshot | None = None
+        self._spx_repair: tuple[MarketIndicator, MarketIndicator, datetime] | None = None
         self._valid_until: datetime | None = None
         self._treasury_lock = Lock()
         self._curves: dict[str, History] | None = None
+
+    def restore_spx(self, series: MarketIndicator) -> MarketIndicator:
+        # The longest Cycles window needs a full year of real bars. Legacy
+        # immutable blobs can be close-only even after the parser is upgraded.
+        if all(_has_candle(p) for p in series.history[-252:]):
+            return series
+        with self._lock:
+            now = datetime.now(UTC)
+            cached = self._spx_repair
+            if cached and cached[0] is series and now < cached[2]:
+                return cached[1]
+            try:
+                rows, _ = self._series(SPX, None, now)
+                repaired = supplement_spx(series, _indicator(SPX, rows))
+            except OSError:
+                repaired = series
+            # Cache even a failed repair so a provider outage cannot turn
+            # every request into another century-long history download.
+            ttl = timedelta(hours=6) if all(_has_candle(p) for p in repaired.history[-252:]) else timedelta(minutes=5)
+            self._spx_repair = series, repaired, now + ttl
+            return repaired
 
     def snapshot(self, *, now: datetime | None = None) -> MarketSnapshot:
         with self._lock:
@@ -750,7 +787,11 @@ class MarketService:
             if info.id in OPTIONAL_INDICATORS and saved:
                 # A partial file with a current last row must not truncate prior history.
                 by_date = {row[0]: row for row in saved}
-                by_date.update((row[0], row) for row in history)
+                for row in history:
+                    prior = by_date.get(row[0])
+                    if info == SPX and isinstance(prior, Candle) and prior[:2] == row:
+                        continue  # A close-only refresh must not erase a matching candle.
+                    by_date[row[0]] = row
                 history[:] = sorted(by_date.values())
             rows = [(row[0].isoformat(), *row[1:]) for row in history]
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
@@ -803,6 +844,8 @@ class MarketService:
             response.raise_for_status()
             return _read_csv(response.text, "Date", "PE10", today)
         if info.provider == "fred":
+            if is_serverless():
+                return daily_history(client, info.symbol, today)
             response = client.get(
                 "https://fred.stlouisfed.org/graph/fredgraph.csv",
                 params={"id": info.symbol},

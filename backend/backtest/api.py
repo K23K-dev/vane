@@ -13,7 +13,9 @@ from yfinance.data import YfData
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
+from backend.market.fred_daily import daily_history
 from backend.market.indicators import EASTERN, _latest_close_check, _read_csv, _yahoo_closes
+from backend.settings import is_serverless
 
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,3})?")
 _US_EXCHANGES = {"NYQ", "ASE", "PCX", "NMS", "NGM", "NCM", "BTS", "BATS"}
@@ -85,11 +87,15 @@ def treasury_rates(cache: DiskCache, now: datetime) -> list[dict]:
     if saved:
         return saved
     try:
-        response = market_client.get().get(
-            "https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": _YIELD_SERIES}, timeout=5,
-        )
-        response.raise_for_status()
-        rows = _read_csv(response.text, "observation_date", _YIELD_SERIES, now.date())
+        client = market_client.get()
+        if is_serverless():
+            rows = daily_history(client, _YIELD_SERIES, now.date())
+        else:
+            response = client.get(
+                "https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": _YIELD_SERIES}, timeout=5,
+            )
+            response.raise_for_status()
+            rows = _read_csv(response.text, "observation_date", _YIELD_SERIES, now.date())
         rates = [{"date": day.isoformat(), "value": value} for day, value in rows if day.weekday() < 5]
         if not rates:
             raise ValueError("Empty yield history")

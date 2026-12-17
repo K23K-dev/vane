@@ -1,39 +1,52 @@
 import { memo, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Eye, EyeOff, TrendingDown, TrendingUp } from "lucide-react";
 import { priceTicks } from "../../charts/axes";
-import { CandleDetails, CandleMarks } from "../../charts/MarketCandles";
-import { formatDate, money, signedPct } from "../../lib/format";
+import { groupCandles } from "../../charts/candles";
+import { candleDate, CandleDetails, CandleMarks, candleX } from "../../charts/MarketCandles";
+import { money, signedPct } from "../../lib/format";
 import { developing, outcome } from "./patterns";
 import { trendLines } from "./trends";
 import type { Bar, Pattern, Reversal, Trend } from "./types";
 
 const color = (side: Trend["side"]) => side === "Support" ? "var(--comparison)" : "var(--accent)";
 
+function displayCandles(visible: Bar[], closeup: boolean) {
+  // Leave closeups and the first year daily. Allow room for three years
+  // of calendar weeks or five years of months, including partial periods.
+  const days = (Date.parse(visible.at(-1)!.date) - Date.parse(visible[0].date)) / 86_400_000;
+  const limit = closeup || visible.length <= 252 ? visible.length : days <= 3 * 366 ? 180 : 64;
+  const grouped = groupCandles(visible.map(b => ({...b, value: b.close})), limit);
+  let next = 0;
+  const bars = grouped.bars.map(bar => {
+    let volume = 0;
+    while (next < visible.length && visible[next].date <= bar.date) volume += visible[next++].volume;
+    return {...bar, close: bar.value, volume};
+  });
+  return {bars, slots: grouped.slotDates.length, interval: grouped.interval};
+}
+
 function makePlot(bars: Bar[], sessions: number, pattern?: Pattern) {
   // Show enough context to inspect the setup and what happened after the decision.
   const start = Math.max(0, pattern ? pattern.start - 12 : bars.length - sessions);
   const end = pattern ? Math.min(bars.length - 1, pattern.end + 15) : bars.length - 1;
-  const visible = bars.slice(start, end + 1);
-  const chart = {
-    bars: visible.map((b, slot) => ({...b, value: b.close, slot, startDate: b.date})),
-    slots: visible.length, interval: "Daily",
-  };
-  const trends = pattern ? [] : trendLines(bars, start, end);
+  const chart = displayCandles(bars.slice(start, end + 1), !!pattern);
+  // Pattern geometry uses original session indexes. Trendlines use the visible wicks.
+  const trends = pattern ? [] : trendLines(chart.bars, 0, chart.bars.length - 1);
   const lines = pattern && "rails" in pattern ? pattern.rails : trends;
-  const values = [...visible.flatMap(bar => [bar.low, bar.high]), ...lines.flatMap(l => [l.from, l.to])];
+  const values = [...chart.bars.flatMap(bar => [bar.low, bar.high]), ...lines.flatMap(l => [l.from, l.to])];
   if (pattern) values.push(pattern.trigger, pattern.invalidation);
   const high = Math.max(...values), low = Math.min(...values);
   const pad = Math.max((high - low) * (pattern && "turns" in pattern ? .14 : .09), high * .001);
-  const x = (i: number) => (i - start + .5) * 1000 / chart.slots;
+  const x = (i: number) => pattern ? (i - start + .5) * 1000 / chart.slots : candleX(chart.bars[i], chart.slots);
   const y = (price: number) => 400 * (high + pad - price) / (high - low + 2 * pad);
   const ticks = priceTicks(low - pad, high + pad);
   const date = new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC", month: "short", ...(chart.slots > 150 ? {year: "numeric"} : {day: "numeric"}),
+    timeZone: "UTC", month: "short", ...(end - start >= 150 ? {year: "numeric"} : {day: "numeric"}),
   });
-  const count = Math.min(chart.slots - 1, 6);
+  const count = Math.min(chart.bars.length - 1, 6);
   const labels = Array.from({length: count + 1}, (_, i) => {
-    const index = start + Math.round(i * (end - start) / count);
-    return { left: 100 * i / count + "%", label: date.format(Date.parse(bars[index].date)) };
+    const bar = chart.bars[Math.round(i * (chart.bars.length - 1) / count)];
+    return { left: candleX(bar, chart.slots) / 10 + "%", label: date.format(Date.parse(i ? bar.date : bar.startDate)) };
   });
   return { chart, start, end, trends, ticks, labels, x, y, pattern };
 }
@@ -148,40 +161,44 @@ export default function TechnicalChart({bars, ticker, sessions, pattern}: Props)
   const level = pattern && guide && pattern[guide];
   const triangle = pattern?.kind.endsWith("triangle");
   const guideColor = guide === "invalidation" ? (triangle ? "var(--comparison)" : "var(--sale)") : "var(--accent)";
-  const index = hover ?? pattern?.end ?? end;
-  const bar = chart.bars[index - start];
-  const change = index ? 100 * (bar.close / bars[index - 1].close - 1) : null;
+  const last = chart.bars.length - 1;
+  const index = hover ?? (pattern ? pattern.end - start : last);
+  const bar = chart.bars[index];
+  const previous = chart.bars[index - 1]?.close ?? bars[start - 1]?.close;
+  const change = previous ? 100 * (bar.close / previous - 1) : null;
   const Move = change != null && change < 0 ? TrendingDown : TrendingUp;
   function point(event: PointerEvent<SVGSVGElement>) {
     const {left, width} = event.currentTarget.getBoundingClientRect();
     if (!width) return;
     const fraction = Math.max(0, Math.min(1, (event.clientX - left) / width));
-    event.currentTarget.parentElement?.style.setProperty("--cursor", 100 * fraction + "%");
-    setHover(Math.min(end, start + Math.floor(fraction * chart.slots)));
+    const slot = Math.min(chart.slots - 1, Math.floor(fraction * chart.slots));
+    const index = chart.bars.findIndex(b => b.slot === slot);
+    setHover(index < 0 ? undefined : index);
   }
   function key(event: KeyboardEvent<SVGSVGElement>) {
     if (event.key === "Escape") return setHover(undefined);
-    const next = event.key === "Home" ? start : event.key === "End" ? end :
+    const next = event.key === "Home" ? 0 : event.key === "End" ? last :
       event.key === "ArrowLeft" ? index - 1 : event.key === "ArrowRight" ? index + 1 : null;
     if (next === null) return;
     event.preventDefault();
-    event.currentTarget.parentElement?.style.removeProperty("--cursor");
-    setHover(Math.min(end, Math.max(start, next)));
+    setHover(Math.min(last, Math.max(0, next)));
   }
-  const cursor = "var(--cursor, " + x(index) / 10 + "%)";
+  const cursor = candleX(bar, chart.slots) / 10 + "%";
+  const date = candleDate(bar);
+  const inset = Math.max(7.5, date.length / 2 + 1) + "ch";
   return <>
     <div className="market-reading">
       <strong>{money(bar.value)}</strong>
       {change != null && <span className={change < 0 ? "market-down" : "market-up"}>
         <Move aria-hidden="true"/>{signedPct(change)}
       </span>}
-      <span>{formatDate(bar.date)}</span>
+      <span>{date}</span>
     </div>
-    <CandleDetails bar={bar} interval="Daily · adj."/>
+    <CandleDetails bar={bar} interval={chart.interval + " · adj."}/>
     <div className="market-chart-layout chart-series">
       <div className="market-plot">
         <svg viewBox="0 0 1000 400" preserveAspectRatio="none" role="img" tabIndex={0}
-          aria-label={ticker + " daily candlesticks with " + (pattern ? pattern.kind : "trendlines") +
+          aria-label={ticker + " " + chart.interval.toLowerCase() + " candlesticks with " + (pattern ? pattern.kind : "trendlines") +
             ". Use the left and right arrows to explore prices."}
           onPointerMove={point} onPointerDown={point} onPointerCancel={() => setHover(undefined)}
           onPointerLeave={e => { if (e.pointerType !== "touch") setHover(undefined); }}
@@ -190,14 +207,14 @@ export default function TechnicalChart({bars, ticker, sessions, pattern}: Props)
         </svg>
         {trends.map(line => line.anchors.map(i =>
           <i className="ta-touch" key={line.side + i} style={{left: x(i) / 10 + "%",
-            top: y(line.side === "Support" ? bars[i].low : bars[i].high) / 4 + "%", color: color(line.side)}}/>))}
+            top: y(line.side === "Support" ? chart.bars[i].low : chart.bars[i].high) / 4 + "%", color: color(line.side)}}/>))}
         {pattern && "turns" in pattern && <TurnLabels pattern={pattern} bars={bars} plot={plot}/>}
         {pattern && !developing(pattern) && <i className="ta-result" data-status={pattern.status}
           style={{left: x(pattern.end) / 10 + "%", top: y(bars[pattern.end].low) / 4 + "%"}}/>}
         {level != null && <i className="ta-guide" style={{top: y(level) / 4 + "%", color: guideColor}}/>}
         {hover != null && <div className="market-cursor" aria-hidden="true">
           <i className="market-crosshair" style={{left: cursor}}/>
-          <time style={{left: "clamp(7.5ch, " + cursor + ", 100% - 7.5ch)"}}>{formatDate(bar.date)}</time>
+          <time style={{left: `clamp(${inset}, ${cursor}, 100% - ${inset})`}}>{date}</time>
         </div>}
       </div>
       <div className="market-y-labels" aria-hidden="true">

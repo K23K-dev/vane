@@ -7,6 +7,7 @@ from backend.cache import DiskCache
 from backend.market.indicators import (
     CBOE_VIX_CSV,
     CBOE_VXN_CSV,
+    Candle,
     EASTERN,
     FEAR_GREED,
     FEAR_GREED_CSV,
@@ -415,6 +416,17 @@ def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp
         monkeypatch.setattr(service, "_download", lambda *_: history)
         assert service._series(info, client, now) == ([(now.date(), 100, 98, 101, 97)], None)
         assert MarketService(cache)._series(info, client, now) == (history, None)
+
+
+def test_spx_cache_keeps_matching_candles_on_a_close_only_refresh(tmp_path, monkeypatch):
+    service = MarketService(DiskCache(tmp_path))
+    now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
+    first = Candle(date(2026, 12, 9), 103, 102, 104, 100)
+    second = Candle(date(2026, 12, 10), 103, 102, 104, 100)
+    monkeypatch.setattr(service, "_download", lambda *_: [first, second])
+    assert service._series(SPX, None, now - timedelta(days=1))[0] == [first, second]
+    monkeypatch.setattr(service, "_download", lambda *_: [first[:2], (second.day, 104), (now.date(), 105)])
+    assert service._series(SPX, None, now)[0] == [first, (second.day, 104), (now.date(), 105)]
 
 
 @pytest.mark.parametrize("overlap", [100, 50])

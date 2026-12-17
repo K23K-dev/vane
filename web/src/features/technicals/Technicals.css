@@ -11,7 +11,7 @@
 .ta-study h2 { margin: 0; font: 585 18px/1.35 var(--display); letter-spacing: -.025em; }
 .ta-chart, .ta-loading { padding: 22px var(--pad, 24px) 0; min-width: 0; }
 .ta-chart { --axis-gap: 13px; container: history / inline-size; scroll-margin-top: 12px; }
-.ta-chart h2 { display: flex; align-items: baseline; gap: 12px; min-width: 0; font-size: 21px; }
+.ta-chart h2 { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin-right: auto; font-size: 21px; }
 .ta-chart h2 span {
   color: var(--muted); font: 460 14px/1.4 var(--sans); letter-spacing: normal;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -125,6 +125,10 @@
   .ta-list .dropdown-trigger { min-width: 134px; }
 }
 @container history (max-width: 600px) {
+  .ta-chart header { flex-wrap: wrap; }
+  .ta-chart h2 { flex: 1 1 0; }
+  .ta-chart .market-segment { flex-basis: 100%; }
+  .ta-chart .market-segment button { flex: 1; }
   .ta-levels dd { font-size: 17px; }
   .ta-levels dd span { flex-basis: 100%; }
   .ta-chart .market-x-labels span:nth-child(even):not(:last-child) { display: none; }

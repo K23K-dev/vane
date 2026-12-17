@@ -3,12 +3,16 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
+import { intradaySeries } from "../../features/market/useIntraday";
+import { useMarket } from "../../features/market/useMarket";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   localStorage.removeItem("disclosed.market-chart.v1");
   localStorage.removeItem("vane.equity-overlays.v1");
+  localStorage.removeItem("vane.market-spy.v1");
+  localStorage.removeItem("disclosed.market-summary.v1");
   vi.useRealTimers();
 });
 
@@ -25,7 +29,17 @@ const indicators = [
 ];
 const sectorTickers = ["XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU"];
 
-it("keeps local five-minute ETF bars separate from daily charts, and replaces only the daily sector returns", async () => {
+it("never labels a multi-day move as today's return if the daily snapshot missed a close", () => {
+  const bar = {date: "2026-12-16T14:30:00Z", open: 105, low: 104, high: 110, value: 108};
+  const feed = {configured: true, session: "2026-12-16", previous_session: "2026-12-15",
+    sectors: {}, sector_as_of: null, bars: {spy: [bar], qqq: []}, warning: null};
+  const stale = series([{date: "2026-12-14", value: 100}]);
+  const session = intradaySeries(feed, stale);
+  expect(session?.candle?.value).toBe(108);
+  expect(session?.previous).toBeUndefined();
+});
+
+it("uses completed five-minute closes on ETF charts and 1D sectors until official closes arrive", async () => {
   const daily = [{date: "2026-10-01", value: 90}, {date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}];
   const data: MarketSnapshot = {
     as_of: "2026-12-15", warnings: [], intraday_enabled: true,
@@ -47,40 +61,116 @@ it("keeps local five-minute ETF bars separate from daily charts, and replaces on
   const chart = within(screen.getByRole("region", {name: "SPY history"}));
   expect(await chart.findByText("1D")).toHaveAttribute("aria-pressed", "true");
   expect(chart.getByText("+6.00%")).toBeVisible();
-  expect(chart.getByText("Dec 16, 2026 · 09:40 ET")).toBeVisible();
+  expect(chart.getByText("Dec 16, 2026 · 09:45 ET")).toBeVisible();
+  expect(chart.getByRole("link", {name: "Tiingo"})).toBeVisible();
   expect(container.querySelectorAll(".market-candles rect")).toHaveLength(2);
   fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
-  expect(chart.getByText("09:30 ET")).toBeVisible();
+  expect(chart.getByText("09:35 ET")).toBeVisible();
   expect(chart.getByText("+1.00%")).toBeVisible();
   fireEvent.click(chart.getByText("All"));
   expect(chart.getByText("Daily")).toBeVisible();
-  expect(chart.getByText("$100.00")).toBeVisible();
+  expect(chart.getByText("$106.00")).toBeVisible();
+  expect(chart.getByText("Dec 16, 2026 · 09:45 ET")).toBeVisible();
   const sectors = within(screen.getByRole("region", {name: "Sector performance"}));
   expect(sectors.getAllByText("+8.00%")).toHaveLength(11);
+  expect(sectors.getByText(/09:44 ET/)).toBeVisible();
   fireEvent.click(sectors.getByText("1M"));
   expect(sectors.getAllByText("+2.00%")).toHaveLength(11);
-  expect(sectors.queryByText("09:44 ET")).toBeNull();
+  expect(sectors.queryByText(/09:44 ET/)).toBeNull();
   fireEvent.click(screen.getByRole("button", {name: "View Nasdaq-100 history"}));
   expect(container.querySelectorAll(".market-candles rect")).toHaveLength(1);
+  expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).toHaveTextContent("$101.00");
+  fireEvent.click(screen.getByText("All"));
+  fireEvent.click(sectors.getByText("1D"));
+  const close = {date: payload.session, value: 97};
+  rerender(<MarketOverview {...marketProps} data={{...data,
+    indicators: data.indicators.map(s => ({...s, history: [...daily, close], as_of: close.date, value: close.value})),
+    sectors: data.sectors.map(s => ({...s, as_of: close.date})),
+  }}/>);
+  expect(screen.getByRole("region", {name: "QQQ history"})).toHaveTextContent("$97.00");
+  expect(screen.getByRole("button", {name: /QQQ drawdown/})).toHaveTextContent("-3.00%");
+  expect(sectors.getAllByText("+1.00%")).toHaveLength(11);
   expect(requests).toHaveBeenCalledTimes(1);
   expect(daily).toHaveLength(3);
   rerender(<MarketOverview {...marketProps} data={{...data, intraday_enabled: false}}/>);
   expect(screen.queryByText("5 min")).toBeNull();
 });
 
-it("polls intraday only on configured stock dashboards and falls back cleanly on failure", async () => {
+it("updates a selected 5Y chart, quotes and drawdowns without changing cached closes", async () => {
   vi.useFakeTimers();
-  const data: MarketSnapshot = {as_of: "2026-12-15", warnings: [], indicators: [], sectors: []};
-  const requests = vi.fn(async () => Response.json({detail: "No quotes"}, {status: 503}));
+  vi.setSystemTime(new Date("2026-12-16T14:40:00Z"));
+  const history = weekdayHistory("2018-01-01", "2026-12-15").map(({date}, i) => ({
+    date, open: 100, high: i ? 101 : 125, low: 99, value: i ? 100 : 125,
+  }));
+  const data: MarketSnapshot = {
+    ...marketData(series(history.slice(-63))), as_of: "2026-12-15T21:00:00Z",
+    intraday_enabled: true, partial_history: ["spy"], prior_highs: {spy: history[0]},
+  };
+  const saved = JSON.stringify({snapshot: data.as_of, series: series(history)});
+  localStorage.setItem("vane.market-spy.v1", saved);
+  const bars = [
+    {date: "2026-12-16T14:30:00Z", open: 101, low: 98, high: 130, value: 104},
+    {date: "2026-12-16T14:35:00Z", open: 104, low: 102, high: 106, value: 105},
+  ];
+  const requests = vi.fn(async () => Response.json({
+    source: "Yahoo Finance", configured: true, session: "2026-12-16", bars: {spy: bars, qqq: []},
+  }));
   vi.stubGlobal("fetch", requests);
-  const {rerender} = render(<MarketOverview {...marketProps} data={data}/>);
-  expect(requests).not.toHaveBeenCalled();
-  data.intraday_enabled = true;
-  await act(async () => rerender(<MarketOverview {...marketProps} data={data}/>));
-  expect(screen.getByText(/Tiingo unavailable/)).toBeVisible();
+  await act(async () => { render(<MarketOverview {...marketProps} data={data}/>); });
+  const chart = within(screen.getByRole("region", {name: "S&P 500 history"}));
+  expect(chart.getByRole("link", {name: "Yahoo Finance"})).toBeVisible();
+  expect(chart.queryByText("Tiingo")).toBeNull();
+  fireEvent.click(chart.getByText("1M"));
+  expect(chart.getByLabelText("Candle prices")).toHaveTextContent("DailyO101.00H130.00L98.00C105.00");
+  fireEvent.click(chart.getByText("5Y"));
+  expect(chart.getByText("$105.00")).toBeVisible();
+  expect(chart.getByText("+5.00% 1D")).toBeVisible();
+  expect(chart.getByText(/Dec 16, 2026 · 09:40 ET/)).toBeVisible();
+  const drawdown = screen.getByRole("button", {name: /SPY drawdown/});
+  expect(drawdown).toHaveTextContent("-16.00%");
+  bars.push({date: "2026-12-16T14:40:00Z", open: 105, low: 103, high: 111, value: 110});
   await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(chart.getByText("5Y")).toHaveAttribute("aria-pressed", "true");
+  expect(chart.getByText("$110.00")).toBeVisible();
+  expect(chart.getByText("+10.00% 1D")).toBeVisible();
+  expect(chart.getByText(/Dec 16, 2026 · 09:45 ET/)).toBeVisible();
+  expect(screen.getByRole("button", {name: "View S&P 500 history"})).toHaveTextContent("09:45 ET$110.00+10.00%");
+  expect(drawdown).toHaveTextContent("-12.00%");
+  fireEvent.click(drawdown);
+  const dip = within(screen.getByRole("region", {name: "SPY drawdown history"}));
+  expect(dip.queryByText("1D")).toBeNull();
+  expect(dip.getByText("-12.00%")).toBeVisible();
+  expect(dip.getByLabelText("Drawdown details")).toHaveTextContent("Latest price$110.00All-time high$125.00");
+  expect(dip.getByText("Dec 16, 2026 · 09:45 ET")).toBeVisible();
+  fireEvent.keyDown(dip.getByRole("img"), {key: "ArrowLeft"});
+  expect(dip.getByLabelText("Drawdown details")).toHaveTextContent("Close$100.00");
+  expect(dip.queryByText(/09:45 ET/)).toBeNull();
   expect(requests).toHaveBeenCalledTimes(2);
-  expect(requests).toHaveBeenCalledWith("/api/market/intraday", expect.objectContaining({signal: expect.anything()}));
+  expect(localStorage.getItem("vane.market-spy.v1")).toBe(saved);
+  expect(data.indicators[0].history).toHaveLength(63);
+});
+
+it("picks up an intraday feed on an unchanged daily summary and falls back on failure", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-16T14:40:00Z"));
+  const data: MarketSnapshot = {
+    ...marketData(series([{date: "2026-12-15", value: 100}])), as_of: "2026-12-15T21:00:00Z", partial_history: [],
+  };
+  localStorage.setItem("disclosed.market-summary.v1", JSON.stringify(data));
+  const requests = vi.fn(async (path: string) => path === "/api/market/summary"
+    ? Response.json(data) : Response.json({detail: "No quotes"}, {status: 503}));
+  vi.stubGlobal("fetch", requests);
+  function Dashboard() {
+    return <MarketOverview {...useMarket(true)} onCryptoChange={() => {}}/>;
+  }
+  await act(async () => { render(<Dashboard/>); });
+  expect(requests.mock.calls.map(([path]) => path)).toEqual(["/api/market/summary"]);
+  data.intraday_enabled = true;
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(screen.getByText(/Intraday prices unavailable/)).toBeVisible();
+  expect(screen.getByRole("region", {name: "S&P 500 history"})).toHaveTextContent("$100.00");
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(requests.mock.calls.filter(([path]) => path === "/api/market/intraday")).toHaveLength(2);
 });
 
 it("keeps provider notes off the market page while reporting refresh failures", () => {

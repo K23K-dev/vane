@@ -21,7 +21,9 @@ The overview loads first. Charts load their full histories on demand. The browse
 
 If a Signals refresh fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Refresh** to try again.
 
-With [Tiingo configured locally](operations.md#local-intraday-prices), SPY and QQQ open on **1D** with [five-minute reference price candles](https://www.tiingo.com/documentation/equity-realtime-stock-data). Times mark the start of each completed interval in New York. Price changes use the previous daily close. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current. Other chart ranges, drawdowns, signals and backtests use their usual histories. After hours the chart shows the last regular session.
+With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY and QQQ open on **1D**. Times show the end of each completed five-minute interval in New York. Prices can be delayed. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
+
+Longer ETF charts, EMAs and drawdowns include the latest provisional session until the daily close arrives. The **1D** change beside the current price compares it with the previous close, even on a monthly candle. Prior candles show their own open-to-close move. Signals, Cycles, backtests and saved daily histories stay on completed sessions.
 
 ## Macro
 
@@ -85,9 +87,9 @@ The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each
 
 ## Technicals
 
-Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane waits until 4:15 p.m. Eastern to include today's bar. Changing the chart range recalculates the trendlines and leaves the pattern history intact.
+Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane waits until 4:15 p.m. Eastern to include today's bar. The 3Y and 5Y views group long histories into weekly and monthly candles respectively. Select a pattern to see its daily candles. Changing the chart range recalculates trendlines on the displayed candles and leaves the daily scan intact.
 
-- **Support and resistance** connect at least two swing lows or highs. A swing needs three sessions on either side. Dots mark touches and dashes extend the line to the latest session. The scanner skips stale or broken lines.
+- **Support and resistance** connect at least two swing lows or highs. A swing needs three candles on either side. Dots mark touches and dashes extend the line to the latest candle. The scanner skips stale or broken lines.
 - **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 sessions, followed by four quiet sessions retracing 8–40% of that move.
 - **[Cup and handle](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/cup-with-handle)** requires a prior advance of at least 10%, a rounded 30–160 session base with 8–40% depth, and at least five sessions of shallow pullback.
 
@@ -99,7 +101,7 @@ The chart opens on a developing setup when one qualifies. **Early** applies to f
 
 The first subsequent close beyond a boundary decides the outcome. Triangles can break either way. Rising wedges need a close below the lower boundary and falling wedges need a close above the upper one. A break in the opposite direction counts as a failure for a wedge. Select a level below the chart to see its value at the decision date or the latest close for a developing setup.
 
-Unresolved shapes expire and drop out of the list. The scanner can miss overlapping setups of the same type. These price rules ignore volume and have no tested predictive accuracy.
+Unresolved shapes expire and drop out of the list. The scanner can miss overlapping setups of the same type. These rules use price alone. A breakout records a boundary crossing. The price can reverse immediately afterward.
 
 ## Options
 

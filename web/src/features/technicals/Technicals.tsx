@@ -7,6 +7,7 @@ import { TickerSearch } from "../../components/TickerInput";
 import { fetchJson } from "../../lib/api";
 import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
 import { pollVisible } from "../../lib/refresh";
+import { anniversary } from "../../lib/returns";
 import { useTabCache } from "../../lib/tabCache";
 import { displayTicker } from "../../lib/ticker";
 import { developing, flagPole, outcome, scanPatterns } from "./patterns";
@@ -14,7 +15,12 @@ import TechnicalChart from "./TechnicalChart";
 import type { Bar, DailyChart, Pattern } from "./types";
 import "./Technicals.css";
 
-const periods = { "3M": 63, "6M": 126, "1Y": 252 };
+function chartRanges(prices: Bar[]) {
+  const from = new Date(anniversary(Date.parse(prices.at(-1)!.date), -3)).toISOString().slice(0, 10);
+  const threeYears = prices.length - prices.findIndex(bar => bar.date >= from);
+  return { "3M": 63, "6M": 126, "1Y": 252, "3Y": threeYears, "5Y": prices.length };
+}
+
 const shapes: Record<Pattern["kind"], string> = {
   "Cup and handle": "M2 6 Q3 24 15 8 Q17 16 22 7",
   "Bull flag": "M2 18 L9 4 22 7 M9 10 L22 13",
@@ -41,13 +47,20 @@ function lastSession(now = new Date()) {
 async function loadChart(ticker: string, session: string, signal: AbortSignal) {
   const data = await fetchJson<DailyChart>("/api/chart/" + encodeURIComponent(ticker) + "?range=5y", signal);
   if (data?.ticker !== ticker || !Array.isArray(data.prices)) throw new Error("Unexpected price history.");
-  const prices = data.prices.filter(bar => bar.date <= session);
-  if (prices.length < 2) throw new Error("Not enough daily prices for " + displayTicker(ticker) + ".");
-  const valid = prices.every(({date, open, high, low, close}, i) =>
-    validDate(date) && [open, high, low, close].every(n => Number.isFinite(n) && n > 0)
-    && low <= Math.min(open, close) && high >= Math.max(open, close)
-    && (!i || (date > prices[i - 1].date && !hasSessionGap(Date.parse(prices[i - 1].date), Date.parse(date)))));
-  if (!valid) throw new Error("The daily candles for " + displayTicker(ticker) + " have gaps or invalid prices.");
+  const complete = data.prices.filter(bar => bar.date <= session);
+  if (complete.length < 2) throw new Error("Not enough daily prices for " + displayTicker(ticker) + ".");
+  // Adjusted prices can round a wick just inside its body. Restore that
+  // boundary before grouping so an otherwise valid period cannot disappear.
+  const tolerance = 1e-10;
+  const prices = complete.map((bar, i) => {
+    const {date, open, high, low, close} = bar;
+    const bottom = Math.min(open, close), top = Math.max(open, close);
+    const valid = validDate(date) && [open, high, low, close].every(n => Number.isFinite(n) && n > 0)
+      && low <= bottom * (1 + tolerance) && high >= top * (1 - tolerance)
+      && (!i || (date > complete[i - 1].date && !hasSessionGap(Date.parse(complete[i - 1].date), Date.parse(date))));
+    if (!valid) throw new Error("The daily candles for " + displayTicker(ticker) + " have gaps or invalid prices.");
+    return {...bar, low: Math.min(low, bottom), high: Math.max(high, top)};
+  });
   return { ...data, prices };
 }
 
@@ -92,6 +105,7 @@ function PatternList({bars, patterns, selected, onSelect, filter, onFilter}: {
 
 function Study({chart}: {chart: DailyChart}) {
   const {prices, ticker, company_name} = chart;
+  const periods = useMemo(() => chartRanges(prices), [prices]);
   const [period, setPeriod] = useState<keyof typeof periods>("6M");
   const [filter, setFilter] = useState<Filter>("All patterns");
   const patterns = useMemo(() => scanPatterns(prices), [prices]);
@@ -110,13 +124,13 @@ function Study({chart}: {chart: DailyChart}) {
     <section className="ta-chart" aria-label="Price analysis" ref={panel}>
       <header>
         <h2>{displayTicker(ticker)} <span>{company_name}</span></h2>
-        {selected
-          ? <button className="ta-return" onClick={() => select()}><ArrowLeft size={15}/>
-              {developing(selected) ? "Trendlines" : "Latest chart"}</button>
-          : <div className="market-segment" role="group" aria-label="Chart range">
-            {(Object.keys(periods) as (keyof typeof periods)[]).map(p =>
-              <button key={p} aria-pressed={period === p} onClick={() => setPeriod(p)}>{p}</button>)}
-          </div>}
+        {selected && <button className="ta-return" onClick={() => select()}><ArrowLeft size={15}/>
+          {developing(selected) ? "Trendlines" : "Latest chart"}</button>}
+        <div className="market-segment" role="group" aria-label="Chart range">
+          {(Object.keys(periods) as (keyof typeof periods)[]).map(p =>
+            <button key={p} aria-pressed={!selected && period === p}
+              onClick={() => { setPeriod(p); setFocus("trendlines"); }}>{p}</button>)}
+        </div>
       </header>
       <TechnicalChart bars={prices} ticker={ticker} pattern={selected} sessions={periods[period]}
         key={selected ? selected.kind + selected.start + "-" + selected.end : period}/>

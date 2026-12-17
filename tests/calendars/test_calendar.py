@@ -12,6 +12,7 @@ from backend.calendars.economic import (
     BEA_ICS,
     BLS,
     CLAIMS,
+    CLAIMS_MIRROR,
     CLAIMS_REPORT,
     FED,
     FRED_RELEASES,
@@ -27,6 +28,7 @@ from backend.calendars.economic import (
     _fred_release,
     _ny_fed_month,
     _retail_schedule,
+    build_claims_schedule,
 )
 
 
@@ -400,6 +402,55 @@ def test_claims_extend_fred_with_published_dates_only(tmp_path):
     assert [(row.date, row.time_et) for row in claims] == [(date(2026, 11, 25), "08:30"), (date(2026, 12, 3), "08:30")]
     assert claims[0].source_url.startswith(FRED_RELEASES)
     assert claims[1].source_url.startswith(NY_FED_CALENDARS)
+
+
+def test_serverless_calendar_reuses_verified_claims_without_contacting_fred(tmp_path, monkeypatch):
+    stamp = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    now = stamp + timedelta(days=2)
+    with httpx.Client(transport=httpx.MockTransport(published)) as client:
+        saved = build_claims_schedule(client, stamp)
+    assert saved and saved.events[0].date == date(2027, 1, 28)
+
+    def offline(request):
+        if str(request.url) == CLAIMS_MIRROR:
+            return httpx.Response(200, text=saved.model_dump_json())
+        return httpx.Response(503)
+
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        assert build_claims_schedule(client, now) == saved
+        assert build_claims_schedule(client, stamp + timedelta(days=7)) is None
+
+    def hosted(request):
+        assert not str(request.url).startswith(FRED_RELEASES)
+        return offline(request)  # BLS failures must not trigger live FRED requests either.
+
+    monkeypatch.setenv("VANE_SERVERLESS", "1")
+    with httpx.Client(transport=httpx.MockTransport(hosted)) as client:
+        calendar = CalendarService(DiskCache(tmp_path)).upcoming(client, now)
+    assert calendar.events == saved.events
+    assert calendar.release_fetched_at[CLAIMS] == stamp
+
+
+def test_serverless_calendar_rejects_bad_claims_mirror_and_uses_ny_fed(tmp_path, monkeypatch):
+    now = datetime(2026, 12, 10, 12, tzinfo=UTC)
+    with httpx.Client(transport=httpx.MockTransport(published)) as client:
+        saved = build_claims_schedule(client, now)
+    saved.events[0].source_url = "https://example.com/"
+
+    def hosted(request):
+        url = str(request.url)
+        assert not url.startswith(FRED_RELEASES)
+        if url == CLAIMS_MIRROR:
+            return httpx.Response(200, text=saved.model_dump_json())
+        if url == NY_FED_CALENDARS + "i-dec26.html":
+            return httpx.Response(200, text=nyfed_month("December 2026", "17", "<a>Initial Claims</a><br/>(08:30)"))
+        return published(request)
+
+    monkeypatch.setenv("VANE_SERVERLESS", "1")
+    with httpx.Client(transport=httpx.MockTransport(hosted)) as client:
+        calendar = CalendarService(DiskCache(tmp_path)).upcoming(client, now)
+    [claim] = [row for row in calendar.events if row.title == CLAIMS]
+    assert claim.date == date(2026, 12, 17) and claim.source_url.startswith(NY_FED_CALENDARS)
 
 
 def test_partial_bea_outage_preserves_pce_and_updates_gdp_independently(tmp_path):

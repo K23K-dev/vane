@@ -2,18 +2,28 @@ import gzip
 import json
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.hosted import snapshots as cloud_snapshots
+from backend.cache import DiskCache
+from backend.hosted import api as hosted_api, snapshots as cloud_snapshots
 from backend.hosted.api import create_hosted_app
 from backend.market import api as market_api
 from backend.market.indicators import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, SPX, MarketSnapshot, _equity, _indicator
 
 
+@pytest.fixture
+def spx_service(monkeypatch, tmp_path):
+    service = market_api.MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(hosted_api, "market_service", lambda: service)
+    monkeypatch.setattr(service, "_download", lambda *_: [])
+    return service
+
+
 @pytest.fixture(params=["local", "hosted"])
-def dashboard(request, monkeypatch):
+def dashboard(request, monkeypatch, spx_service):
     first = date(2025, 1, 1)
     prices = [Candle(first + timedelta(days=i), 104, 103, 105, 101) for i in range(500)]
     # The older record is outside both previews, with a tie and a later new record.
@@ -89,7 +99,54 @@ def test_vxo_archive_loads_independently_of_current_indicators(dashboard, monkey
     assert dashboard.get("/api/market/history/vxo").status_code == 503
 
 
-def test_hosted_market_caches_only_the_fixed_successful_vxo_archive(monkeypatch):
+@pytest.mark.parametrize("offline", [False, True])
+def test_hosted_spx_recovers_candles_from_a_close_only_blob_on_demand(monkeypatch, spx_service, offline):
+    dates = [date(2025, 1, 1) + timedelta(days=i) for i in range(420)]
+    dates = [day for day in dates if day.weekday() < 5]
+    closes = [(day, 100 + i) for i, day in enumerate(dates)]
+    saved = MarketSnapshot(
+        as_of=datetime(2026, 3, 1, tzinfo=UTC), sectors=[], warnings=[],
+        indicators=[_indicator(SPX, closes), _indicator(_equity("SPY", "SPY"), closes)],
+    )
+    raw = gzip.compress(saved.model_dump_json().encode())
+    monkeypatch.setattr(cloud_snapshots, "_configured", lambda: True)
+    monkeypatch.setattr(cloud_snapshots, "_memory", {})
+    monkeypatch.setattr(cloud_snapshots._blobs, "get", lambda path: raw)
+    requested = []
+
+    def fetch(info, *_):
+        requested.append(info)
+        if offline:
+            raise httpx.ConnectError("unavailable")
+        # A missing session, a revised close and a later session must not alter the snapshot.
+        return [
+            Candle(dates[1], 102, 101, 104, 100),
+            *[Candle(day, close, close - 1, close + 1, close - 2) for day, close in closes[2:]],
+            Candle(dates[-1] + timedelta(days=1), 500, 499, 501, 498),
+        ]
+
+    monkeypatch.setattr(spx_service, "_download", fetch)
+    with TestClient(create_hosted_app(FastAPI())) as client:
+        brief = client.get("/api/market/summary").json()
+        assert client.get("/api/market/history/spy").status_code == 200 and requested == []
+        response = client.get("/api/market/history/spx")
+        assert response.headers["X-Market-Snapshot"] == brief["as_of"]
+        series = response.json()
+        assert series["history"][:2] == saved.indicators[0].model_dump(mode="json")["history"][:2]
+        assert [(p["date"], p["value"]) for p in series["history"]] == [(day.isoformat(), c) for day, c in closes]
+        if offline:
+            assert series == saved.indicators[0].model_dump(mode="json")
+        else:
+            assert all((p["open"], p["high"], p["low"]) == (p["value"] - 1, p["value"] + 1, p["value"] - 2)
+                       for p in series["history"][-252:])
+            complete = market_api.MarketIndicator.model_validate(series)
+            assert spx_service.restore_spx(complete) is complete
+        assert client.get("/api/market").json()["indicators"][0] == series
+        assert client.get("/api/market/history/spx").json() == series and requested == [SPX]
+        assert cloud_snapshots.read_snapshot("market").indicators[0].history[-1].open is None
+
+
+def test_hosted_market_caches_only_the_fixed_successful_vxo_archive(monkeypatch, spx_service):
     saved = MarketSnapshot(as_of=datetime.now(UTC), sectors=[], warnings=[],
                            indicators=[_indicator(SPX, [(date(2026, 1, 2), 100)])])
     monkeypatch.setattr(cloud_snapshots, "read_snapshot", lambda section: saved)
