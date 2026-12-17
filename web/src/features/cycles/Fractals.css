@@ -1,0 +1,108 @@
+.fractals {
+  --inset: clamp(18px, 2.1cqw, 30px);
+  --axis-gap: 10px;
+  padding: 20px var(--inset) 0;
+  font-size: 13px;
+}
+.fractals header, .fractal-readings, .fractal-readings > div, .fractal-readings span {
+  display: flex; align-items: center; gap: 12px;
+}
+.fractals > header { padding-bottom: 17px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.fractals > header h2 { font-size: 19px; }
+.fractals > header button { padding-inline: 12px; }
+.fractal-columns { display: grid; grid-template-columns: minmax(0,1fr) clamp(300px,26cqw,370px); gap: var(--inset); }
+.fractal-main { min-width: 0; display: flex; flex-direction: column; }
+.fractal-readings { margin-block: 19px 22px; gap: 10px 26px; flex-wrap: wrap; }
+.fractal-readings > div:not(.market-segment) { display: grid; gap: 4px 10px; }
+.fractal-readings span { color: var(--muted); gap: 6px; font-size: 12px; }
+.fractal-readings i { width: 15px; height: 2px; }
+.fractal-readings strong { font: 570 25px/1.15 var(--display); letter-spacing: -.035em; grid-row: 2; }
+.fractal-readings time { color: var(--subtle); font-size: 12px; grid-row: 2; align-self: end; margin-bottom: 3px; }
+.fractal-readings small { grid-column: 1 / span 2; font-size: 12px; color: var(--muted); }
+.fractal-readings .market-segment { margin-left: auto; gap: 2px; }
+.fractal-readings button { display: grid; place-items: center; min-width: 31px; }
+.fractal-plot {
+  flex: 1; margin: 0 51px 44px 0; min-height: clamp(244px,24cqw,360px); position: relative;
+  display: flex; flex-direction: column; gap: 12px; cursor: crosshair; touch-action: pan-y; user-select: none;
+}
+.fractal-plot[data-candles=true] { min-height: clamp(380px,37cqw,500px); }
+.fractal-row { flex: 1; position: relative; }
+.fractal-row svg { position: absolute; width: 100%; height: 100%; inset: 0; overflow: visible; }
+.fractal-row small {
+  position: absolute; top: 0; left: 0; font: 500 11px var(--mono);
+  background: color-mix(in srgb, var(--surface) 88%, transparent); padding: 3px 5px;
+}
+.fractal-after {
+  position: absolute; inset: 0 0 0 auto; border-left: 1px dashed var(--subtle);
+  background: color-mix(in srgb, var(--comparison) 5%, transparent);
+}
+.fractal-row .market-y-labels { position: absolute; inset: 0 -51px 0 auto; width: 46px; }
+.fractal-plot .market-x-labels { position: absolute; inset: 100% 0 auto; margin-inline: 0; }
+.fractals .market-context { grid-template-columns: repeat(4,1fr); }
+.fractals .market-context > div + div { border-left: 1px solid var(--line); padding-left: clamp(10px,1.6cqw,24px); }
+.fractals aside {
+  border-left: 1px solid var(--line); padding: 22px 0 20px var(--inset);
+  display: flex; flex-direction: column; min-width: 0;
+}
+.fractals aside header { justify-content: space-between; margin-bottom: 10px; }
+.fractals aside header span, .fractals aside small { font-size: 12px; color: var(--subtle); }
+.fractal-ranking { margin-bottom: 9px; }
+.fractal-ranking button { flex: 1; }
+.fractal-ranking button:disabled { color: var(--subtle); background: none; }
+.fractals aside > button {
+  --chart-color: var(--subtle); display: grid; grid-template-columns: 14px 1.6fr 1fr 4.5em; gap: 10px; align-items: center;
+  border: 0; border-top: 1px solid var(--row-line); border-radius: 0;
+  width: 100%; min-height: 58px; flex: 1; max-height: 80px; background: none;
+  text-align: left; color: var(--ink); font: 510 13px/1.4 var(--sans); padding: 6px 6px 6px 9px;
+}
+.fractals aside > button:hover { background: var(--surface-soft); }
+.fractals aside > button[aria-pressed=true] {
+  --chart-color: var(--comparison); background: color-mix(in srgb,var(--chart-color) 9%,transparent);
+  border-radius: var(--radius-control); box-shadow: inset 2px 0 var(--chart-color);
+}
+.fractals aside > button span:first-child { font: 450 12px var(--mono); color: var(--subtle); }
+.fractals aside > button span:last-child { font-size: 12px; text-align: right; color: var(--muted); white-space: nowrap; }
+.fractals aside > button[aria-pressed=true] span { color: var(--comparison); }
+.fractals aside small { display: block; font-weight: 450; }
+.fractals aside svg { width: 100%; height: 28px; }
+.fractals aside path { stroke-width: 1.3; }
+@container market (max-width: 1030px) {
+  .fractal-readings { gap: 14px; }
+  .fractal-readings time { grid-row: 3; }
+  .fractals .market-context dt { font-size: 11px; }
+}
+@container market (max-width: 885px) {
+  .fractal-columns { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .fractals aside { border: 0; border-top: 1px solid var(--line); padding: 18px 0; }
+  .fractals aside > button { min-height: 48px; grid-template-columns: 25px 1fr minmax(64px,20%) 1fr; }
+  .fractals aside small { display: inline-block; margin-left: 10px; }
+  .fractal-readings time { grid-row: 2; }
+  .fractal-readings { gap: 22px; }
+  .fractals .market-context dt { font-size: 12px; }
+}
+@container market (max-width: 695px) {
+  .fractals { --inset: 15px; padding-top: 15px; }
+  .fractals > header { gap: 12px 6px; justify-content: space-between; padding-bottom: 12px; }
+  .fractals > header button { padding-inline: 7px; }
+  .fractal-readings { gap: 14px; margin-block: 14px; }
+  .fractal-readings time { grid-row: 3; }
+}
+@container market (max-width: 515px) {
+  .fractals > header h2 { font-size: 16px; }
+  .fractal-readings { gap: 8px; }
+  .fractal-readings > div:not(.market-segment) { flex: 1 0 auto; }
+  .fractal-readings .market-segment button { min-width: 26px; padding: 4px; }
+  .fractal-readings span, .fractal-readings time, .fractal-readings small, .fractals > header button { font-size: 11px; }
+  .fractal-readings strong { font-size: 21px; }
+  .fractal-plot { margin-right: 42px; min-height: 222px; }
+  .fractal-row .market-y-labels { right: -42px; font-size: 10px; }
+  .fractals .market-context { grid-template-columns: 1fr 1fr; row-gap: 16px; }
+  .fractals .market-context > div:nth-child(3) { border: 0; padding-left: 0; }
+  .fractals aside > button { grid-template-columns: 14px minmax(95px,1.7fr) minmax(30px,1fr) 4.4em; gap: 6px; }
+  .fractals aside small { display: block; margin: 0; }
+}
+@container market (max-width: 365px) {
+  .fractals > header .market-range button { min-width: 26px; padding-inline: 3px; }
+  .fractals aside > button { font-size: 12px; padding-right: 0; }
+  .fractal-readings span, .fractal-readings time, .fractal-readings small { font-size: 10px; }
+}

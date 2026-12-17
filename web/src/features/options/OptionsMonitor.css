@@ -20,25 +20,6 @@
 }
 .pm-strategies button:hover { color: var(--ink); background: var(--surface-soft); }
 .pm-strategies button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); }
-.pm-search { display: grid; min-width: 0; gap: 5px; }
-.pm-search-field {
-  position: relative; width: clamp(194px, 20cqi, 245px); color: var(--muted);
-}
-.pm-search-field > svg { position: absolute; left: 12px; top: 12px; pointer-events: none; }
-.pm-search input {
-  width: 100%; height: 40px; padding: 0 41px 0 35px; color: var(--ink);
-  border: 1px solid var(--line-strong); border-radius: var(--radius-control);
-  background: var(--surface); font-size: 14px; font-weight: 580;
-}
-.pm-search input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
-.pm-search input::placeholder { color: var(--subtle); font-weight: 460; }
-.pm-search button {
-  position: absolute; top: 5px; right: 5px;
-  display: grid; place-items: center; width: 30px; height: 30px;
-  border: none; border-radius: var(--radius-small); color: var(--canvas); background: var(--accent);
-}
-.pm-search button:hover { background: color-mix(in srgb, var(--accent), white 16%); }
-.pm-search .pm-error { font-size: 12px; }
 .pm-market { display: flex; align-items: center; gap: 26px; }
 .pm-market > div { display: grid; gap: 3px; }
 .pm-market > div + div { padding-left: 26px; border-left: 1px solid var(--line); }
@@ -235,8 +216,7 @@
 }
 @container options (max-width: 685px) {
   .pm-title { width: 100%; justify-content: space-between; gap: 10px; }
-  .pm-search input, .pm-cost input { font-size: 16px; }
-  .pm-search-field { width: 202px; max-width: 100%; }
+  .pm-cost input { font-size: 16px; }
   .pm-market { flex-wrap: wrap; width: 100%; }
   .pm-market > div { flex: 1 1 0; }
   .pm-market > div + div { flex-grow: 1.45; }

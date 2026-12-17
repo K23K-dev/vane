@@ -2,6 +2,7 @@ import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from 
 import { ChartSpline, ChevronLeft, ChevronRight } from "lucide-react";
 import type { Result } from "../simulate";
 import { formatDate, money, signedPct } from "../../../lib/format";
+import { nearest } from "../../../charts/axes";
 import "./PortfolioChart.css";
 
 const palette = ["var(--accent)", "var(--purchase)", "var(--comparison)"];
@@ -21,7 +22,7 @@ function dateTicks(start: number, end: number) {
   }));
 }
 
-function scale(low: number, high: number, drawdown: boolean) {
+function scale(low: number, high: number) {
   const span = high - low;
   const y = (value: number) => span ? 4 + 92 * (high - value) / span : 50;
   const target = Math.max(.01, span / 5);
@@ -36,11 +37,11 @@ function scale(low: number, high: number, drawdown: boolean) {
     notation: step >= 100 && high / step <= 100 ? "compact" : "standard", maximumFractionDigits: 2,
   });
   return { y, ticks: ticks.map(value => ({
-    top: y(value), text: drawdown ? formatter.format(value || 0) + "%" : "$" + formatter.format(value),
+    top: y(value), text: "$" + formatter.format(value),
   })) };
 }
 
-const views = ["Balance", "Drawdown", "Cash", "Annual returns"] as const;
+const views = ["Balance", "Cash", "Annual returns"] as const;
 type View = typeof views[number];
 type PlotView = Exclude<View, "Annual returns">;
 
@@ -48,29 +49,14 @@ function plotData({ dates, series }: Result, view: PlotView) {
   const start = Date.parse(dates[0]);
   const end = Date.parse(dates[dates.length - 1]);
   const x = dates.map(day => 100 * (Date.parse(day) - start) / (end - start));
-  const lines = series.map(s => {
-    if (view === "Cash") return s.cashBalances;
-    return view === "Drawdown" ? s.drawdowns : s.balances;
-  });
+  const lines = series.map(s => view === "Cash" ? s.cashBalances : s.balances);
   const min = Math.min(...lines.map(values => Math.min(...values)));
   const max = Math.max(...lines.map(values => Math.max(...values)));
-  const { y, ticks } = scale(min, max, view === "Drawdown");
+  const { y, ticks } = scale(min, max);
   const paths = lines.map(values => values.map((value, i) =>
     x[i].toFixed(3) + "," + y(value).toFixed(3)
   ).join(" "));
   return { x, y, lines, paths, ticks, labels: dateTicks(start, end) };
-}
-
-// The selected session always comes from the original data, including dates that share a pixel.
-function nearest(x: number[], target: number) {
-  let lo = 0;
-  let hi = x.length - 1;
-  while (lo < hi) {
-    const mid = Math.floor((lo + hi) / 2);
-    if (x[mid] < target) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo > 0 && target - x[lo - 1] < x[lo] - target ? lo - 1 : lo;
 }
 
 const pageSize = 12;
@@ -145,12 +131,11 @@ function HistoryPlot({ result, view, selection, setSelection }: {
   const gradient = useId();
   const { dates, series } = result;
   const { x, y, lines, paths, ticks, labels } = useMemo(() => plotData(result, view), [result, view]);
-  const drawdown = view === "Drawdown";
-  const label = view === "Cash" ? "Cash balances" : drawdown ? "Portfolio drawdowns" : "Portfolio balances";
+  const label = view === "Cash" ? "Cash balances" : "Portfolio balances";
   const last = dates.length - 1;
   const index = Math.min(selection ?? last, last);
   const date = formatDate(dates[index]);
-  const readings = lines.map(line => drawdown ? line[index].toFixed(2) + "%" : money(line[index]));
+  const readings = lines.map(line => money(line[index]));
 
   function point(event: PointerEvent<HTMLDivElement>) {
     const { left, width } = event.currentTarget.getBoundingClientRect();
@@ -185,14 +170,14 @@ function HistoryPlot({ result, view, selection, setSelection }: {
         onPointerLeave={event => { if (event.pointerType !== "touch") setSelection(null); }}>
         <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <defs>
-            <linearGradient id={gradient} x1="0" x2="0" y1={drawdown ? 1 : 0} y2={drawdown ? 0 : 1}>
+            <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" stopColor={palette[0]} stopOpacity=".22"/>
               <stop offset="100%" stopColor={palette[0]} stopOpacity="0"/>
             </linearGradient>
           </defs>
           {ticks.map(({ top }) => <line key={top} x1="0" x2="100" y1={top} y2={top}/>)}
           <g key={view} className="chart-series">
-            <polygon fill={`url(#${gradient})`} points={`0,${drawdown ? y(0) : 100} ${paths[0]} 100,${drawdown ? y(0) : 100}`}/>
+            <polygon fill={`url(#${gradient})`} points={`0,100 ${paths[0]} 100,100`}/>
             {paths.map((path, i) => <polyline key={i} points={path} stroke={seriesColor(i)}/>)}
           </g>
         </svg>

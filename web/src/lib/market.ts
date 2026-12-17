@@ -33,6 +33,7 @@ export type MarketSnapshot = {
   warnings: string[];
   partial_history?: string[];
   prior_highs?: Record<string, Observation>;
+  intraday_enabled?: boolean;
 };
 
 export function sentimentLabel(rating?: string) {

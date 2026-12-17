@@ -42,3 +42,41 @@ export function dateTicks(x0: number, end: number) {
   const count = Math.max(1, Math.min(6, Math.floor(dx / dayMs)));
   return Array.from({length: count + 1}, (_, i) => ({ label: format.format(x0 + i * dx / count), left: 100 * i / count }));
 }
+
+export function timeAxis(start:number, end:number) {
+  const first = new Date(start).getUTCFullYear();
+  const last = new Date(end).getUTCFullYear();
+  const span = last - first;
+  if (span < 10) return dateTicks(start, end);
+  const step = span > 40 ? 10 : span > 16 ? 5 : 2;
+  // Keep the true coverage visible even when the first round year is several years in.
+  const dates = [{label:String(first), left:0}];
+  for (let year = Math.ceil(first / step) * step; year < last; year += step) {
+    const left = 100 * (Date.UTC(year, 0, 1) - start) / (end - start);
+    if (left >= 9 && left <= 91) dates.push({label:String(year),left});
+  }
+  dates.push({label:String(last), left:100});
+  return dates;
+}
+
+export function priceAxis(low:number, high:number) {
+  if (high / low < 4) return priceTicks(low, high);
+  if (high / low > 64) return logPriceTicks(low, high);
+  const ticks = [];
+  for (let tick = 100 * 2 ** Math.ceil(Math.log2(low / 100)); tick <= high * 1.045; tick *= 2) {
+    ticks.push(tick);
+  }
+  return ticks;
+}
+
+// The selected session always comes from the original data, including dates that share a pixel.
+export function nearest(x: number[], target: number) {
+  let lo = 0;
+  let hi = x.length - 1;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (x[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo > 0 && target - x[lo - 1] < x[lo] - target ? lo - 1 : lo;
+}

@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import datetime
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -26,6 +27,8 @@ def chart(symbol="BRK-B", **meta):
 
 def test_http_normalizes_class_shares_and_uses_only_session_adjusted_prices(monkeypatch, tmp_path):
     calls = []
+    # The cache only accepts a post-close series ending on the current trading day.
+    monkeypatch.setattr(feed, "datetime", Mock(now=Mock(return_value=moment("2024-07-08T17:00"))))
     monkeypatch.setattr(feed, "_download", lambda symbol, now: calls.append(symbol) or chart(symbol))
     app = FastAPI()
     app.include_router(feed.backtest_router(DiskCache(tmp_path)))

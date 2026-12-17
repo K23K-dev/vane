@@ -1,6 +1,6 @@
 # Vane
 
-[Open Vane](https://vane.k23k.dev) to track U.S. markets and Bitcoin, study past drawdowns, compare portfolios and explore options. The calendar combines earnings and economic releases.
+[Vane](https://vane.k23k.dev) tracks U.S. markets, the economy and Bitcoin. Study market cycles and drawdowns, compare portfolios, explore options or check upcoming earnings and economic releases.
 
 ## Run locally
 

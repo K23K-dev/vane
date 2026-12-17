@@ -81,6 +81,10 @@ def create_app(
         lifespan=lifespan,
     )
     application.state.service = service
+    if not is_hosted():
+        from backend.market.intraday import TiingoFeed
+
+        application.state.intraday = TiingoFeed()
     application.include_router(calendar_router)
     application.include_router(earnings_router)
     application.include_router(market_router)

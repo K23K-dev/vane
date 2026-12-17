@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
@@ -20,11 +20,68 @@ function expectCursorDate(date: string) {
 const marketProps = { loading: false, error: "", onRefresh: () => {}, onCryptoChange: () => {} };
 const indicators = [
   ["spy", "S&P 500", "AMEX:SPY"], ["qqq", "Nasdaq-100", "NASDAQ:QQQ"],
-  ["vix", "S&P 500 volatility", "CBOE:VIX"], ["effr", "Fed funds rate", "FRED:EFFR"],
-  ["vxn", "Nasdaq volatility", "CBOE:VXN"], ["treasury10y", "10-year Treasury", "FRED:DGS10"],
-  ["yield_curve", "Yield curve", "FRED:T10Y2Y"], ["cape", "Shiller P/E", "MULTPL:SHILLER_PE_RATIO_MONTH"],
+  ["vix", "S&P 500 volatility", "CBOE:VIX"], ["vxn", "Nasdaq volatility", "CBOE:VXN"],
+  ["cape", "Shiller P/E", "MULTPL:SHILLER_PE_RATIO_MONTH"],
 ];
 const sectorTickers = ["XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU"];
+
+it("keeps local five-minute ETF bars separate from daily charts, and replaces only the daily sector returns", async () => {
+  const daily = [{date: "2026-10-01", value: 90}, {date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}];
+  const data: MarketSnapshot = {
+    as_of: "2026-12-15", warnings: [], intraday_enabled: true,
+    indicators: ["spy", "qqq"].map(id => ({
+      id, label: id.toUpperCase(), unit: "usd", as_of: "2026-12-15", value: 100,
+      change: 2, change_pct: 2.04, history: daily, source: "Daily", source_url: "/daily", note: null,
+    })),
+    sectors: sectorTickers.map(ticker => ({ticker, name: ticker, as_of: "2026-12-15", day_pct: 1, month_pct: 2, ytd_pct: 3})),
+  };
+  const bars = [
+    {date: "2026-12-16T14:30:00Z", open: 100, low: 99, high: 102, value: 101},
+    {date: "2026-12-16T14:40:00Z", open: 101, low: 100, high: 107, value: 106},
+  ];
+  const payload = {configured: true, session: "2026-12-16", bars: {spy: bars, qqq: bars.slice(0, 1)},
+    sectors: Object.fromEntries(sectorTickers.map(id => [id, 8])), sector_as_of: "2026-12-16T14:44:00Z"};
+  const requests = vi.fn(async () => Response.json(payload));
+  vi.stubGlobal("fetch", requests);
+  const {container, rerender} = render(<MarketOverview {...marketProps} data={data}/>);
+  const chart = within(screen.getByRole("region", {name: "SPY history"}));
+  expect(await chart.findByText("1D")).toHaveAttribute("aria-pressed", "true");
+  expect(chart.getByText("+6.00%")).toBeVisible();
+  expect(chart.getByText("Dec 16, 2026 · 09:40 ET")).toBeVisible();
+  expect(container.querySelectorAll(".market-candles rect")).toHaveLength(2);
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expect(chart.getByText("09:30 ET")).toBeVisible();
+  expect(chart.getByText("+1.00%")).toBeVisible();
+  fireEvent.click(chart.getByText("All"));
+  expect(chart.getByText("Daily")).toBeVisible();
+  expect(chart.getByText("$100.00")).toBeVisible();
+  const sectors = within(screen.getByRole("region", {name: "Sector performance"}));
+  expect(sectors.getAllByText("+8.00%")).toHaveLength(11);
+  fireEvent.click(sectors.getByText("1M"));
+  expect(sectors.getAllByText("+2.00%")).toHaveLength(11);
+  expect(sectors.queryByText("09:44 ET")).toBeNull();
+  fireEvent.click(screen.getByRole("button", {name: "View Nasdaq-100 history"}));
+  expect(container.querySelectorAll(".market-candles rect")).toHaveLength(1);
+  expect(requests).toHaveBeenCalledTimes(1);
+  expect(daily).toHaveLength(3);
+  rerender(<MarketOverview {...marketProps} data={{...data, intraday_enabled: false}}/>);
+  expect(screen.queryByText("5 min")).toBeNull();
+});
+
+it("polls intraday only on configured stock dashboards and falls back cleanly on failure", async () => {
+  vi.useFakeTimers();
+  const data: MarketSnapshot = {as_of: "2026-12-15", warnings: [], indicators: [], sectors: []};
+  const requests = vi.fn(async () => Response.json({detail: "No quotes"}, {status: 503}));
+  vi.stubGlobal("fetch", requests);
+  const {rerender} = render(<MarketOverview {...marketProps} data={data}/>);
+  expect(requests).not.toHaveBeenCalled();
+  data.intraday_enabled = true;
+  await act(async () => rerender(<MarketOverview {...marketProps} data={data}/>));
+  expect(screen.getByText(/Tiingo unavailable/)).toBeVisible();
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(requests).toHaveBeenCalledTimes(2);
+  expect(requests).toHaveBeenCalledWith("/api/market/intraday", expect.objectContaining({signal: expect.anything()}));
+});
 
 it("keeps provider notes off the market page while reporting refresh failures", () => {
   const data: MarketSnapshot = {
@@ -47,15 +104,15 @@ it("shows chart history and source links without captions and opens the exact Tr
         ? [{date: "2026-11-01", value: 99}, {date: "2026-12-01", value: 100}]
         : [{date: "2026-12-08", value: 99}, {date: "2026-12-09", value: 100}],
       source: "Original source", source_url: `https://example.com/${id}`,
-      note: id === "effr" ? "EFFR attribution" : "Provider methodology",
+      note: "Provider methodology",
     })),
     sectors: sectorTickers.map((ticker, i) => ({
       ticker, name: ticker, as_of: "2026-12-09", day_pct: i, month_pct: -i, ytd_pct: 0,
     })),
   };
   render(<MarketOverview {...marketProps} data={data}/>);
-  expect(screen.queryByText("EFFR attribution")).not.toBeInTheDocument();
   const metrics = screen.getByRole("region", { name: "Market indicators" });
+  expect(within(metrics).queryByRole("button", {name: /10-year Treasury|Yield curve|Fed funds rate/})).toBeNull();
   const buttons = within(metrics).getAllByRole("button");
   const shiller = within(metrics).getByRole("button", { name: "View Shiller P/E history" });
   expect(buttons[buttons.indexOf(shiller) + 1]).toHaveAccessibleName("View Forward P/E history");
@@ -70,10 +127,6 @@ it("shows chart history and source links without captions and opens the exact Tr
     }
     if (id !== "vix" && id !== "vxn") {
       expect(panel.queryByText("Volatility percentile")).not.toBeInTheDocument();
-    }
-    if (id === "effr") {
-      expect(panel.queryByText("EFFR attribution")).not.toBeInTheDocument();
-      expect(panel.getByRole("link", {name: "Original source"})).toHaveAttribute("title", "EFFR attribution");
     }
     const chart = panel.getByRole("link", { name: `View ${label} on TradingView` });
     expect(chart).toHaveAttribute("href", `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}`);

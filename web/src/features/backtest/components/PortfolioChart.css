@@ -118,7 +118,6 @@
   .pc-legend[data-count="3"] dd { margin: 0; }
   .pc-legend[data-count="3"] dt { min-width: 0; }
   .pc-head .market-segment button { padding-inline: 2px; font-size: 11px; }
-  .pc-head .market-segment:has(button:nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; }
   .pc-dates span:not(:first-child, :last-of-type) { display: none; }
 }
 @container bt-results (max-width: 560px) {

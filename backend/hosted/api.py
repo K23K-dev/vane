@@ -46,6 +46,9 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
             # current summary, especially across a daily publication.
             response.headers["Cache-Control"] = "public, max-age=86400"
             response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=604800"
+        elif cacheable and request.url.path == "/api/macro":
+            response.headers["Cache-Control"] = "public, max-age=300"
+            response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=300"
         elif cacheable and request.url.path.startswith("/api/backtest/"):
             # Only public, fixed-list fund histories and Treasury rates reach this router.
             response.headers["Cache-Control"] = "public, max-age=300"

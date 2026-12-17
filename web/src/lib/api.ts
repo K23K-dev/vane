@@ -20,7 +20,8 @@ export async function fetchJson<T>(path: string, signal: AbortSignal, inspect?: 
   signal.throwIfAborted();
   const query = new URLSearchParams(path.split("?", 2)[1]);
   // Quote requests can spend a provider allowance. Never replay those or force another refresh.
-  const retry = !/^\/api\/(puts|calls)\//.test(path) && !query.has("refresh") && !query.has("wait");
+  const retry = path !== "/api/market/intraday" && !/^\/api\/(puts|calls)\//.test(path)
+    && !query.has("refresh") && !query.has("wait");
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
   signal.addEventListener("abort", cancel, {once: true});

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
 from backend.cache import DiskCache
 from backend.prices.yahoo import YahooPriceProvider
@@ -56,3 +58,42 @@ def test_yahoo_provider_returns_and_caches_only_sessions_in_range(
     )
     cached = provider.history("EXMP", "1y")
     assert cached.bars == result.bars
+
+
+@pytest.mark.parametrize(
+    ("cutoff", "expected_close"),
+    [
+        (datetime(2026, 7, 6, 20, 15, tzinfo=UTC), 99.0),  # Monday, EDT
+        (datetime(2026, 12, 7, 21, 15, tzinfo=UTC), 99.0),  # Monday, EST
+        (datetime(2026, 12, 6, 21, 15, tzinfo=UTC), 105.0),  # Sunday
+    ],
+)
+def test_yahoo_cache_refreshes_once_at_weekday_close(
+    tmp_path, monkeypatch, cutoff, expected_close
+) -> None:
+    now = cutoff - timedelta(minutes=30)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=UTC):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr("backend.prices.yahoo.datetime", Clock)
+    provider = YahooPriceProvider(DiskCache(tmp_path))
+    frame = pd.DataFrame(
+        {"Open": [100.0], "High": [105.0], "Low": [98.0], "Close": [105.0]},
+        index=[cutoff.date()],
+    )
+    download = Mock(side_effect=[frame, frame.assign(Close=99.0)])
+    monkeypatch.setattr(provider, "_download", download)
+
+    assert provider.history("EXMP", "max").bars[-1].close == 105.0
+    now = cutoff - timedelta(seconds=1)
+    assert provider.history("EXMP", "max").bars[-1].close == 105.0
+    download.assert_called_once()
+
+    now = cutoff
+    assert provider.history("EXMP", "max").bars[-1].close == expected_close
+    now += timedelta(minutes=30)
+    assert provider.history("EXMP", "max").bars[-1].close == expected_close
+    assert download.call_count == (2 if cutoff.weekday() < 5 else 1)

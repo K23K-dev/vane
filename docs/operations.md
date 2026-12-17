@@ -23,6 +23,12 @@ In another terminal, run `npm --prefix web run dev` and open the URL Vite prints
 
 Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional delayed options quotes, put `OPC_API_KEY=your_key` in `.env` at the repository root and select **Refresh** in Options. Check [registration](https://www.optionsprofitcalculator.com/api-signup.html) and [plan limits](https://docs.optionsprofitcalculator.com/pricing) before signing up. Vane shares the local allowance across tickers.
 
+## Local intraday prices
+
+Save `TIINGO_API_KEY=your_key` in the repository's private `.env` file, then refresh **Market → Stocks**. The server reads the key on demand. Keep the key out of browser code, version control and public deployments. The [Tiingo Starter plan](https://www.tiingo.com/pricing) is for personal use. Vane enables the feed only on the local machine.
+
+While Stocks is visible, Vane checks every five minutes. A single local server shares two ETF chart requests and one sector batch across tabs in each five-minute interval during trading. Successful final charts stay in memory until the next session. Server restarts, other programs and other running copies can consume additional requests.
+
 ## GitHub Actions
 
 [CI](https://github.com/K23K-dev/vane/actions/workflows/ci.yml) runs on pull requests, pushes to `main` and manual runs. It runs pytest and Vitest, type-checks and builds the public dashboard, then checks the hosted FastAPI routes with upstream providers offline. The workflow has read-only access to repository contents. Vercel deploys pushes to `main` independently.

@@ -46,7 +46,7 @@ export function useMarket(active: boolean) {
         const empty = !next.indicators.length && !next.sectors.length;
         if (empty && (previous || preview)) throw new Error("No market data returned.");
         last.current = { received: Date.now(), revision };
-        setLive(current => current?.as_of === next.as_of ? current : next);
+        setLive(current => current?.as_of === next.as_of && current.intraday_enabled === next.intraday_enabled ? current : next);
         if (!empty) saveLocal(overviewKey, next.partial_history ? next : null);
       } catch (reason) {
         if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Market data unavailable.");

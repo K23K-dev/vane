@@ -32,7 +32,6 @@ RATINGS = ("extreme fear", "fear", "neutral", "greed", "extreme greed")
 CBOE_VIX_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 CBOE_VXN_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VXN_History.csv"
 CBOE_HISTORIES = {"VIXCLS": CBOE_VIX_CSV, "VXNCLS": CBOE_VXN_CSV}
-CHART_ETFS = {"SPY", "QQQ"}
 NYFED_EFFR_CSV = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.csv"
 EFFR_NOTICE = (
     "The EFFR is subject to the Terms of Use posted at newyorkfed.org. "
@@ -187,6 +186,7 @@ SPX = SeriesInfo(
     "https://finance.yahoo.com/quote/%5EGSPC/history/",
     "S&P 500 price index. History before March 4, 1957 is reconstructed.",
 )
+CHART_SYMBOLS = {"SPY", "QQQ", SPX.symbol}
 
 VXO = SeriesInfo(
     "vxo", "VXOCLS", "S&P 100 volatility", "index", "fred", "Cboe via FRED",
@@ -376,9 +376,10 @@ def _fear_greed(payload: str, today: date) -> RatedHistory:
 
 
 def _price_row(day: date, close: float, opening, high, low) -> Close | Candle:
-    # A bad or absent range must never cost us a good closing observation.
+    # Older SPX and volatility histories can repeat the close in all four columns.
+    # Keep the close even when there's no usable intraday range.
     if (all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in (opening, high, low))
-            and low <= min(opening, close) and high >= max(opening, close)):
+            and low < high and low <= min(opening, close) and high >= max(opening, close)):
         return Candle(day, close, opening, high, low)
     return day, close
 
@@ -388,9 +389,9 @@ def _volatility_closes(payload: str, today: date) -> PriceHistory:
     for day, row in _official_rows(payload, "DATE", {"CLOSE"}, today):
         close = _reading(row["CLOSE"])
         if close is not None and close > 0:
-            prices = _price_row(day, close, _reading(row.get("OPEN")), _reading(row.get("HIGH")), _reading(row.get("LOW")))
-            # Some older index rows repeat the close in all four columns.
-            closes[day] = (day, close) if isinstance(prices, Candle) and prices.low == prices.high else prices
+            closes[day] = _price_row(
+                day, close, _reading(row.get("OPEN")), _reading(row.get("HIGH")), _reading(row.get("LOW"))
+            )
     return sorted(closes.values())
 
 
@@ -457,7 +458,7 @@ def _yahoo_closes(payload: dict, now: datetime) -> PriceHistory:
     ohl = [quote.get(name) for name in ("open", "high", "low")]
     # A shifted column would attach prices to the wrong dates. Sector breadth
     # only needs the original close arrays.
-    candles = result["meta"].get("symbol", "").upper() in CHART_ETFS and all(
+    candles = result["meta"].get("symbol", "").upper() in CHART_SYMBOLS and all(
         isinstance(column, list) and len(column) == len(prices) for column in ohl
     )
     values = {}
@@ -665,7 +666,7 @@ class MarketService:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
         monthly = info.provider in {"shiller", "finra"}
-        candles = info.provider == "cboe" or (equity and info.symbol in CHART_ETFS)
+        candles = info.provider == "cboe" or (equity and info.symbol in CHART_SYMBOLS)
         # A warm close-only cache should not delay fetching the first OHLC series.
         # Keep its closes available if the source is offline during the upgrade.
         version = 3 if candles else 1 if monthly else 2

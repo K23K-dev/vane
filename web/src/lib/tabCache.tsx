@@ -8,11 +8,15 @@ import type { OptionChain, OptionSide } from "../features/options/options";
 import type { BacktestSession } from "../features/backtest/useBacktest";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
+import type { MacroSnapshot } from "../features/macro/macroData";
+import type { DailyChart } from "../features/technicals/types";
 
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
 export type CryptoPreview = { series: Indicator; high_all: number | null };
 
 class TabCache {
+  technicals?: { chart: DailyChart; session: string };
+  macro?: { data: MacroSnapshot; received: number };
   study?: StudySetup;
   backtest?: BacktestSession;
   readonly importedPrices = new Map<string, Price[]>();

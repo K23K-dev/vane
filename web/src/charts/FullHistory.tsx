@@ -3,6 +3,7 @@ import { LoadingChart } from "../components/Loading";
 import { useHistory } from "../lib/useHistory";
 import { drawdownSeries } from "./drawdown";
 import type { Indicator } from "../lib/market";
+import type { Intraday } from "../features/market/useIntraday";
 import MarketHistory from "./MarketHistory";
 
 export function LoadingHistory({ focus, label = "Loading history…" }: { focus: string; label?: string }) {
@@ -11,9 +12,9 @@ export function LoadingHistory({ focus, label = "Loading history…" }: { focus:
   </section>;
 }
 
-export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison }: {
+export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison, intraday }: {
   id: string; snapshot: string; focus: string; revision?: number; crypto?: Indicator;
-  preview?: Indicator; comparison?: Indicator;
+  preview?: Indicator; comparison?: Indicator; intraday?: Intraday;
 }) {
   const { entry, failed } = useHistory(id, snapshot, revision, preview);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
@@ -38,6 +39,6 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
   </section>;
   const notice = failed ? "Refresh failed. Showing the previous chart."
     : entry?.snapshot !== snapshot ? "Updating chart…" : undefined;
-  return <MarketHistory key={focus} indicator={indicator} notice={notice}
+  return <MarketHistory key={focus} indicator={indicator} notice={notice} intraday={intraday}
     spy={spy.entry?.snapshot === entry?.snapshot ? spy.entry?.series : undefined}/>;
 }

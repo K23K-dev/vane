@@ -1,0 +1,29 @@
+import { useMemo } from "react";
+import { LoadingChart } from "../../components/Loading";
+import { useHistory } from "../../lib/useHistory";
+import MarketPage, { type MarketPageProps } from "../market/MarketPage";
+import { hasSessionGap } from "../../charts/equitySessions";
+import { validDate } from "../../lib/format";
+import FractalStudy from "./FractalStudy";
+
+export default function MarketCycles({data, revision, ...status}: MarketPageProps) {
+  const partial = data?.partial_history?.includes("spx");
+  const preview = data?.indicators.find(s => s.id === "spx");
+  const {entry, failed} = useHistory(partial ? "spx" : undefined, data?.as_of ?? "", revision, preview);
+  const series = partial ? entry?.snapshot === data?.as_of ? entry?.series : undefined : preview;
+  const history = useMemo(() => {
+    if (!series?.history.length) return;
+    const last = series.history.at(-1)!;
+    if (series.as_of !== last.date || series.value !== last.value) return;
+    const valid = series.history.length > 1 && series.history.every(({date, value}, i, rows) =>
+      validDate(date) && Number.isFinite(value) && value > 0 &&
+      (!i || (date > rows[i - 1].date && !hasSessionGap(Date.parse(rows[i - 1].date), Date.parse(date)))));
+    return valid ? series.history : undefined;
+  }, [series]);
+  const waiting = !data ? !status.error : partial && !series && !failed;
+  const error = status.error || (!waiting && !history ? "Full SPX history is unavailable." : "");
+  return <MarketPage title="Market cycles" {...status} retryOnly error={error}>
+    {history && <FractalStudy history={history}/>}
+    {waiting && <div className="market-panel"><LoadingChart label="Loading market cycles…"/></div>}
+  </MarketPage>;
+}

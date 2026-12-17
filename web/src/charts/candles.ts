@@ -34,7 +34,7 @@ function grouping(dates: Date[], limit: number): Grouping {
   };
 }
 
-function hasPrices(point: Observation): point is Prices {
+export function hasPrices(point: Observation): point is Prices {
   const { open, high, low, value } = point;
   return open != null && low != null && high != null && [open, high, low, value].every(Number.isFinite)
     && low > 0 && low <= open && open <= high && low <= value && value <= high;

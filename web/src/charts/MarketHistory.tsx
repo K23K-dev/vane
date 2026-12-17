@@ -9,6 +9,7 @@ import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlayS
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
 import { useForwardArchive } from "./useForwardArchive";
+import { barTime, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
 
@@ -150,9 +151,10 @@ type Props = {
   indicator: Indicator | Drawdown;
   spy?: Indicator;
   notice?: string;
+  intraday?: Intraday;
 };
 
-export default function MarketHistory({ indicator, spy, notice }: Props) {
+export default function MarketHistory({ indicator, spy, notice, intraday }: Props) {
   const isCape = indicator.id === "cape";
   const isForwardPE = indicator.id === "forward_pe";
   const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
@@ -166,10 +168,11 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
   const isDrawdown = indicator.unit === "drawdown";
   const overlays = useOverlaySettings(indicator.id);
   const { bitcoin: isBitcoin, cycle, logScale } = overlays;
-  const [period, setPeriod] = useState<number | null>(isCape || isForwardPE ? null : isBitcoin ? 3 : 60);
+  const [period, setPeriod] = useState<number | null | "1D">();
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
-  const selected = cycle ? cyclePeriod : period;
-  const setSelected = cycle ? setCyclePeriod : setPeriod;
+  const day = intraday && (period === "1D" || period === undefined) ? intraday : undefined;
+  const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
+    : isCape || isForwardPE ? null : isBitcoin ? 3 : 60;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
   const cursor = useRef<HTMLDivElement>(null);
@@ -182,14 +185,14 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
   const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
-  const points = useMemo(() => start ? all.slice(start) : all, [all, start]);
-  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, isBitcoin);
+  const points = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
+  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, isBitcoin || !!day, !!day);
   useLayoutEffect(() => {
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(null);
-  }, [archive, chart?.interval]);
+  }, [archive, chart?.interval, day?.day]);
   const visible = chart?.bars ?? points;
-  const lines = useAverageLines(all, visible, overlays);
+  const lines = useAverageLines(all, visible, {...overlays, enabled: overlays.enabled && !day});
   const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
   const onArchive = currentIndex < archiveCount;
@@ -237,11 +240,12 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
-  const change = debt ? debt.monthly : candle && !rolling ? (candle.value / candle.open - 1) * 100
+  const change = day ? day.previous && current ? (current.value / day.previous - 1) * 100 : null
+    : debt ? debt.monthly : candle && !rolling ? (candle.value / candle.open - 1) * 100
     : indicator.unit === "usd" ? indicator.change_pct : indicator.change;
   const dates = useMemo(() => {
-    if (points.length < 2) return [];
     if (chart) return chart.labels;
+    if (points.length < 2) return [];
     return dateTicks(x0, end);
   }, [x0, end, points.length, chart]);
   // Hide an entire tick if the date badge can cover it anywhere within the selected candle.
@@ -299,20 +303,22 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
             onClick={() => { setShowGrowth(growth); setHover(null); }}>{growth ? "YoY growth" : "Balance"}</button>)}
         </div>}
       </div>
-      {ranges.size > 0 && <div className="market-range" role="group" aria-label="Chart period">
-        {[...ranges.keys(), null].map(n => <button key={n ?? "all"} type="button" aria-pressed={months === n}
-          onClick={() => { setSelected(n); setHover(null); }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
+      {(ranges.size > 0 || intraday) && <div className="market-range" role="group" aria-label="Chart period">
+        {intraday && <button type="button" aria-pressed={!!day} onClick={() => {setPeriod("1D"); setHover(null);}}>1D</button>}
+        {[...ranges.keys(), null].map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
+          onClick={() => { if (cycle) setCyclePeriod(n); else setPeriod(n); setHover(null); }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
       </div>}
     </div>
     <div className="market-reading">
       <strong>{reading == null ? "—" : margin ? debtAmount(reading) : isDrawdown ? drawdownLabel(reading) : isSentiment ? reading.toFixed(isCryptoSentiment ? 0 : 1) : level(reading, indicator.unit)}</strong>
       {isSentiment && current && <span className="sentiment-rating" data-rating={current.rating}>{sentimentLabel(current.rating)}</span>}
       {!isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
-        <span className={change < 0 ? "market-down" : "market-up"} title={candle && !rolling ? "Change from open to close" : undefined}>
+        <span className={change < 0 ? "market-down" : "market-up"} title={day ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
           {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
           {debt ? signedPct(change) + " MoM" : candle ? signedPct(change) : changeLabel(indicator)}{rolling && " 24h"}
         </span>}
-      {(current || indicator.as_of) && <span>{candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
+      {(current || indicator.as_of) && <span>{day && current ? formatDate(day.day) + " · " + barTime(current.date)
+        : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
         {isLatestBTC ? " · In progress (UTC)" : isBitcoin ? " UTC" : ""}</span>}
     </div>
     {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
@@ -324,11 +330,11 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
     </div>}
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
-    {overlays.enabled && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
+    {overlays.enabled && !day && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
       overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
       onCycle={() => { overlays.toggle("cycle"); setHover(null); }}/>}
     {isBitcoin && !chart ? <p className="chart-notice" role="status">Bitcoin candles unavailable for this period.</p> :
-      points.length > 1 && <>
+      (points.length > 1 || !!day) && <>
       <div className="market-chart-layout" data-cycle={cycle || undefined}>
         <div className="market-plot" ref={plot}>
         {cycle && chart && <CycleGuide chart={chart} first={points[0].date} last={points[points.length - 1].date}/>}
@@ -356,14 +362,14 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
               {archivePath && <path d={archivePath} className="market-chart-line pe-archive"/>}
               <path d={path} className="market-chart-line" />
             </>}
-            {overlays.enabled && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
+            {overlays.enabled && !day && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
           </g>
         </svg>
         <div className="market-cursor" ref={cursor} aria-hidden="true">
           {hover != null && current && <>
             <i className="market-crosshair" style={{left: cursorX}}/>
             <time dateTime={current.date} style={{left: `clamp(7.5ch, ${cursorX}, 100% - 7.5ch)`}}>
-              {observationDate(current.date, isCape || !!margin)}
+              {day ? barTime(current.date) : observationDate(current.date, isCape || !!margin)}
             </time>
           </>}
         </div>
@@ -388,8 +394,9 @@ export default function MarketHistory({ indicator, spy, notice }: Props) {
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
-      {!isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
-        title={indicator.id === "effr" || isForwardPE ? indicator.note ?? undefined : undefined}>
+      {day ? <a href="https://www.tiingo.com/" target="_blank" rel="noreferrer">Tiingo<ArrowUpRight size={13} aria-hidden="true"/></a>
+        : !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
+        title={isForwardPE ? indicator.note ?? undefined : undefined}>
         {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
       {isForwardPE && <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">

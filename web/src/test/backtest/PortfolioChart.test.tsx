@@ -3,9 +3,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import type { Result, Series } from "../../features/backtest/simulate";
 import PortfolioChart, { seriesColor } from "../../features/backtest/components/PortfolioChart";
 
-function series(name: string, balances: number[], drawdowns: number[]): Series {
+function series(name: string, balances: number[], maxDrawdown: number): Series {
   return {
-    name, balances, drawdowns, totalReturn: 0, cagr: null, maxDrawdown: Math.min(...drawdowns),
+    name, balances, totalReturn: 0, cagr: null, maxDrawdown,
     cashBalances: balances.map(() => 0), entrySummary: {fills: [], interest: 0, pending: 0},
     dailyReturns: [], recoveryDays: 0, annual: [],
   };
@@ -14,8 +14,8 @@ function series(name: string, balances: number[], drawdowns: number[]): Series {
 const result: Result = {
   dates: ["2025-01-02", "2025-01-03", "2025-01-06"],
   series: [
-    series("Core", [1000, 950, 1100], [0, -5, 0]),
-    series("VOO", [1000, 980, 1070], [0, -2, 0]),
+    series("Core", [1000, 950, 1100], -5),
+    series("VOO", [1000, 980, 1070], -2),
   ],
   invested: 1000, warnings: [],
 };
@@ -39,7 +39,7 @@ it("shows idle cash by session and returns to balances after a fully invested ru
   expect(screen.getByRole("slider", {name:"Portfolio balances"})).toBeVisible();
 });
 
-it("tracks the same session for all portfolio readouts and can switch to percentage drawdowns", () => {
+it("tracks the same session for all portfolio balances", () => {
   render(<PortfolioChart result={result}/>);
   const plot = screen.getByRole("slider", { name: "Portfolio balances" });
   expect(screen.queryByText("Jan 6, 2025")).toBeNull();
@@ -47,11 +47,6 @@ it("tracks the same session for all portfolio readouts and can switch to percent
   fireEvent.keyDown(plot, { key: "ArrowLeft" });
   expect(screen.getByText("Jan 3, 2025")).toBeVisible();
   expect(plot).toHaveAttribute("aria-valuetext", "Jan 3, 2025, Core $950.00, VOO $980.00");
-  const drawdown = screen.getByRole("button", { name: "Drawdown" });
-  fireEvent.blur(plot, { relatedTarget: drawdown });
-  fireEvent.click(drawdown);
-  expect(drawdown).toHaveAttribute("aria-pressed", "true");
-  expect(plot).toHaveAttribute("aria-valuetext", "Jan 3, 2025, Core -5.00%, VOO -2.00%");
   fireEvent.keyDown(plot, { key: "Home" });
   fireEvent.keyDown(plot, { key: "ArrowLeft" });
   expect(plot).toHaveAttribute("aria-valuenow", "0");
@@ -78,15 +73,13 @@ it("scrubs to the nearest real trading day across a weekend and leaves touch rea
 });
 
 it("keeps a single flat series finite and uses distinct colors for each portfolio", () => {
-  const flat = series("Flat", [2000, 2000, 2000], [0, 0, 0]);
+  const flat = series("Flat", [2000, 2000, 2000], 0);
   render(<PortfolioChart result={{...result, series: [flat]}}/>);
   expect(new Set([0, 1, 2].map(seriesColor)).size).toBe(3);
   expect(screen.getByRole("slider").querySelector("polyline")).toHaveAttribute("stroke", seriesColor(0));
   const plot = screen.getByRole("slider");
   expect(plot.innerHTML).not.toMatch(/NaN|Infinity/);
-  fireEvent.click(screen.getByRole("button", {name: "Drawdown"}));
-  expect(plot.innerHTML).not.toMatch(/NaN|Infinity/);
-  expect(screen.getByText("0%")).toBeVisible();
+  expect(screen.getByText("$2,000")).toBeVisible();
 });
 
 it("pages through annual returns in the chart space and keeps partial years identified", () => {
@@ -94,6 +87,7 @@ it("pages through annual returns in the chart space and keeps partial years iden
   const data = {...result, series: result.series.map(s => ({...s,annual}))};
   const {rerender} = render(<PortfolioChart result={data}/>);
   const click = (name: string) => fireEvent.click(screen.getByRole("button",{name}));
+  expect(screen.queryByRole("button", {name: "Drawdown"})).toBeNull();
   expect(screen.queryByRole("table")).toBeNull();
   click("Annual returns");
   expect(screen.queryByRole("slider")).toBeNull();

@@ -19,6 +19,8 @@ def dashboard(request, monkeypatch):
     # The older record is outside both previews, with a tie and a later new record.
     for i, close in ((0, 125), (5, 125), (480, 130)):
         prices[i] = Candle(prices[i].day, close, 103, close + 1, 101)
+    spx = [(p.day, 10 * p.close) for p in prices[:-1]]
+    spx.append(Candle(prices[-1].day, 1040, 1030, 1050, 1010))
     sentiment = [(row.day, 60, "greed") for row in prices]
     debt = [(date(year, month, 1) - timedelta(days=1), month * 1_000_000)
             for year in range(2023, 2026) for month in range(1, 13)]
@@ -29,7 +31,7 @@ def dashboard(request, monkeypatch):
             _indicator(_equity("QQQ", "QQQ"), prices[-10:]),
             _indicator(FEAR_GREED, sentiment),
             _indicator(MARGIN_DEBT, debt),
-            _indicator(SPX, [(p.day, 10 * p.close) for p in prices]),
+            _indicator(SPX, spx),
         ],
     )
     app = FastAPI()
@@ -57,7 +59,9 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     assert response.headers["X-Market-Snapshot"] == brief["as_of"]
     full_spx = response.json()
     assert full_spx["unit"] == "index" and full_spx["value"] == 1040
-    assert len(full_spx["history"]) == 500 and full_spx["history"][-28:] == spx["history"]
+    assert len(full_spx["history"]) == 500 and full_spx["history"][-28:-1] == spx["history"][:-1]
+    assert full_spx["history"][-1] == {**spx["history"][-1], "open": 1030, "high": 1050, "low": 1010}
+    assert "open" not in spx["history"][-1]
     full_debt = dashboard.get("/api/market/history/margin_debt").json()
     assert len(full_debt["history"]) == 36 and debt["history"] == full_debt["history"][-28:]
     assert debt["value"] == 12_000_000 and debt["as_of"] == "2025-11-30"

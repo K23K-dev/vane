@@ -21,7 +21,6 @@ export type Series = {
   balances: number[];
   cashBalances: number[];
   entrySummary: EntrySummary;
-  drawdowns: number[];
   totalReturn: number;
   cagr: number | null;
   maxDrawdown: number;
@@ -203,10 +202,11 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
     prices: closes.get(symbol)!, target: weight / total, value: upfront * (weight / total),
   }));
   const period = frequency[config.rebalance];
-  const balances = [config.initial], cashBalances = [cash], drawdowns = [0];
+  const balances = [config.initial], cashBalances = [cash];
   const annual: Series["annual"] = [];
   const dailyReturns: number[] = [];
-  let wealth = 1, peak = 1, trough = 0, yearStart = 1;
+  let wealth = 1, peak = 1, yearStart = 1;
+  let maxDrawdown = 0, trough = 0, recovered = 0;
   for (let i = 1; i < dates.length; i++) {
     // The previous close's positions earn the entire interval return before any trades or deposits.
     const rate = cashReturns[i - 1] ?? 0;
@@ -226,8 +226,13 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
     peak = Math.max(peak, wealth);
     // Treat an exact recovery rounded just below the high as a return to peak.
     const drawdown = wealth >= peak * (1 - 1e-12) ? 0 : 100 * (wealth / peak - 1);
-    drawdowns.push(drawdown);
-    if (drawdown < drawdowns[trough]) trough = i;
+    if (drawdown < maxDrawdown) {
+      maxDrawdown = drawdown;
+      trough = i;
+      recovered = -1;
+    } else if (drawdown === 0 && recovered < 0) {
+      recovered = i;
+    }
 
     const deposit = months[i] !== months[i - 1] ? config.monthly : 0;
     const balance = balances[i - 1] + gain + deposit;
@@ -255,10 +260,8 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
       yearStart = wealth;
     }
   }
-  const recovered = drawdowns.indexOf(0, trough);
   return {
-    name: portfolio.name.trim(), balances, cashBalances, entrySummary, drawdowns, dailyReturns, annual,
-    maxDrawdown: drawdowns[trough],
+    name: portfolio.name.trim(), balances, cashBalances, entrySummary, dailyReturns, annual, maxDrawdown,
     recoveryDays: recovered < 0 ? null : (Date.parse(dates[recovered]) - Date.parse(dates[trough])) / day,
     totalReturn: 100 * (wealth - 1),
     cagr: cagrPct(wealth, Date.parse(dates[0]), Date.parse(dates[dates.length - 1])),

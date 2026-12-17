@@ -18,13 +18,24 @@ def is_hosted() -> bool:
     return is_serverless() or os.environ.get("VANE_HOSTED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def option_quote_token() -> str:
+def _quote_token(name: str) -> str:
     """Read on demand so local quote setup also works in a running server."""
-    value = os.environ.get("OPC_API_KEY")
+    value = os.environ.get(name)
     if not value and not is_serverless():
         config = PROJECT_ROOT / ".env"
-        value = dotenv_values(config, interpolate=False).get("OPC_API_KEY")
+        try:
+            value = dotenv_values(config, interpolate=False).get(name)
+        except (OSError, UnicodeError):
+            return ""
     return (value or "").strip()
+
+
+def option_quote_token() -> str:
+    return _quote_token("OPC_API_KEY")
+
+
+def tiingo_token() -> str:
+    return "" if is_hosted() else _quote_token("TIINGO_API_KEY")
 
 
 @dataclass(frozen=True, slots=True)

@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ArrowRight, Search } from "lucide-react";
 import symbols from "../lib/symbols.json";
 import { displayTicker, normalizeTicker, yahooTicker } from "../lib/ticker";
 import { usePopover } from "../lib/usePopover";
@@ -33,6 +34,35 @@ function companyTicker(value: string) {
 
 export function submittedTicker(value: string) {
   return companyTicker(value) ?? normalizeTicker(value);
+}
+
+export function TickerSearch({ ticker, onSelect, label, action }: {
+  ticker: string; onSelect: (ticker: string) => void; label: string; action: string;
+}) {
+  const [draft, setDraft] = useState(ticker);
+  const [invalid, setInvalid] = useState(false);
+  const messageId = useId();
+  function choose(next: string) {
+    setDraft(next);
+    setInvalid(false);
+    onSelect(next);
+  }
+  return <form className="ticker-search" role="search" aria-label={label} onSubmit={event => {
+    event.preventDefault();
+    const next = submittedTicker(draft);
+    if (!next) { setInvalid(true); return; }
+    choose(next);
+  }}>
+    <div className="ticker-search-field">
+      <Search size={16} aria-hidden="true"/>
+      <TickerInput label="Stock or ETF ticker" placeholder="Ticker or name" value={draft}
+        errorId={invalid ? messageId : undefined} onSelect={choose}
+        onChange={value => { setDraft(value); setInvalid(false); }}
+        onCancel={() => { setDraft(ticker); setInvalid(false); }}/>
+      <button type="submit" aria-label={action} title={action}><ArrowRight size={16} aria-hidden="true"/></button>
+    </div>
+    {invalid && <span className="ticker-error" role="alert" id={messageId}>Enter a symbol like AAPL, SPY or BRK.B.</span>}
+  </form>;
 }
 
 type Props = {

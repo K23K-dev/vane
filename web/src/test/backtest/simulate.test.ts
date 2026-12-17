@@ -52,7 +52,6 @@ it("does not count deposits as recovery or investment gains", () => {
   const [stock, , second] = result.series;
   expect(stock.balances).toEqual([100, 1050, 1575]);
   expect(stock.maxDrawdown).toBe(-50);
-  expect(stock.drawdowns).toEqual([0, -50, -25]);
   expect(stock.totalReturn).toBe(-25);
   expect(stock.recoveryDays).toBeNull();
   expect(second.recoveryDays).toBeNull();
@@ -84,7 +83,7 @@ it("sets a common window inclusively and reports each constraint and missing ses
   expect(result.dates).toEqual([days[0], days[2]]);
   expect(result.series[0].totalReturn).toBeCloseTo(200);
   expect(sharpeRatios(result, prices([0,0,0]))[0]).toBeNull();
-  expect(result.series[0].drawdowns).toEqual([0, 0]);
+  expect(result.series[0].maxDrawdown).toBe(0);
   expect(result.warnings).toEqual([
     expect.stringMatching(/starts.*2024-01-31.*BBB/),
     expect.stringMatching(/ends.*2024-02-02.*AAA/),
@@ -182,6 +181,7 @@ it("counts calendar days from the deepest trough to the first prior high, even w
   }, {AAA: prices(values, dates)}).series[0];
   expect(run([100,90,120,60,120,130,100]).recoveryDays).toBe(3);
   expect(run([100,90,120,60,119,125,90]).recoveryDays).toBe(4);
+  expect(run([100,50,50,100,50,100,50]).recoveryDays).toBe(2);
   expect(run([100,90,120,60,119,110,100]).recoveryDays).toBeNull();
   expect(run([100,110,120,130,140,150,160]).recoveryDays).toBe(0);
 });

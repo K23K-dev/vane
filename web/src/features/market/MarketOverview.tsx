@@ -12,20 +12,26 @@ import MarketHistory, { Sparkline } from "../../charts/MarketHistory";
 import { debtAmount } from "../../charts/MarginDebt";
 import CryptoPanel from "./CryptoPanel";
 import { useCrypto } from "./useCrypto";
+import { barTime, intradayQuote, intradaySeries, useIntraday } from "./useIntraday";
 import MarketPage, { type MarketPageProps } from "./MarketPage";
 
 const metrics = [
-  ["spy", "S&P 500", "SPY"], ["qqq", "Nasdaq-100", "QQQ"], ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
-  ["vix", "S&P 500 volatility", "VIX"], ["vxn", "Nasdaq volatility", "VXN"], ["cape", "Shiller P/E", "CAPE"],
-  ["forward_pe", "Forward P/E", "Forward P/E", "Estimated"], ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
-  ["treasury10y", "10-year Treasury", "10Y"], ["yield_curve", "Yield curve", "10Y − 2Y"], ["effr", "Fed funds rate", "EFFR"],
+  ["spy", "S&P 500", "SPY"], ["qqq", "Nasdaq-100", "QQQ"],
+  ["vix", "S&P 500 volatility", "VIX"], ["vxn", "Nasdaq volatility", "VXN"],
+  ["cape", "Shiller P/E", "CAPE"], ["forward_pe", "Forward P/E", "Forward P/E", "Estimated"],
+  ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
+  ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
 ] as const;
 
 const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as const;
 
-function SectorPerformance({ sectors = [], loading }: { sectors?: Sector[]; loading: boolean }) {
+function SectorPerformance({ sectors = [], loading, feed }: {
+  sectors?: Sector[]; loading: boolean; feed: ReturnType<typeof useIntraday>["feed"];
+}) {
   const [period, setPeriod] = useState<typeof periods[number][0]>("day_pct");
-  const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name, change: s[period] }))
+  const intraday = period === "day_pct" && feed?.sector_as_of && sectors.length === 11 &&
+    sectors.every(s => Number.isFinite(feed.sectors[s.ticker])) ? feed : undefined;
+  const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name, change: intraday?.sectors[s.ticker] ?? s[period] }))
     .sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
   const scale = Math.max(0.01, ...ranked.map(s => Math.abs(s.change ?? 0)));
   const up = ranked.filter(s => (s.change ?? 0) > 0).length;
@@ -34,7 +40,7 @@ function SectorPerformance({ sectors = [], loading }: { sectors?: Sector[]; load
 
   return <section className="market-panel market-sectors" aria-label="Sector performance">
     <div className="market-panel-head">
-      <h2>Sector performance</h2>
+      <h2>Sector performance{intraday?.sector_as_of && <small>{barTime(intraday.sector_as_of)}</small>}</h2>
       <div className="market-segment" role="group" aria-label="Sector return period">
         {periods.map(([id, label]) =>
           <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
@@ -84,6 +90,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
   const [focus, setFocus] = useState<string>(openingIndicator);
   const bitcoin = useCrypto("btc", cryptoOpen, revision);
   const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, revision);
+  const {feed, warning} = useIntraday(!cryptoOpen && !status.saved && !!data?.intraday_enabled, revision);
   function selectMarket(id: string) {
     setFocus(id);
     // On narrow screens the selector sits below the chart.
@@ -116,6 +123,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
   }, [data, today]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
   const sourceId = focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
+  const intraday = intradaySeries(feed, indicators.get(focus));
   const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
     <button type="button" aria-pressed={!cryptoOpen} onClick={() => onCryptoChange(false)}>
       <ChartCandlestick size={16} aria-hidden="true"/>Stocks
@@ -125,8 +133,9 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
     </button>
   </div>;
   const page = cryptoOpen ? {loading: bitcoin.loading || sentiment.loading, onRefresh: status.onRefresh, error: ""}
-    : {...status, marketDate};
+    : status;
   return <MarketPage title="Market overview" selector={selector} {...page}>
+    {warning && <p className="chart-notice" role="status">{warning}</p>}
     {cryptoOpen ? <CryptoPanel bitcoin={bitcoin} sentiment={sentiment} revision={revision}/> :
     <div className="market-columns" ref={dashboard}>
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
@@ -137,8 +146,12 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
           <h2>Market indicators</h2><span>Value</span><span>Change</span>
         </div>
         <div className="market-tape">{metrics.map(([id, label, symbol, subtitle = label]) => {
-          const series = indicators.get(id);
-          const detail = id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle;
+          const daily = indicators.get(id);
+          const session = intradaySeries(feed, daily);
+          const quote = daily && session && session.day !== daily.as_of ? intradayQuote(daily, session) : undefined;
+          const series = quote ?? daily;
+          const detail = quote ? barTime(quote.history.at(-1)!.date)
+            : id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle;
           const change = series?.unit === "usd" ? series.change_pct : series?.change;
           return <button key={id} className="market-metric" type="button" data-indicator={id}
             aria-label={"View " + label + " history"} aria-pressed={focus === id}
@@ -154,13 +167,13 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
       {initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :
         selected && data?.partial_history?.includes(sourceId) ?
         <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}
-          preview={indicators.get(sourceId)} comparison={indicators.get("spy")}/> :
+          preview={indicators.get(sourceId)} comparison={indicators.get("spy")} intraday={intraday}/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}
-          spy={focus === "margin_debt" ? indicators.get("spy") : undefined}/> :
+          spy={focus === "margin_debt" ? indicators.get("spy") : undefined} intraday={intraday}/> :
         <section className="market-panel market-history market-wait" role="status">
           <h2>Indicator history</h2><p>Market history is unavailable.</p>
         </section>}
-      <SectorPerformance sectors={data?.sectors} loading={initial}/>
+      <SectorPerformance sectors={data?.sectors} loading={initial} feed={feed}/>
       <DipSignals spx={spx} vix={indicators.get("vix")} loading={initial}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
     </div>}

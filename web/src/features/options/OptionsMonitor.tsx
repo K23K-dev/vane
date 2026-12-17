@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowRight, ArrowUpRight, Bookmark, Check, RefreshCw, Search } from "lucide-react";
+import { ArrowUpRight, Bookmark, Check, RefreshCw } from "lucide-react";
 import { formatDate, formatDateTime, money, signed, todayEastern } from "../../lib/format";
 import { pollVisible, recentlyLoaded } from "../../lib/refresh";
 import { normalizeTicker } from "../../lib/ticker";
@@ -9,7 +9,7 @@ import { tradingViewChart, tradingViewStockChart } from "../../lib/tradingView";
 import Payoff from "./Payoff";
 import Dropdown from "../../components/Dropdown";
 import { LoadingChart, LoadingRows } from "../../components/Loading";
-import TickerInput, { submittedTicker } from "../../components/TickerInput";
+import { TickerSearch } from "../../components/TickerInput";
 import {
   daysToExpiration, expirationPosition, loadChain, positive, selectStrike,
   twoSided, type OptionChain, type OptionSide,
@@ -24,33 +24,6 @@ const strikePrice = (strike: number) => money(strike, Number.isInteger(strike) ?
 const ivText = (iv?: number | null) => positive(iv) ? (iv * 100).toFixed(1) + "%" : "—";
 function lastTicker() {
   return normalizeTicker(readLocal(tickerKey) ?? "") || "QQQ";
-}
-
-function TickerSearch({ ticker, onSelect }: { ticker: string; onSelect: (ticker: string) => void }) {
-  const [draft, setDraft] = useState(ticker);
-  const [invalid, setInvalid] = useState(false);
-  const messageId = useId();
-  function choose(next: string) {
-    setDraft(next);
-    setInvalid(false);
-    onSelect(next);
-  }
-  return <form className="pm-search" role="search" aria-label="Find an option chain" onSubmit={event => {
-    event.preventDefault();
-    const next = submittedTicker(draft);
-    if (!next) { setInvalid(true); return; }
-    choose(next);
-  }}>
-    <div className="pm-search-field">
-      <Search size={16} aria-hidden="true"/>
-      <TickerInput label="Stock or ETF ticker" placeholder="Ticker or name" value={draft}
-        errorId={invalid ? messageId : undefined} onSelect={choose}
-        onChange={value => { setDraft(value); setInvalid(false); }}
-        onCancel={() => { setDraft(ticker); setInvalid(false); }}/>
-      <button type="submit" aria-label="Load option chain" title="Load option chain"><ArrowRight aria-hidden="true"/></button>
-    </div>
-    {invalid && <span className="pm-error" role="alert" id={messageId}>Enter a symbol like AAPL, SPY or BRK.B.</span>}
-  </form>;
 }
 
 function readPin(ticker: string, side: OptionSide): Pin | null {
@@ -349,7 +322,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
     <header className="pm-header">
       <div className="pm-title">
         <h1>Options</h1>
-        <TickerSearch ticker={ticker} onSelect={onSelect}/>
+        <TickerSearch ticker={ticker} onSelect={onSelect} label="Find an option chain" action="Load option chain"/>
       </div>
       <div className="pm-market">
         <div><span><a href={chart} target="_blank" rel="noreferrer" aria-label={"View " + ticker + " on TradingView"}>{ticker} share price<ArrowUpRight size={12} aria-hidden="true"/></a></span><strong>{money(data?.spot)}</strong></div>

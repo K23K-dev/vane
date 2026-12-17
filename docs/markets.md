@@ -12,7 +12,6 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | SPY and QQQ drawdown | Percentage below each ETF’s all-time closing high (ATH) as of the selected day. The peak can predate the visible chart range. |
 | Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 must have a close on the same day. ETF prices come from Yahoo Finance. |
 | VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Percentiles show the share of earlier closes below the selected close over one year, five years and all available history. |
-| Rates | U.S. Treasury 10-year par yield, the 10-year minus 2-year spread and the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr). See [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse). FRED backs up rates and volatility. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
 | Forward P/E | [History of Market (historyofmarket.com)](https://historyofmarket.com/sp500/forward-pe/) supplies two distinct series. The daily estimate blends two fiscal years of forecasts using ETF weights. Vane saves weekday estimates from August 2026 onward under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For earlier dates the chart reads 12-month consensus directly from the publisher for [display only](https://historyofmarket.com/license/). This history starts in 1990 and stays out of Vane’s API, snapshots and storage. |
 | Margin debt | [FINRA customer balances](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics) since January 1997. The growth gap subtracts SPY annual price growth from debt growth in percentage points. The percentile compares the last 120 annual readings. FINRA reports with a lag. |
@@ -21,6 +20,34 @@ Each indicator has its own publication schedule. Select a chart to see observati
 The overview loads first. Charts load their full histories on demand. The browser can reuse the overview and matching daily histories for up to 24 hours. The fixed 1986–89 VXO archive can be reused for 30 days. A dash or gap indicates insufficient data.
 
 If a Signals refresh fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Refresh** to try again.
+
+With [Tiingo configured locally](operations.md#local-intraday-prices), SPY and QQQ open on **1D** with [five-minute reference price candles](https://www.tiingo.com/documentation/equity-realtime-stock-data). Times mark the start of each completed interval in New York. Price changes use the previous daily close. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current. Other chart ranges, drawdowns, signals and backtests use their usual histories. After hours the chart shows the last regular session.
+
+## Macro
+
+[U.S. macro](http://127.0.0.1:8765/?view=macro) uses [FRED](https://fred.stlouisfed.org/) data. Select a reading to chart it. Hover over the chart or use the arrow keys to see other indicators for the same month. CPI and interest rates have optional comparison lines. Real GDP follows the last completed quarter. The dates refer to the periods measured. Releases come later and can be revised.
+
+- CPI, core CPI, M2 growth, real GDP and industrial output compare with the same period a year earlier. A missing comparison leaves a gap. Payrolls show the monthly change in nonfarm jobs.
+- Fed funds and Treasury yields are monthly averages. The yield curve shows the 10-year yield minus the 2-year yield in percentage points. Daily rates remain available through the market API, including the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr) under the [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse).
+- The [Sahm rule](https://fred.stlouisfed.org/series/SAHMCURRENT) compares the three-month average unemployment rate with its low over the previous year. The dashed line marks 0.50 percentage points. [Recession shading](https://fred.stlouisfed.org/series/USREC) uses dates identified after the fact.
+
+The server reuses each download for six hours. If a refresh fails, it can serve the last verified data for up to seven days with a warning.
+
+## Market cycles
+
+[Cycles](http://127.0.0.1:8765/?view=cycles) compares the current SPX pattern with earlier SPX periods. Returns exclude dividends.
+
+### Fractals
+
+Fractal searches use the last 30 years of data. The entire pattern, including the starting close, must fit within that period.
+
+Vane checks every eligible trading day, regardless of the month or day of the year. Each window spans 63, 126 or 252 trading sessions. When patterns overlap, Vane keeps the higher-ranked match. Select one of the five closest matches to compare it with the current market.
+
+Each path starts at the close just before its first session. Vane expresses each daily open, high, low and close as a percentage change from that starting price. The gap is the root mean square difference between corresponding prices, in percentage points. A smaller gap means a closer pattern. Only complete candle windows qualify. If the current window lacks candles, Vane switches the entire search to closes and labels it.
+
+**Price + rates** puts matches with the same interest rate trend first, then sorts each group by price gap. The trend compares the previous completed month's average effective fed funds rate with six months earlier. A rise or fall of at least 25 basis points counts as rising or falling. Smaller changes count as steady. The rate is a historical proxy for policy direction. **Price only** ignores the rate trend and is the fallback if the current comparison lacks data.
+
+The two candlestick charts share a scale. Switch to lines to overlay the closes. The shaded area shows the next 42, 63 or 126 trading sessions for the 3M, 6M or 1Y window, respectively. Returns start at the historical match close. Vane stops the chart and hides any returns that would reach the current window. Later outcomes never affect the ranking.
 
 ## Calendar
 
@@ -55,6 +82,24 @@ The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each
 **Exclude overlapping periods** keeps the earliest complete window for each horizon and skips any starts before it ends. Incomplete or sparse periods drop out, so longer periods can have fewer samples.
 
 [SPX price history](https://finance.yahoo.com/quote/%5EGSPC/history/) begins January 3, 1928. [S&P Dow Jones Indices](https://www.spglobal.com/spdji/en/indices/equity/sp-500/) reconstructed prices before the index launched in March 1957. Coverage checks account for the [1933 bank holiday](https://economics.yale.edu/sites/default/files/2023-11/Signals%26Stigmas.pdf#page=14) and [1968 four-day trading weeks](https://s3.amazonaws.com/armstrongeconomics-wp/2013/07/NYSE-Closings.pdf#page=12).
+
+## Technicals
+
+Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane waits until 4:15 p.m. Eastern to include today's bar. Changing the chart range recalculates the trendlines and leaves the pattern history intact.
+
+- **Support and resistance** connect at least two swing lows or highs. A swing needs three sessions on either side. Dots mark touches and dashes extend the line to the latest session. The scanner skips stale or broken lines.
+- **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 sessions, followed by four quiet sessions retracing 8–40% of that move.
+- **[Cup and handle](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/cup-with-handle)** requires a prior advance of at least 10%, a rounded 30–160 session base with 8–40% depth, and at least five sessions of shallow pullback.
+
+- **[Double tops and bottoms](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/double-top-reversal)** need a prior move of at least 5%, two turns within 3% of each other and an intervening pullback or bounce of at least 4%. The intervening extreme sets the neckline.
+- **[Head and shoulders](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/head-and-shoulders-top)** and its inverse use five turns. LS, H and RS mark the left shoulder, head and right shoulder. The two intervening turns define the neckline. The scanner checks the size of the head and shoulders against recent trading ranges.
+- **[Wedges](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/rising-wedge) and [triangles](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/symmetrical-triangle)** use four alternating turns across 15–126 sessions. The gap between boundaries must shrink by at least 25%. Both boundaries slope in the same direction for a wedge. Ascending and descending triangles have one nearly flat boundary. Symmetrical triangles have falling highs and rising lows.
+
+The chart opens on a developing setup when one qualifies. **Early** applies to flags and handles after two qualifying sessions. **Forming** means the shape has met its rules. Reversals, wedges and triangles wait three sessions to confirm the last turn and skip shapes that already broke during that wait.
+
+The first subsequent close beyond a boundary decides the outcome. Triangles can break either way. Rising wedges need a close below the lower boundary and falling wedges need a close above the upper one. A break in the opposite direction counts as a failure for a wedge. Select a level below the chart to see its value at the decision date or the latest close for a developing setup.
+
+Unresolved shapes expire and drop out of the list. The scanner can miss overlapping setups of the same type. These price rules ignore volume and have no tested predictive accuracy.
 
 ## Options
 

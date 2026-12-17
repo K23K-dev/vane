@@ -4,15 +4,17 @@ from itertools import islice
 from operator import attrgetter
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
 from backend.market.bitcoin import bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import VXO, MarketIndicator, MarketService, MarketSnapshot, Observation, _indicator
+from backend.market.intraday import Intraday, TiingoFeed
+from backend.market.macro import MacroSnapshot, macro_snapshot
 from backend.market.vxo import vxo_history
-from backend.settings import Settings
+from backend.settings import Settings, tiingo_token
 
 router = APIRouter()
 
@@ -34,6 +36,33 @@ Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
 class MarketSummary(MarketSnapshot):
     partial_history: list[str]
     prior_highs: dict[str, Observation]
+    intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+def _private_feed(request: Request) -> TiingoFeed | None:
+    # The public dashboard also mounts this router. Only the local app owns a feed.
+    if (request.client and request.client.host in {"127.0.0.1", "::1"}
+            and request.url.hostname in {"localhost", "127.0.0.1", "::1"}
+            and request.headers.get("sec-fetch-site") != "cross-site"):
+        return getattr(request.app.state, "intraday", None)
+    return None
+
+
+@router.get("/api/market/intraday", include_in_schema=False)
+def intraday(request: Request, response: Response) -> Intraday:
+    feed = _private_feed(request)
+    if feed is None:
+        raise HTTPException(status_code=404)
+    response.headers["Cache-Control"] = "private, no-store"
+    return feed.read(tiingo_token())
+
+
+@router.get("/api/macro")
+def macro(service: Annotated[MarketService, Depends(market_service)]) -> MacroSnapshot:
+    snapshot = macro_snapshot(service.cache)
+    if snapshot is None:
+        raise HTTPException(status_code=503, detail="Macro data unavailable", headers={"Retry-After": "300"})
+    return snapshot
 
 
 @router.get("/api/market", response_model=MarketSnapshot)
@@ -42,7 +71,7 @@ def market(snapshot: Snapshot) -> MarketSnapshot:
 
 
 @router.get("/api/market/summary")
-def summary(snapshot: Snapshot) -> MarketSummary:
+def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     indicators = []
     partial = []
     prior_highs = {}
@@ -64,6 +93,7 @@ def summary(snapshot: Snapshot) -> MarketSummary:
     return MarketSummary(
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
         warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs,
+        intraday_enabled=bool(_private_feed(request) and tiingo_token()),
     )
 
 

@@ -1,0 +1,169 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft } from "lucide-react";
+import { hasSessionGap } from "../../charts/equitySessions";
+import Dropdown from "../../components/Dropdown";
+import { LoadingChart } from "../../components/Loading";
+import { TickerSearch } from "../../components/TickerInput";
+import { fetchJson } from "../../lib/api";
+import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
+import { pollVisible } from "../../lib/refresh";
+import { useTabCache } from "../../lib/tabCache";
+import { displayTicker } from "../../lib/ticker";
+import { developing, flagPole, outcome, scanPatterns } from "./patterns";
+import TechnicalChart from "./TechnicalChart";
+import type { Bar, DailyChart, Pattern } from "./types";
+import "./Technicals.css";
+
+const periods = { "3M": 63, "6M": 126, "1Y": 252 };
+const shapes: Record<Pattern["kind"], string> = {
+  "Cup and handle": "M2 6 Q3 24 15 8 Q17 16 22 7",
+  "Bull flag": "M2 18 L9 4 22 7 M9 10 L22 13",
+  "Bear flag": "M2 2 L9 16 22 13 M9 10 L22 7",
+  "Double top": "M2 17 L7 4 12 13 17 4 22 17",
+  "Double bottom": "M2 3 L7 16 12 7 17 16 22 3",
+  "Head and shoulders": "M1 17 L5 8 8 14 12 2 16 14 19 8 23 17",
+  "Inverse head and shoulders": "M1 3 L5 12 8 6 12 18 16 6 19 12 23 3",
+  "Rising wedge": "M2 10 L22 3 M2 18 L22 6",
+  "Falling wedge": "M2 2 L22 14 M2 10 L22 17",
+  "Ascending triangle": "M2 4 H22 L2 17",
+  "Descending triangle": "M2 16 H22 L2 3",
+  "Symmetrical triangle": "M2 3 L22 10 2 17",
+};
+type Filter = "All patterns" | Pattern["kind"];
+const kinds: Filter[] = ["All patterns", ...Object.keys(shapes) as Pattern["kind"][]];
+
+// Match the price cache boundary. A partial daily candle cannot confirm a breakout.
+function lastSession(now = new Date()) {
+  const today = todayEastern(now);
+  return timeEastern(now) >= "16:15" ? today : new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
+}
+
+async function loadChart(ticker: string, session: string, signal: AbortSignal) {
+  const data = await fetchJson<DailyChart>("/api/chart/" + encodeURIComponent(ticker) + "?range=5y", signal);
+  if (data?.ticker !== ticker || !Array.isArray(data.prices)) throw new Error("Unexpected price history.");
+  const prices = data.prices.filter(bar => bar.date <= session);
+  if (prices.length < 2) throw new Error("Not enough daily prices for " + displayTicker(ticker) + ".");
+  const valid = prices.every(({date, open, high, low, close}, i) =>
+    validDate(date) && [open, high, low, close].every(n => Number.isFinite(n) && n > 0)
+    && low <= Math.min(open, close) && high >= Math.max(open, close)
+    && (!i || (date > prices[i - 1].date && !hasSessionGap(Date.parse(prices[i - 1].date), Date.parse(date)))));
+  if (!valid) throw new Error("The daily candles for " + displayTicker(ticker) + " have gaps or invalid prices.");
+  return { ...data, prices };
+}
+
+function PatternList({bars, patterns, selected, onSelect, filter, onFilter}: {
+  bars: Bar[]; patterns: Pattern[]; selected?: Pattern; onSelect: (pattern?: Pattern) => void;
+  filter: Filter; onFilter: (kind: Filter) => void;
+}) {
+  const options = kinds.map(value => ({
+    value, label: value, detail: value === "All patterns" ? undefined : String(patterns.filter(p => p.kind === value).length),
+  }));
+  const matches = patterns.filter(p => filter === "All patterns" || p.kind === filter);
+  const forming = matches.filter(developing);
+  const past = matches.filter(p => !developing(p));
+  const move = !forming.length && flagPole(bars);
+  const showMove = move && (filter === "All patterns" || filter === (move.direction > 0 ? "Bull flag" : "Bear flag"));
+  function row(p: Pattern) {
+    const start = bars[p.start].date, end = bars[p.end].date;
+    return <button type="button" key={p.kind + start + end} aria-pressed={p === selected}
+      onClick={() => onSelect(p === selected ? undefined : p)}>
+      <svg width="21" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" strokeWidth="1.8"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={shapes[p.kind]}/></svg>
+      <strong>{p.kind}</strong>
+      <span data-status={p.status}>{outcome(p)}</span>
+      <time dateTime={end}>{formatDate(start, end)} – {formatDate(end)}</time>
+    </button>;
+  }
+  return <aside className="ta-list" aria-label="Chart patterns">
+    <header>
+      <h2>Patterns</h2>
+      <Dropdown label="Filter patterns" hideLabel value={filter} options={options} onChange={onFilter}/>
+    </header>
+    <h3>Developing setups</h3>
+    {forming.length ? <div className="ta-forming">{forming.map(row)}</div> : showMove
+      ? <p>{move.direction > 0 ? "Up " : "Down "}{(100 * move.pole / move.base).toFixed(1)}% in {bars.length - 1 - move.start} sessions. No consolidation yet.</p>
+      : <p>No matching setup at the latest close.</p>}
+    <h3>History <span>{past.length} since {formatDate(bars[0].date)}</span></h3>
+    <div className="ta-past" key={filter}>
+      {past.length ? past.map(row) : <p>No matching setups in this history.</p>}
+    </div>
+  </aside>;
+}
+
+function Study({chart}: {chart: DailyChart}) {
+  const {prices, ticker, company_name} = chart;
+  const [period, setPeriod] = useState<keyof typeof periods>("6M");
+  const [filter, setFilter] = useState<Filter>("All patterns");
+  const patterns = useMemo(() => scanPatterns(prices), [prices]);
+  const matching = patterns.filter(p => filter === "All patterns" || p.kind === filter);
+  const latest = matching.find(p => p.status === "Forming") ?? matching.find(developing);
+  const [focus, setFocus] = useState<Pattern | "trendlines">();
+  const selected = focus === "trendlines" ? undefined : focus ?? latest;
+  const panel = useRef<HTMLDivElement>(null);
+  function select(pattern?: Pattern) {
+    setFocus(pattern ?? (selected && developing(selected) ? "trendlines" : undefined));
+    if (panel.current && panel.current.getBoundingClientRect().top < 0) {
+      panel.current.scrollIntoView?.({block: "start"});
+    }
+  }
+  return <div className="panel ta-study">
+    <section className="ta-chart" aria-label="Price analysis" ref={panel}>
+      <header>
+        <h2>{displayTicker(ticker)} <span>{company_name}</span></h2>
+        {selected
+          ? <button className="ta-return" onClick={() => select()}><ArrowLeft size={15}/>
+              {developing(selected) ? "Trendlines" : "Latest chart"}</button>
+          : <div className="market-segment" role="group" aria-label="Chart range">
+            {(Object.keys(periods) as (keyof typeof periods)[]).map(p =>
+              <button key={p} aria-pressed={period === p} onClick={() => setPeriod(p)}>{p}</button>)}
+          </div>}
+      </header>
+      <TechnicalChart bars={prices} ticker={ticker} pattern={selected} sessions={periods[period]}
+        key={selected ? selected.kind + selected.start + "-" + selected.end : period}/>
+    </section>
+    <PatternList bars={prices} selected={selected} patterns={patterns} onSelect={select}
+      filter={filter} onFilter={kind => { setFilter(kind); setFocus(undefined); }}/>
+  </div>;
+}
+
+function Analysis({ticker}: {ticker: string}) {
+  const cache = useTabCache();
+  const [chart, setChart] = useState(() => cache.technicals?.chart.ticker === ticker ? cache.technicals.chart : undefined);
+  const [error, setError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => pollVisible(async signal => {
+    const session = lastSession();
+    if (cache.technicals?.chart.ticker === ticker && cache.technicals.session === session) return;
+    try {
+      const chart = await loadChart(ticker, session, signal);
+      if (signal.aborted) return;
+      cache.technicals = { chart, session };
+      setChart(chart);
+      setError("");
+    } catch (err) {
+      if (!signal.aborted) setError(err instanceof Error ? err.message : "Could not load daily prices.");
+    }
+  }), [ticker, cache, attempt]);
+
+  return <>
+    {error && <div className="panel view-failure" role="alert"><p>{error}</p>
+      <button onClick={() => { setError(""); setAttempt(n => n + 1); }}>Try again</button>
+    </div>}
+    {chart ? <Study chart={chart} key={chart.prices.at(-1)!.date}/>
+      : !error && <div className="panel ta-loading"><LoadingChart label={"Scanning " + displayTicker(ticker) + "…"}/></div>}
+  </>;
+}
+
+export default function Technicals({symbol, onSymbolChange}: {
+  symbol?: string; onSymbolChange: (symbol: string) => void;
+}) {
+  const cache = useTabCache();
+  const ticker = symbol ?? cache.technicals?.chart.ticker ?? "QQQ";
+  return <main className="ta-page">
+    <header>
+      <h1>Technicals</h1>
+      <TickerSearch key={ticker} ticker={ticker} onSelect={onSymbolChange} label="Find a stock or ETF" action="Scan ticker"/>
+    </header>
+    <Analysis key={ticker} ticker={ticker}/>
+  </main>;
+}

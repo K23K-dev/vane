@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yfinance as yf
 
@@ -10,6 +11,14 @@ from backend.cache import DiskCache
 from backend.errors import UpstreamDataError
 from backend.prices.base import ChartRange, PriceHistoryResult
 from backend.prices.models import PriceBar
+
+EASTERN = ZoneInfo("America/New_York")
+
+
+def _crossed_daily_close(fetched_at: datetime, now: datetime) -> bool:
+    local = now.astimezone(EASTERN)
+    cutoff = local.replace(hour=16, minute=15, second=0, microsecond=0)
+    return local.weekday() < 5 and fetched_at < cutoff <= local
 
 
 class YahooPriceProvider:
@@ -27,15 +36,19 @@ class YahooPriceProvider:
         cached = self.cache.get_json(
             "prices-yahoo", key, max_age_seconds=self.cache_seconds
         )
+        # A download started before the cutoff may contain an unfinished daily bar.
+        requested_at = datetime.now(timezone.utc)
         if isinstance(cached, dict):
             try:
-                bars = tuple(PriceBar.model_validate(row) for row in cached["bars"])
-                return PriceHistoryResult(
-                    bars=bars,
-                    source=self.source_name,
-                    currency=str(cached.get("currency") or "USD"),
-                    warnings=tuple(cached.get("warnings") or ()),
-                )
+                fetched_at = datetime.fromisoformat(cached["fetched_at"])
+                if not _crossed_daily_close(fetched_at, requested_at):
+                    bars = tuple(PriceBar.model_validate(row) for row in cached["bars"])
+                    return PriceHistoryResult(
+                        bars=bars,
+                        source=self.source_name,
+                        currency=str(cached.get("currency") or "USD"),
+                        warnings=tuple(cached.get("warnings") or ()),
+                    )
             except (KeyError, TypeError, ValueError):
                 pass
 
@@ -90,7 +103,7 @@ class YahooPriceProvider:
             "ticker": normalized,
             "range": chart_range,
             "currency": currency,
-            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "fetched_at": requested_at.isoformat(),
             "warnings": warnings,
             "bars": [bar.model_dump(mode="json") for bar in bars],
         }

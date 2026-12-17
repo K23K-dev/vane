@@ -305,7 +305,7 @@ def test_series_dates_missing_values_and_cape_history():
     ]
 
 
-def test_spx_requests_daily_index_closes_back_to_1928_and_keeps_pre_epoch_dates(tmp_path):
+def test_spx_keeps_pre_epoch_closes_and_real_daily_candles(tmp_path):
     now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
     first = datetime(1928, 1, 3, 9, 30, tzinfo=EASTERN)
     service = MarketService(DiskCache(tmp_path))
@@ -317,12 +317,15 @@ def test_spx_requests_daily_index_closes_back_to_1928_and_keeps_pre_epoch_dates(
         return httpx.Response(200, json={"chart": {"result": [{
             "meta": {"symbol": "^GSPC", "currency": "USD", "dataGranularity": "1d"},
             "timestamp": [first.timestamp(), now.timestamp()],
-            "indicators": {"quote": [{"close": [17.76, 7066.17]}]},
+            # Earlier sessions repeat the close when the true intraday range is unknown.
+            "indicators": {"quote": [{
+                "close": [17.76, 7066.17], "open": [17.76, 7040], "high": [17.76, 7100], "low": [17.76, 7020],
+            }]},
         }]}})
 
     with httpx.Client(transport=httpx.MockTransport(response)) as client:
         series, warning = service._series(SPX, client, now)
-        assert warning is None and series == [(first.date(), 17.76), (now.date(), 7066.17)]
+        assert warning is None and series == [(first.date(), 17.76), (now.date(), 7066.17, 7040, 7100, 7020)]
         assert service._series(SPX, None, now) == (series, None)
         assert _indicator(SPX, series).unit == "index"
 
@@ -389,11 +392,11 @@ def test_yahoo_keeps_valid_ohlc_on_chart_etfs_only_and_reuses_warm_cache(tmp_pat
         assert all(len(row) == 2 for row in MarketService(cache)._download(info, client, now))
 
 
-def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp_path, monkeypatch):
+@pytest.mark.parametrize("info", [_equity("SPY", "SPY"), SPX], ids=lambda info: info.id)
+def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp_path, monkeypatch, info):
     now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
     cache = DiskCache(tmp_path)
-    info = _equity("SPY", "SPY")
-    cache.put_json("market", "v2:yahoo:SPY", {
+    cache.put_json("market", f"v2:yahoo:{info.symbol}", {
         "close_check": _latest_close_check(now).isoformat(), "rows": [[now.date().isoformat(), 100.0]]
     })
     service = MarketService(cache)
@@ -406,7 +409,7 @@ def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp
         rows, warning = service._series(info, client, now)
         assert rows == [(now.date(), 100)] and "saved" in warning
         history = _yahoo_closes({"chart": {"result": [{
-            "meta": {"symbol": "SPY"}, "timestamp": [now.timestamp()],
+            "meta": {"symbol": info.symbol}, "timestamp": [now.timestamp()],
             "indicators": {"quote": [{"close": [100], "open": [98], "high": [101], "low": [97]}]},
         }]}}, now)
         monkeypatch.setattr(service, "_download", lambda *_: history)

@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, PanelLeftClose, PanelLeftOpen, Waves } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -10,12 +10,18 @@ import { TabCacheProvider } from "./lib/tabCache";
 
 const loaders = {
   market: undefined,
+  macro: () => import("./features/macro/Macro"),
+  cycles: () => import("./features/cycles/MarketCycles"),
   signals: () => import("./features/signals/MarketSignals"),
+  technicals: () => import("./features/technicals/Technicals"),
   options: () => import("./features/options/OptionsMonitor"),
   calendar: () => import("./features/calendar/Calendar"),
   backtest: () => import("./features/backtest/Backtest"),
 };
+const Macro = lazyView(loaders.macro);
+const MarketCycles = lazyView(loaders.cycles);
 const MarketSignals = lazyView(loaders.signals);
+const Technicals = lazyView(loaders.technicals);
 const OptionsMonitor = lazyView(loaders.options);
 const Calendar = lazyView(loaders.calendar);
 const Backtest = lazyView(loaders.backtest);
@@ -23,7 +29,10 @@ const backtestEnabled = import.meta.env.VITE_HOSTED_RESEARCH === "1"
   || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const views = ([
   { id: "market", label: "Market", icon: LayoutDashboard },
+  { id: "macro", label: "Macro", icon: Landmark },
+  { id: "cycles", label: "Cycles", icon: Waves },
   { id: "signals", label: "Signals", icon: Activity },
+  { id: "technicals", label: "Technicals", icon: ChartCandlestick },
   { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
   { id: "options", label: "Options", icon: Layers3 },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
@@ -39,7 +48,7 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
   if (view === "market") return "/";
   const params = new URLSearchParams({view});
   if (view === "options" && side === "call") params.set("strategy", "covered-call");
-  if (view === "options" && symbol) params.set("symbol", symbol);
+  if ((view === "options" || view === "technicals") && symbol) params.set("symbol", symbol);
   return "/?" + params;
 }
 
@@ -62,8 +71,15 @@ function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cr
   if (view === "market" && params.get("study") === "conditions") {
     return { view: "signals", replace: viewUrl("signals") };
   }
-  if (view === "options") {
+  if (view === "cycles") {
+    const previous = params.toString();
+    for (const key of ["asset", "history", "scope", "year"]) params.delete(key);
+    if (params.get("period") === "1M") params.delete("period");
+    if (params.toString() !== previous) return { view, replace: "/?" + params };
+  }
+  if (view === "technicals" || view === "options") {
     const symbol = normalizeTicker(params.get("symbol") ?? "") || undefined;
+    if (view === "technicals") return { view, symbol };
     return { view, side: params.get("strategy") === "covered-call" ? "call" : "put", symbol };
   }
   const hash = window.location.hash.slice(1);
@@ -92,7 +108,7 @@ export default function App() {
 function Dashboard() {
   const [{ view, side = "put", symbol, cryptoOpen = false }, setPage] = useState(readLocation);
   const [compact, setCompact] = useState(() => readLocal(compactKey) === "true");
-  const market = useMarket((view === "market" && !cryptoOpen) || view === "signals" || view === "options");
+  const market = useMarket((view === "market" && !cryptoOpen) || view === "cycles" || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
     if (market.saved) return null;
     const reading = market.data?.indicators.find(indicator => indicator.id === id);
@@ -115,6 +131,11 @@ function Dashboard() {
     window.history.pushState({}, "", viewUrl(nextView, nextSide, symbol));
     setPage({ view: nextView, side: nextSide, symbol });
     document.documentElement.scrollTop = 0;
+  }
+
+  function selectTicker(ticker: string) {
+    window.history.replaceState(window.history.state, "", viewUrl(view, side, ticker));
+    setPage({ view, side, symbol: ticker });
   }
 
   return (
@@ -158,14 +179,14 @@ function Dashboard() {
             window.history.replaceState(window.history.state, "", open ? bitcoinUrl : "/");
             setPage({ view: "market", cryptoOpen: open });
           }}/>}
+        {view === "macro" && <Macro/>}
+        {view === "cycles" && <MarketCycles {...market}/>}
         {view === "signals" && <MarketSignals {...market}/>}
+        {view === "technicals" && <Technicals symbol={symbol} onSymbolChange={selectTicker}/>}
         {view === "backtest" && <Backtest/>}
         {view === "options" && (
           <OptionsMonitor side={side} symbol={symbol} onStrategy={next => openView("options", next, symbol)}
-            onSymbolChange={ticker => {
-              window.history.replaceState(window.history.state, "", viewUrl("options", side, ticker));
-              setPage({ view, side, symbol: ticker });
-            }}
+            onSymbolChange={selectTicker}
             vxn={volatility("vxn")} vix={volatility("vix")} />
         )}
         {view === "calendar" && <Calendar/>}

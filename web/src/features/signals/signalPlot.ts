@@ -1,32 +1,6 @@
-import { dateTicks, logPriceTicks, priceTicks } from "../../charts/axes";
+import { timeAxis, priceAxis } from "../../charts/axes";
 import type { Observation } from "../../lib/market";
 import { hasSessionGap } from "../../charts/equitySessions";
-
-function timeAxis(start:number, end:number) {
-  const first = new Date(start).getUTCFullYear();
-  const last = new Date(end).getUTCFullYear();
-  const span = last - first;
-  if (span < 10) return dateTicks(start, end);
-  const step = span > 40 ? 10 : span > 16 ? 5 : 2;
-  // Keep the true coverage visible even when the first round year is several years in.
-  const dates = [{label:String(first), left:0}];
-  for (let year = Math.ceil(first / step) * step; year < last; year += step) {
-    const left = 100 * (Date.UTC(year, 0, 1) - start) / (end - start);
-    if (left >= 9 && left <= 91) dates.push({label:String(year),left});
-  }
-  dates.push({label:String(last), left:100});
-  return dates;
-}
-
-function priceAxis(low:number, high:number) {
-  if (high / low < 4) return priceTicks(low, high);
-  if (high / low > 64) return logPriceTicks(low, high);
-  const ticks = [];
-  for (let tick = 100 * 2 ** Math.ceil(Math.log2(low / 100)); tick <= high * 1.045; tick *= 2) {
-    ticks.push(tick);
-  }
-  return ticks;
-}
 
 export function pricePlot(prices:Observation[]) {
   const times = prices.map(p => Date.parse(p.date));
