@@ -2,15 +2,17 @@
 
 import os
 import re
+import sys
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import httpx
-from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
 
 def check_dashboard(client: TestClient) -> None:
+    from bs4 import BeautifulSoup
+
     def get(path: str) -> httpx.Response:
         response = client.get(path)
         assert response.status_code == 200 and response.content, f"{path}: HTTP {response.status_code}"
@@ -42,6 +44,7 @@ def main() -> None:
     with TemporaryDirectory() as cache, patch.dict(os.environ, VANE_SERVERLESS="1", VANE_CACHE_DIR=cache):
         from backend.main import app
 
+        assert "bs4" not in sys.modules, "Dashboard imported the calendar parser at startup"
         # TestClient uses its own in-process transport. Force upstream HTTP to fail
         # so the fund and Treasury endpoints must serve their bundled files.
         with (
@@ -51,6 +54,7 @@ def main() -> None:
         ):
             check_dashboard(client)
             yahoo.assert_not_called()
+            assert not {"yfinance", "pandas"}.intersection(sys.modules), "Dashboard imported the ticker client at startup"
     print("Hosted dashboard and offline data checks passed.")
 
 

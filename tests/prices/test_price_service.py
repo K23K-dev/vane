@@ -15,7 +15,7 @@ def test_search_filters_listings_and_chart_resolves_us_share_class(monkeypatch) 
         {"symbol": "BRKB.DE", "quoteType": "EQUITY", "exchange": "GER"},
         {"symbol": "BRK-B291221P00350000", "quoteType": "OPTION", "exchange": "OPR"},
     ]
-    monkeypatch.setattr("backend.prices.service.yf.Search", lambda *args, **kwargs: SimpleNamespace(response={"quotes": quotes}, quotes=quotes))
+    monkeypatch.setattr("backend.yahoo_client.Search", lambda *args, **kwargs: SimpleNamespace(response={"quotes": quotes}, quotes=quotes))
     bar = PriceBar(date=date(2026, 12, 9), open=500, high=510, low=495, close=505, volume=10000)
 
     def history(ticker, chart_range):
@@ -34,9 +34,9 @@ def test_search_filters_listings_and_chart_resolves_us_share_class(monkeypatch) 
 
 def test_chart_distinguishes_no_matches_from_invalid_or_unavailable_search(monkeypatch) -> None:
     service = ChartService(SimpleNamespace())
-    monkeypatch.setattr("backend.prices.service.yf.Search", lambda *args, **kwargs: SimpleNamespace(response={"quotes": []}, quotes=[]))
+    monkeypatch.setattr("backend.yahoo_client.Search", lambda *args, **kwargs: SimpleNamespace(response={"quotes": []}, quotes=[]))
     with pytest.raises(SecurityNotFoundError):
         service.chart("NOMATCH", "1y")
-    monkeypatch.setattr("backend.prices.service.yf.Search", lambda *args, **kwargs: SimpleNamespace(response={}, quotes=[]))
+    monkeypatch.setattr("backend.yahoo_client.Search", lambda *args, **kwargs: SimpleNamespace(response={}, quotes=[]))
     with pytest.raises(UpstreamDataError):
         service.chart("AAPL", "1y")

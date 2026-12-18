@@ -5,8 +5,6 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-import yfinance as yf
-
 from backend.cache import DiskCache
 from backend.errors import UpstreamDataError
 from backend.prices.base import ChartRange, PriceHistoryResult
@@ -117,7 +115,9 @@ class YahooPriceProvider:
 
     @staticmethod
     def _download(ticker: str, chart_range: ChartRange) -> Any:
-        instrument = yf.Ticker(ticker)
+        from backend.yahoo_client import Ticker
+
+        instrument = Ticker(ticker)
         common = {
             "interval": "1d",
             "auto_adjust": True,

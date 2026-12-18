@@ -395,6 +395,8 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-highlights > button { padding: 14px 15px; gap: 6px 8px; }
   .market-metric { grid-template-columns: 1fr; grid-template-areas: "label" "value" "delta"; padding: 11px 15px; gap: 3px; text-align: left; }
   .market-symbol > span { display: none; }
+  .market-symbol[data-timed] { display: flex; align-items: baseline; justify-content: space-between; }
+  .market-symbol[data-timed] > span { display: block; font-size: 10.5px; text-align: right; }
   .market-symbol b { color: var(--muted); font-size: 12px; }
   .market-metric strong { font-size: clamp(16px, 4.4cqw, 20px); }
   .market-metric .market-spark { display: block; position: absolute; grid-area: auto; width: 32%; height: 23px; right: 14px; top: 50%; transform: translateY(-50%); }

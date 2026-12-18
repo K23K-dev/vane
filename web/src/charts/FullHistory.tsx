@@ -13,7 +13,7 @@ export function LoadingHistory({ focus, label = "Loading history…" }: { focus:
 }
 
 export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison, intraday }: {
-  id: string; snapshot: string; focus: string; revision?: number; crypto?: Indicator;
+  id: string; snapshot?: string; focus: string; revision?: number; crypto?: Indicator;
   preview?: Indicator; comparison?: Indicator; intraday?: Intraday;
 }) {
   const { entry, failed } = useHistory(id, snapshot, revision, preview);
@@ -33,6 +33,12 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
     }
     return focus === id ? series : drawdownSeries(series);
   }, [entry, focus, id, crypto, snapshot, session]);
+  // A verified session can stand alone while the full daily history downloads.
+  // Keep the same chart mounted when the remaining periods become available.
+  if (!entry && id === focus && intraday && preview) {
+    return <MarketHistory key={focus} indicator={preview} intraday={intraday} intradayOnly
+      notice={failed ? "Daily history unavailable. Showing the latest session." : undefined}/>;
+  }
   const missing = !indicator && entry?.snapshot === snapshot;
   if (!indicator && !failed && !missing) return <LoadingHistory focus={focus}/>;
   if (!indicator) return <section className="market-panel market-history market-wait" role="status">

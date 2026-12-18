@@ -50,7 +50,7 @@ def test_verified_metadata_is_attached_to_the_correct_report_and_cached(tmp_path
              "earningsTimestamp": REPORT.timestamp(), "earningsTimestampStart": REPORT.timestamp(),
              "earningsTimestampEnd": REPORT.timestamp(), "isEarningsDateEstimate": False}
     monkeypatch.setattr(earnings, "_quotes", lambda names: dict.fromkeys(names, quote))
-    monkeypatch.setattr(earnings, "YfData", Yahoo)
+    monkeypatch.setattr("backend.yahoo_client.YfData", Yahoo)
     with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
         result = earnings.EarningsService(DiskCache(tmp_path)).upcoming(client, NOW)
         cached = earnings.EarningsService(DiskCache(tmp_path)).upcoming(client, NOW)
@@ -95,7 +95,7 @@ def test_wrong_or_ambiguous_report_dates_cannot_supply_eps(monkeypatch, dates):
             return {"quoteSummary": {"result": [{"calendarEvents": {
                 "earnings": {"earningsDate": dates, "earningsAverage": 8.25}
             }}]}}
-    monkeypatch.setattr(earnings, "YfData", Yahoo)
+    monkeypatch.setattr("backend.yahoo_client.YfData", Yahoo)
     [item] = earnings._events(calendar({}), START, END)
     assert earnings._expected_eps(item, earnings.monotonic() + 2) is None
 
@@ -106,7 +106,7 @@ def test_optional_eps_requests_are_bounded_and_fail_independently(monkeypatch):
         def get_raw_json(self, url, **kwargs):
             calls.append(url)
             raise TimeoutError()
-    monkeypatch.setattr(earnings, "YfData", Yahoo)
+    monkeypatch.setattr("backend.yahoo_client.YfData", Yahoo)
     monkeypatch.setattr(earnings, "MAX_EPS_LOOKUPS", 1)
     monkeypatch.setattr(earnings, "_constituents", lambda client, url, count: {"MU"})
     items = earnings._events(calendar({"symbol": "LATER", "reportDate": "2026-12-18"}, {}, {"symbol": "SMALL"}), START, END)

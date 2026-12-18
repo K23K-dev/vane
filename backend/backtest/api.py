@@ -9,7 +9,6 @@ from datetime import datetime
 import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse
-from yfinance.data import YfData
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
@@ -25,6 +24,8 @@ _YIELD_SERIES = "DGS3MO"
 
 
 def _download(symbol: str, now: datetime) -> dict:
+    from backend.yahoo_client import YfData
+
     # Explicit bounds keep the interval daily. Yahoo can silently resample range=max.
     response = YfData().get(
         f"https://query2.finance.yahoo.com/v8/finance/chart/{symbol}",

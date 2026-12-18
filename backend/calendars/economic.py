@@ -11,7 +11,6 @@ from time import sleep
 from zoneinfo import ZoneInfo
 
 import httpx
-from bs4 import BeautifulSoup
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
@@ -165,8 +164,15 @@ def _bls_schedule(text: str) -> list[CalendarEvent]:
     ]
 
 
+def _parse_html(html: str):
+    # Only live calendar downloads need the HTML parser.
+    from bs4 import BeautifulSoup
+
+    return BeautifulSoup(html, "html.parser")
+
+
 def _bls_page(html: str, title: str) -> list[CalendarEvent]:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     if not any(title.lower() in h.get_text(" ", strip=True).lower() for h in page.select("h1, h2")):
         return []
     events = []
@@ -199,7 +205,7 @@ def _bea_schedule(text: str, year: int) -> list[CalendarEvent]:
 
 
 def _retail_schedule(html: str) -> list[CalendarEvent]:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     # The adjoining monthly and e-commerce tables describe different releases.
     heading = next((h for h in page.select("h2, h3")
                     if h.get_text(" ", strip=True) == "Advance Monthly Retail Trade Report"), None)
@@ -226,7 +232,7 @@ def _retail_schedule(html: str) -> list[CalendarEvent]:
 
 
 def _fred_release(html: str, title: str, release: int, source_url: str) -> list[CalendarEvent]:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     link = f'a[href="/release?rid={release}"]'
     anchor = page.select_one(f"table {link}")
     table = anchor.find_parent("table") if anchor else None
@@ -306,7 +312,7 @@ def build_claims_schedule(client: httpx.Client, now: datetime) -> Schedule | Non
 
 
 def _ny_fed_month(html: str, month: date, url: str) -> list[CalendarEvent]:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     # Unpublished months redirect to a branded error page that also returns 200.
     label = f"{month_name[month.month]} {month.year}"
     if not any(cell.get_text(strip=True) == label for cell in page.select("td.ts-data-table-head")):
@@ -356,7 +362,7 @@ def _ny_fed_schedule(client: httpx.Client, now: datetime) -> list[CalendarEvent]
 
 
 def _fed_schedule(html: str) -> list[CalendarEvent]:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     events = []
     for panel in page.select(".panel"):
         heading = panel.select_one(".panel-heading")
@@ -403,7 +409,7 @@ def _fed_schedule(html: str) -> list[CalendarEvent]:
 
 
 def _fed_clock(html: str, day: date) -> str | None:
-    page = BeautifulSoup(html, "html.parser")
+    page = _parse_html(html)
     month = page.select_one(".row-title h4")
     if not month or month.get_text(strip=True) != day.strftime("%B %Y"):
         return None

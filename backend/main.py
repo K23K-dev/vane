@@ -153,12 +153,9 @@ def create_app(
 def _entrypoint() -> FastAPI:
     if not is_serverless():
         return create_app()
-    from yfinance import set_tz_cache_location
     from backend.hosted.api import create_hosted_app
 
-    settings = Settings.from_env()
-    set_tz_cache_location(str(settings.cache_dir / "yfinance"))
-    return create_hosted_app(create_app(settings=settings))
+    return create_hosted_app(create_app())
 
 
 app = _entrypoint()

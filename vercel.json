@@ -15,7 +15,22 @@
   "crons": [
     { "path": "/api/cron/refresh", "schedule": "0 23 * * 1-5" }
   ],
+  "rewrites": [
+    { "source": "/", "destination": "/index.html" }
+  ],
   "headers": [
-    { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] }
+    { "source": "/(.*)", "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }] },
+    {
+      "source": "/assets/:path*",
+      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+    },
+    {
+      "source": "/",
+      "missing": [{ "type": "query", "key": "view" }, { "type": "query", "key": "asset" }],
+      "headers": [{
+        "key": "Link",
+        "value": "</api/market/summary>; rel=preload; as=fetch; crossorigin=anonymous, </api/market/intraday?stream=1>; rel=preload; as=fetch; crossorigin=anonymous"
+      }]
+    }
   ]
 }

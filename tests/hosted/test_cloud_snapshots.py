@@ -5,14 +5,20 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
-from backend.hosted import snapshots as cloud
+from backend.cache import DiskCache
+from backend.hosted import api as hosted_api, snapshots as cloud
+from backend.market.indicators import Candle, MarketService
 
 
 class PrivateStore:
     def __init__(self):
         self.files = {}
         self.reads = []
+        self.listings = []
+        self.deletes = []
 
     def get(self, path):
         self.reads.append(path)
@@ -24,9 +30,11 @@ class PrivateStore:
         self.files[path] = body
 
     def list(self, section, limit):
+        self.listings.append(section)
         return sorted(p for p in self.files if p.startswith(cloud._prefix(section)))[:limit]
 
     def delete(self, paths):
+        self.deletes.append(paths)
         for path in paths:
             del self.files[path]
 
@@ -79,7 +87,7 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     clock, store, data = deployed
     assert cloud.refresh_snapshots()["status"] == "complete"
     assert cloud._key("market", date(2026, 12, 9)) in store.files
-    assert len(store.files) == 3
+    assert len(store.files) == 5
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"already_saved"}
     assert snapshot_data("earnings")["events"][0]["symbol"] == "ABC"
     prior_reads = len(store.reads)
@@ -87,8 +95,9 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     assert len(store.reads) == prior_reads
     clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     data["market"]["indicators"][0]["value"] = 555
+    data["market"]["indicators"][0]["history"][0]["value"] = 555
     assert cloud.refresh_snapshots()["status"] == "complete"
-    assert len(store.files) == 6
+    assert len(store.files) == 10
     assert snapshot_data("market")["indicators"][0]["value"] == 555
     assert snapshot_data("earnings")["events"] == []
     assert [event["title"] for event in snapshot_data("calendar")["events"]] == ["FOMC policy decision"]
@@ -127,6 +136,162 @@ def test_market_reuses_validated_histories_until_slot_changes_and_retries_missin
     assert not current.warnings and current.indicators[0].value == 555
 
 
+def test_cold_summary_reads_only_the_compact_snapshot_and_matches_history(deployed):
+    clock, store, data = deployed
+    market = data["market"]
+    market["warnings"] = ["Note " + "x" * 8200]
+    market["indicators"][0]["history"] = [
+        {"date": (clock.now.date() - timedelta(days=i)).isoformat(), "value": 550 + i}
+        for i in reversed(range(70))
+    ]
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    day = cloud._slot(clock.now)
+    path = cloud._key("summary", day)
+    published = json.loads(gzip.decompress(store.files[path]))
+    assert "intraday_enabled" not in published
+    store.reads.clear()
+    # A worker that already has today's histories needs no second download.
+    warm = cloud.read_snapshot("summary")
+    warm.prior_highs.clear()
+    warm.partial_history.clear()
+    assert cloud.read_snapshot("summary").model_dump(mode="json") == published
+    assert store.reads == []
+    cloud._memory.clear()
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        response = client.get("/api/market/summary", headers={"Accept-Encoding": "gzip"})
+        assert response.headers["content-encoding"] == "gzip"
+        assert response.headers["cache-control"] == "private, no-store"
+        brief = response.json()
+        assert brief == {**published, "intraday_enabled": True}
+        assert brief["warnings"] == market["warnings"]
+        assert brief["partial_history"] == ["spy"]
+        assert brief["prior_highs"]["spy"] == market["indicators"][0]["history"][0]
+        assert len(brief["indicators"][0]["history"]) == 63
+        assert client.get("/api/market/summary").json() == brief
+        assert not cloud.read_snapshot("summary").intraday_enabled
+        assert store.reads == [path]
+        full = client.get("/api/market/history/spy")
+        assert full.headers["x-market-snapshot"] == brief["as_of"]
+        assert len(full.json()["history"]) == 70
+        assert store.reads == [path, cloud._key("spy", day)]
+
+
+def test_only_major_charts_get_private_files_and_spx_still_repairs_on_demand(deployed, monkeypatch, tmp_path):
+    clock, store, data = deployed
+    spy = data["market"]["indicators"][0]
+    data["market"]["indicators"].extend({**spy, "id": name} for name in ("qqq", "spx", "vix"))
+    data["market"]["warnings"] = ["Source note"]
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    day = cloud._slot(clock.now)
+    charts = [cloud._key(name, day) for name in ("spy", "qqq", "spx")]
+    assert {p for p in store.files if p.startswith(cloud._prefix("charts"))} == set(charts)
+    assert store.listings.count("charts") == 1
+    store.reads.clear()
+    assert cloud.read_snapshot("qqq").indicators[0] is cloud.read_snapshot("market").indicators[1]
+    assert store.reads == []
+    cloud._memory.clear()
+    service = MarketService(DiskCache(tmp_path))
+    bar = Candle(clock.now.date(), 550, 546, 552, 544)
+    monkeypatch.setattr(service, "_series", lambda *_: ([bar], None))
+    monkeypatch.setattr(hosted_api, "market_service", lambda: service)
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        for ticker in ("spy", "qqq", "spx"):
+            response = client.get(f"/api/market/history/{ticker}")
+            assert response.headers["x-market-snapshot"] == "2026-12-10T07:00:00Z"
+            assert response.json()["id"] == ticker
+            assert response.headers["cache-control"] == "private, no-store"
+            assert cloud.read_snapshot(ticker).warnings == ["Source note"]
+        assert response.json()["history"][0]["open"] == 546
+        assert cloud.read_snapshot("spx").indicators[0].history[0].open is None
+        assert store.reads == charts
+        assert client.get("/api/market/history/vix").status_code == 200
+        for unknown in ("unknown", "spx1", "SPY"):
+            assert client.get(f"/api/market/history/{unknown}").status_code == 404
+        assert store.reads == [*charts, cloud._key("market", day)]
+        assert set(cloud._memory) == {"spy", "qqq", "spx", "market"}
+        clock.now += timedelta(days=1)
+        fallback = client.get("/api/market/history/spy")
+        assert fallback.headers["x-market-snapshot"] == "2026-12-10T07:00:00Z"
+        assert cloud.read_snapshot("market").warnings[-1] == f"Showing the dashboard snapshot from {day}."
+
+
+@pytest.mark.parametrize("issue", ["missing", "corrupt", "slot", "ticker", "timestamp", "close"])
+def test_invalid_chart_falls_back_to_full_publication(deployed, issue):
+    clock, store, _ = deployed
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    day = cloud._slot(clock.now)
+    key = cloud._key("spy", day)
+    body = json.loads(gzip.decompress(store.files.pop(key)))
+    if issue == "corrupt":
+        store.put(key, b"invalid")
+    elif issue != "missing":
+        if issue == "slot":
+            body["slot"] = "2026-12-08"
+        elif issue == "timestamp":
+            body["as_of"] = "2026-12-10T06:59:00Z"
+        elif issue == "ticker":
+            body["indicators"][0]["id"] = "qqq"
+        else:
+            body["indicators"][0]["history"][0]["value"] = 10
+        store.put(key, gzip.compress(json.dumps(body).encode()))
+    cloud._memory.clear()
+    store.reads.clear()
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        brief = client.get("/api/market/summary").json()
+        for _ in range(2):
+            res = client.get("/api/market/history/spy")
+            assert res.headers["x-market-snapshot"] == brief["as_of"]
+            assert res.json() == brief["indicators"][0]
+    assert store.reads == [cloud._key("summary", day), key, cloud._key("market", day)]
+
+
+@pytest.mark.parametrize("failure", ["missing", "corrupt", "offline"])
+def test_summary_failure_uses_current_full_market_instead_of_older_summary(deployed, monkeypatch, failure):
+    clock, store, data = deployed
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    cloud._memory.clear()
+    assert cloud.read_snapshot("summary").indicators[0].value == 550
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    day = cloud._slot(clock.now)
+    data["market"]["indicators"][0]["value"] = 555
+    store.put(cloud._key("market", day), gzip.compress(json.dumps(data["market"]).encode()))
+    path = cloud._key("summary", day)
+    if failure == "corrupt":
+        store.put(path, gzip.compress(b"{}"))
+    elif failure == "offline":
+        get = store.get
+
+        def offline(key):
+            if key == path:
+                raise ConnectionError()
+            return get(key)
+
+        monkeypatch.setattr(store, "get", offline)
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        brief = client.get("/api/market/summary").json()
+        assert brief["indicators"][0]["value"] == 555 and not brief["warnings"]
+        clock.now += timedelta(days=1)
+        stale = client.get("/api/market/summary").json()
+        assert stale["warnings"] == [f"Showing the dashboard snapshot from {day}."]
+
+
+@pytest.mark.parametrize("failed", ["summary", "spy"])
+def test_failed_view_write_preserves_other_views_and_full_publication(deployed, monkeypatch, failed):
+    clock, store, _ = deployed
+    day = cloud._slot(clock.now)
+    put = store.put
+
+    def fail_view(path, body):
+        if path == cloud._key(failed, day):
+            raise ConnectionError()
+        put(path, body)
+
+    monkeypatch.setattr(store, "put", fail_view)
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    for section in ("market", "summary", "spy"):
+        assert (cloud._key(section, day) in store.files) == (section != failed)
+
+
 def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
     clock, store, data = deployed
     day = cloud._slot(clock.now)
@@ -153,7 +318,7 @@ def test_partial_results_keep_last_good_slots(deployed):
     data["earnings"]["warnings"] = ["Yahoo Finance could not verify report dates."]
     data["calendar"]["warnings"] = ["BLS calendar unavailable.", "Federal Reserve calendar is currently unavailable."]
     assert set(cloud.refresh_snapshots()["sections"].values()) == {"upstream_partial"}
-    assert len(store.files) == 3
+    assert len(store.files) == 5
     assert snapshot_data("market")["sectors"][0]["as_of"] == "2026-12-10"
     assert any("snapshot from" in message for message in snapshot_data("earnings")["warnings"])
     assert cloud.read_snapshot("puts") is None
@@ -442,8 +607,12 @@ def test_cold_storage_failure_falls_back_without_running_upstream_and_retention_
     for day in (7, 8, 9, 10, 11):
         clock.now = datetime(2026, 12, day, 23, tzinfo=UTC)
         data.update(payloads(clock.now))
+        spy = data["market"]["indicators"][0]
+        data["market"]["indicators"].extend({**spy, "id": name} for name in ("qqq", "spx"))
         assert cloud.refresh_snapshots()["status"] == "complete"
-    assert len(store.files) == 3 * len(cloud.MODELS)
+    assert store.listings.count("charts") == 5
+    assert [len(batch) for batch in store.deletes if batch[0].startswith(cloud._prefix("charts"))] == [3, 3]
+    assert all(len(store.list(section, 8)) == 3 for section in (*cloud.MODELS, "summary", *cloud.CHARTS))
     assert all(json.loads(gzip.decompress(body)) for body in store.files.values())
     cloud._memory.clear()
     monkeypatch.setattr(store, "get", lambda path: (_ for _ in ()).throw(ConnectionError()))

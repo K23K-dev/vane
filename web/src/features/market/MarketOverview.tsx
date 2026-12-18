@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
-import { changeLabel, level, type Sector } from "../../lib/market";
+import { changeLabel, level, type Indicator, type Sector } from "../../lib/market";
 import { openingIndicator } from "../../lib/historyStore";
 import { tradingViewChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
@@ -12,7 +12,7 @@ import MarketHistory, { Sparkline } from "../../charts/MarketHistory";
 import { debtAmount } from "../../charts/MarginDebt";
 import CryptoPanel from "./CryptoPanel";
 import { useCrypto } from "./useCrypto";
-import { intradaySeries, quoteTime, useIntraday, withSession, type Intraday } from "./useIntraday";
+import { intradaySeries, isVolatility, quoteTime, useIntraday, withSession, type Intraday } from "./useIntraday";
 import MarketPage, { type MarketPageProps } from "./MarketPage";
 
 const metrics = [
@@ -24,6 +24,17 @@ const metrics = [
 ] as const;
 
 const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as const;
+
+// Only the hosted feed can arrive before the summary. These labels let its
+// bars stand alone without supplying any daily closes or historical peaks.
+const sessionLabels: Indicator[] = metrics.flatMap(([id, name, symbol]) => {
+  if (id !== "spy" && id !== "qqq" && !isVolatility(id)) return [];
+  return [{
+    id, label: isVolatility(id) ? name : name + " · " + symbol, unit: isVolatility(id) ? "index" : "usd",
+    value: null, as_of: null, change: null, change_pct: null, history: [], note: null,
+    source: "Yahoo Finance", source_url: "https://finance.yahoo.com/",
+  }];
+});
 
 function SectorPerformance({ sectors = [], loading, feed }: {
   sectors?: Sector[]; loading: boolean; feed: ReturnType<typeof useIntraday>["feed"];
@@ -92,7 +103,12 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
   const [focus, setFocus] = useState<string>(openingIndicator);
   const bitcoin = useCrypto("btc", cryptoOpen, revision);
   const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, revision);
-  const {feed, warning} = useIntraday(!cryptoOpen && !status.saved && !!data?.intraday_enabled, revision);
+  // Hosted stock pages always have a feed. Start it alongside the summary,
+  // but never overlay new bars on an unverified, saved overview.
+  const enabled = !status.saved && !!data?.intraday_enabled;
+  const opening = import.meta.env.VITE_HOSTED_RESEARCH === "1" && (!data || (!!status.saved && !status.error));
+  const quotes = useIntraday(!cryptoOpen && (enabled || opening), revision);
+  const {feed, warning} = enabled || !data ? quotes : {};
   function selectMarket(id: string) {
     setFocus(id);
     // On narrow screens the selector sits below the chart.
@@ -108,7 +124,8 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
     const daily = new Map(data?.indicators.map(series => [series.id, series]));
     const indicators = new Map(daily);
     const sessions = new Map<string, Intraday>();
-    for (const [id, series] of daily) {
+    for (const series of data?.indicators ?? sessionLabels) {
+      const {id} = series;
       const session = intradaySeries(feed, series);
       if (session) {
         sessions.set(id, session);
@@ -116,9 +133,10 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
       }
     }
     function drawdown(id: string) {
-      const priorHigh = data?.prior_highs?.[id];
+      if (!data) return;
+      const priorHigh = data.prior_highs?.[id];
       // Older cached summaries contain only recent closes, with no earlier peak.
-      if (data?.partial_history?.includes(id) && !priorHigh) return;
+      if (data.partial_history?.includes(id) && !priorHigh) return;
       return drawdownSeries(indicators.get(id), priorHigh);
     }
     const spx = drawdown("spx")?.history.at(-1);
@@ -160,31 +178,32 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
           const series = indicators.get(id);
           const session = sessions.get(id);
           const bars = session?.candle && session.bars;
-          const detail = bars ? quoteTime(bars.at(-1)!.date)
-            : id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle;
+          const stamp = bars ? quoteTime(bars.at(-1)!.date)
+            : isVolatility(id) && series?.as_of ? formatDate(series.as_of, today) : undefined;
+          const detail = stamp ?? (id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle);
           const change = series?.unit === "usd" ? series.change_pct : series?.change;
           return <button key={id} className="market-metric" type="button" data-indicator={id}
             aria-label={"View " + label + " history"} aria-pressed={focus === id}
             data-trend={change ? (change > 0 ? "up" : "down") : undefined}
             onClick={() => selectMarket(id)}>
-            <span className="market-symbol"><b>{symbol}</b><span>{detail}</span></span>
-            <strong>{initial ? <span className="skeleton"/> : !series ? "—" : id === "margin_debt" ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
-            <span className="market-change">{initial ? <span className="skeleton"/> : series ? changeLabel(series) : "—"}</span>
+            <span className="market-symbol" data-timed={stamp ? true : undefined}><b>{symbol}</b><span>{detail}</span></span>
+            <strong>{initial && !series ? <span className="skeleton"/> : !series ? "—" : id === "margin_debt" ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
+            <span className="market-change">{initial && series?.change == null ? <span className="skeleton"/> : series ? changeLabel(series) : "—"}</span>
             {series && <Sparkline points={bars ?? series.history}/>}
           </button>;
         })}</div>
       </section>
-      {initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :
-        selected && data?.partial_history?.includes(sourceId) ?
-        <FullHistory key={focus} id={sourceId} snapshot={data.as_of} focus={focus} revision={revision}
-          preview={daily.get(sourceId)} comparison={daily.get("spy")} intraday={intraday}/> :
+      {selected && (!data || data.partial_history?.includes(sourceId)) ?
+        <FullHistory key={focus} id={sourceId} snapshot={data?.as_of} focus={focus} revision={revision}
+          preview={daily.get(sourceId) ?? indicators.get(sourceId)} comparison={daily.get("spy")} intraday={intraday}/> :
+        initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}
           spy={focus === "margin_debt" ? daily.get("spy") : undefined} intraday={intraday}/> :
         <section className="market-panel market-history market-wait" role="status">
           <h2>Indicator history</h2><p>Market history is unavailable.</p>
         </section>}
       <SectorPerformance sectors={data?.sectors} loading={initial} feed={feed}/>
-      <DipSignals spx={spx} vix={indicators.get("vix")} loading={initial}
+      <DipSignals spx={spx} vix={daily.get("vix")} loading={initial}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
     </div>}
   </MarketPage>;

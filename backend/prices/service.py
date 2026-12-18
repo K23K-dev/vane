@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import yfinance as yf
-
 from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.prices.base import ChartRange, PriceProvider
 from backend.prices.models import ChartResponse, SearchResponse, SecurityMatch
@@ -19,8 +17,10 @@ class ChartService:
     def search(self, query: str) -> SearchResponse:
         results: list[SecurityMatch] = []
         if query.strip():
+            from backend.yahoo_client import Search
+
             try:
-                search = yf.Search(
+                search = Search(
                     query.strip(), max_results=12, news_count=0, lists_count=0,
                     include_cb=False, recommended=0, timeout=8,
                 )

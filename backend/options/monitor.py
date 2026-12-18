@@ -6,10 +6,7 @@ import threading
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
-from typing import Generic, TypeVar
-
-import pandas as pd
-import yfinance as yf
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from backend.cache import DiskCache
 from backend.options import opcalc
@@ -35,6 +32,9 @@ from backend.options.chain import (
 )
 from backend.settings import is_hosted, option_quote_token
 
+if TYPE_CHECKING:
+    from backend.yahoo_client import Ticker
+
 RESPONSE_TIMEOUT = 15
 SAVED_CHAIN_SECONDS = 15 * 60
 _MAX_FETCHES = 4
@@ -49,7 +49,9 @@ def _feed_key(token: str) -> str:
 
 
 def _timestamp(value: object) -> datetime | None:
-    if isinstance(value, datetime) and not pd.isna(value) and value.tzinfo:
+    from pandas import isna
+
+    if isinstance(value, datetime) and not isna(value) and value.tzinfo:
         return value.astimezone(UTC)
     epoch = quote_number(value, positive=True)
     if epoch is not None:
@@ -143,7 +145,9 @@ def _implied_vol(spot: float, strike: float, days: float, premium: float, rate: 
     return round((low + high) / 2, 5)
 
 
-def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: yf.Ticker) -> None:
+def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: Ticker) -> None:
+    from backend.yahoo_client import Ticker
+
     if not snapshot.expiry or snapshot.dte is None or snapshot.dte > 90:
         return
     settle = regular_close(snapshot.expiry)
@@ -176,8 +180,8 @@ def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: yf.Ticker) -> None:
                                        auto_adjust=False, timeout=8, raise_errors=True)
     if distributions.empty:
         return
-    bills = yf.Ticker("^IRX").history(period="1mo", interval="1d", auto_adjust=False,
-                                     actions=False, timeout=8, raise_errors=True)
+    bills = Ticker("^IRX").history(period="1mo", interval="1d", auto_adjust=False,
+                                   actions=False, timeout=8, raise_errors=True)
     history_start = distributions.index.min().date()
     payments = [(stamp.date(), value) for stamp, value in distributions["Dividends"].items() if value > 0]
     rates = sorted((stamp.date(), value) for stamp, value in bills["Close"].items() if quote_number(value) is not None)
@@ -218,8 +222,10 @@ def load_yahoo_calls(requested: date | None, now: datetime, ticker: str = "QQQ")
 
 
 def _load_yahoo(model: type[SnapshotT], requested: date | None, now: datetime, ticker: str) -> SnapshotT:
+    from backend.yahoo_client import Ticker
+
     today = now.astimezone(EASTERN).date()
-    instrument = yf.Ticker(ticker)
+    instrument = Ticker(ticker)
     dates = sorted({date.fromisoformat(value) for value in instrument.options})
     dates = [day for day in dates if now < options_close(day, ticker)]
     if not dates:

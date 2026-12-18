@@ -27,13 +27,15 @@ Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional del
 
 Save `TIINGO_API_KEY=your_key` in the repository's private `.env` file, then refresh **Market → Stocks**. The server reads the key on demand. Keep the key out of browser code, version control and public deployments. The [Tiingo Starter plan](https://www.tiingo.com/pricing) is for personal use. Vane enables the feed only on the local machine.
 
-While Stocks is visible, Vane checks every five minutes. A single local server shares two ETF chart requests and one sector batch across tabs in each five-minute interval during trading. Successful final charts stay in memory until the next session. Server restarts, other programs and other running copies can consume additional requests.
+While Stocks is visible, Vane checks every five minutes. A single local server shares two ETF chart requests and one sector batch across tabs in each five-minute interval during trading. Two separate Yahoo Finance requests supply delayed VIX and VXN bars without using the Tiingo key. Successful final charts stay in memory until the next session. Server restarts, other programs and other running copies can consume additional requests.
 
 ## Hosted intraday prices
 
 Every visitor with access to the Vercel deployment automatically gets the five-minute feed. Protect the entire deployment, including API routes and alternate domains, before publishing. Vane itself has no login. [Yahoo Finance restricts redistribution](https://help.yahoo.com/kb/account/SLN2310.html).
 
-While **Market → Stocks** is visible, Vane checks Yahoo Finance for SPY and QQQ candles and a batch of sector quotes. The **1D** button and ET timestamps appear after the first completed bar. Each warm process shares one batch per five-minute interval. Intraday responses bypass browser and CDN caches. No Tiingo key, extra cron or database is required. If the feed fails, Vane warns about delays and uses the last available bars from this session or the daily close.
+While **Market → Stocks** is visible, the browser makes one request every five minutes. The server streams SPY, QQQ, VIX, VXN and sector quotes as each arrives. Concurrent visitors share the same Yahoo refresh. A failed chart can use the last available bars from the session or the dated daily close.
+
+Each Vercel worker checks memory first. Workers in the same region can reuse a validated batch through [Runtime Cache](https://vercel.com/docs/runtime-cache) for the current five-minute interval. A completed session can be reused until the next open. A missing, slow or invalid cache entry falls back to Yahoo. The cache never receives Tiingo data. Intraday responses bypass the browser and CDN caches.
 
 ## GitHub Actions
 
@@ -55,11 +57,13 @@ To rebuild the [historical price archive](research.md#backtest), run `uv run --l
 
 Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. The [weekday cron](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs during the 23:00 UTC hour and saves market, earnings and economic calendar snapshots. Options quotes load on demand. Successful public fund and rate requests can stay in the CDN cache for an hour.
 
-Vane keeps three snapshots per feed. If the latest copy fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
+Vane keeps three snapshots per feed. Each successful market publication also saves a small private overview for the same day. If that overview is missing or invalid, Vane builds it from the full snapshot. If the latest full snapshot fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
 
-Each warm server instance reuses the validated market snapshot until the next publication slot. The full response is available at `/api/market`. For older SPX snapshots with missing candles, the full market and SPX history routes fill only bars whose dates and closing values match. An unavailable upstream leaves the original closes usable. Daily chart responses keep the original `X-Market-Snapshot` timestamp. The CDN can cache the fixed VXO archive for seven days. Daily histories stay out of the shared cache.
+The same weekday job saves private SPY, QQQ and SPX histories separately. A cold worker only needs the requested chart. A warm worker can reuse the full snapshot, which also covers missing or damaged chart files. Daily charts retain the original `X-Market-Snapshot` timestamp. The full response is available at `/api/market`. Older SPX snapshots fill missing candles only when dates and closing values match. The CDN can cache the fixed VXO archive for seven days. Daily histories stay out of the shared cache.
 
-The browser keeps the opening preview in local storage and other eligible chart histories in IndexedDB. Blocked storage falls back to the network. Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
+Vercel serves `/` from the static `/index.html` and caches files with hashed names in `/assets/` for a year. The stock dashboard requests the summary and intraday prices together. On a first visit, completed five-minute bars can show the **1D** chart and quotes before the summary arrives. A saved overview waits for a fresh summary before showing new prices. Longer ranges and percentiles wait for the full history.
+
+The browser keeps the opening preview in local storage and other eligible chart histories in IndexedDB. Blocked storage falls back to the network. Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
 
 ## Private Docker deployment
 

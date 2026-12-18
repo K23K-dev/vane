@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchJson } from "./api";
-import { openingIndicator, readHistory, rememberHistory, reusableHistory, savedOpeningHistory, validSeries } from "./historyStore";
+import { openingIndicator, readHistory, rememberHistory, reusableHistory, savedOpeningHistory, validSeries, type HistoryEntry } from "./historyStore";
 import type { Indicator } from "./market";
 import { useTabCache } from "./tabCache";
 
@@ -30,18 +30,20 @@ async function loadHistory(id: string, snapshot: string, signal: AbortSignal,
 }
 
 // A preview has enough closes for sparklines, but never use it for chart percentiles.
-export function useHistory(id: string | undefined, snapshot: string, revision?: number, preview?: Indicator) {
+export function useHistory(id: string | undefined, snapshot: string | undefined, revision?: number, preview?: Indicator) {
   const { histories } = useTabCache();
-  const [loaded, setEntry] = useState(() => {
-    if (id === openingIndicator && !histories.has(id)) return savedOpeningHistory(snapshot);
-  });
+  const [loaded, setEntry] = useState<HistoryEntry>();
+  // The 1D chart can mount before we know which saved history is eligible.
+  const saved = useMemo(() => {
+    if (snapshot && id === openingIndicator && !histories.has(id)) return savedOpeningHistory(snapshot);
+  }, [id, snapshot, histories]);
   // A preset can enable an indicator that was off when this tab reopened.
-  const entry = !id ? undefined : histories.get(id) ?? (loaded?.series.id === id ? loaded : undefined);
+  const entry = !id || !snapshot ? undefined : histories.get(id) ?? (loaded?.series.id === id ? loaded : saved);
   const [failed, setFailed] = useState(false);
   const expectedDate = preview?.as_of, expectedValue = preview?.value;
   useEffect(() => {
     setFailed(false);
-    if (!id) return;
+    if (!id || !snapshot) return;
     if (entry?.snapshot === snapshot) {
       histories.set(id, entry);
       return;

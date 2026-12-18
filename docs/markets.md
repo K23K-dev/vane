@@ -11,7 +11,7 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | SPY and QQQ moving averages | The 50-day and 200-day exponential moving averages (EMAs) start with the mean of the first 50 or 200 trading closes. Each new close gets a weight of 2 ÷ (days + 1). Grouped candles show the daily EMA on the last session in the candle. Select either EMA to hide or show it on both ETF charts. |
 | SPY and QQQ drawdown | Percentage below each ETF’s all-time closing high (ATH) as of the selected day. The peak can predate the visible chart range. |
 | Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 must have a close on the same day. ETF prices come from Yahoo Finance. |
-| VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Percentiles show the share of earlier closes below the selected close over one year, five years and all available history. |
+| VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Changes are in index points. Percentiles compare the displayed reading with daily closes strictly before the selected day. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
 | Forward P/E | [History of Market (historyofmarket.com)](https://historyofmarket.com/sp500/forward-pe/) supplies two distinct series. The daily estimate blends two fiscal years of forecasts using ETF weights. Vane saves weekday estimates from August 2026 onward under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For earlier dates the chart reads 12-month consensus directly from the publisher for [display only](https://historyofmarket.com/license/). This history starts in 1990 and stays out of Vane’s API, snapshots and storage. |
 | Margin debt | [FINRA customer balances](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics) since January 1997. The growth gap subtracts SPY annual price growth from debt growth in percentage points. The percentile compares the last 120 annual readings. FINRA reports with a lag. |
@@ -21,7 +21,9 @@ The overview loads first. Charts load their full histories on demand. The browse
 
 If a Signals refresh fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Refresh** to try again.
 
-With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY and QQQ open on **1D**. Times show the end of each completed five-minute interval in New York. Prices can be delayed. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
+With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY, QQQ, VIX and VXN open on **1D** once bars are available. Times show the end of each completed five-minute interval during regular U.S. stock trading hours. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
+
+[Yahoo Finance delays Cboe indices by 15 minutes](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html). VIX and VXN can appear further behind while the next candle completes or the dashboard waits to refresh. If Cboe's daily history is missing the previous session, the point change uses the previous close supplied with that index's intraday bars. Dip signals still compare SPX and VIX closes from the same date.
 
 Longer ETF charts, EMAs and drawdowns include the latest provisional session until the daily close arrives. The **1D** change beside the current price compares it with the previous close, even on a monthly candle. Prior candles show their own open-to-close move. Signals, Cycles, backtests and saved daily histories stay on completed sessions.
 

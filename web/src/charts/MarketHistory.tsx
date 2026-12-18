@@ -9,7 +9,7 @@ import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlayS
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
 import { useForwardArchive } from "./useForwardArchive";
-import { barTime, type Intraday } from "../features/market/useIntraday";
+import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
 
@@ -72,12 +72,14 @@ export function Sparkline({ points, drawdown = false }: { points: Observation[];
 export function historicalRanks(history: Observation[], current: Observation, kind: "valuation" | "volatility") {
   const daily = kind === "volatility";
   const periods = daily ? [1, 5, null] : [10, 30, null];
-  const end = firstAtOrAfter(history, Date.parse(current.date));
+  // Intraday selections must exclude even the final close of their own day.
+  const date = current.date.slice(0, 10);
+  const end = firstAtOrAfter(history, Date.parse(date));
   // Extend the same count backwards as the window grows. Never include the selected day.
   let cursor = end;
   let below = 0;
   return periods.map(years => {
-    const cutoff = years ? monthsBefore(current.date, years * 12) : 0;
+    const cutoff = years ? monthsBefore(date, years * 12) : 0;
     const start = years ? firstAtOrAfter(history, cutoff) : 0;
     while (cursor > start) {
       cursor--;
@@ -101,7 +103,7 @@ function HistoricalPercentiles({ indicator, current }: { indicator: Indicator; c
   const ranks = useMemo(() => historicalRanks(history, current, kind), [history, current, kind]);
   const method = isCape
     ? "Share of earlier monthly Shiller P/E readings below the displayed value"
-    : "Share of " + id.toUpperCase() + " daily closes before the selected day that were strictly below its close.";
+    : "Share of earlier " + id.toUpperCase() + " daily closes below the displayed value.";
   return <div className="market-valuation" role="group"
     aria-label={isCape ? "Historical valuation percentiles" : "Historical volatility percentiles"}>
     <span className="market-valuation-title" title={method}>
@@ -152,9 +154,10 @@ type Props = {
   spy?: Indicator;
   notice?: string;
   intraday?: Intraday;
+  intradayOnly?: boolean;
 };
 
-export default function MarketHistory({ indicator, spy, notice, intraday: session }: Props) {
+export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly }: Props) {
   const isCape = indicator.id === "cape";
   const isForwardPE = indicator.id === "forward_pe";
   const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
@@ -166,12 +169,13 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const isCryptoSentiment = indicator.id === "crypto_fear_greed";
   const isSentiment = indicator.id === "fear_greed" || isCryptoSentiment;
   const isDrawdown = indicator.unit === "drawdown";
+  const volatility = isVolatility(indicator.id);
   const intraday = isDrawdown ? undefined : session;
   const overlays = useOverlaySettings(indicator.id);
   const { bitcoin: isBitcoin, cycle, logScale } = overlays;
   const [period, setPeriod] = useState<number | null | "1D">();
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
-  const day = intraday && (period === "1D" || period === undefined) ? intraday : undefined;
+  const day = intraday && (intradayOnly || period === "1D" || period === undefined) ? intraday : undefined;
   const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
     : isCape || isForwardPE ? null : isBitcoin ? 3 : 60;
   const [hover, setHover] = useState<number | null>(null);
@@ -245,9 +249,9 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
-  const change = day ? day.previous && current ? (current.value / day.previous - 1) * 100 : null
-    : liveDay ? indicator.change_pct
-    : debt ? debt.monthly : candle && !rolling ? (candle.value / candle.open - 1) * 100
+  const fromPrice = (base: number) => volatility ? current.value - base : (current.value / base - 1) * 100;
+  const change = day ? day.previous && current ? fromPrice(day.previous) : null
+    : debt ? debt.monthly : candle && !rolling && !liveDay ? fromPrice(candle.open)
     : indicator.unit === "usd" ? indicator.change_pct : indicator.change;
   const dates = useMemo(() => {
     if (chart) return chart.labels;
@@ -311,7 +315,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       </div>
       {(ranges.size > 0 || intraday) && <div className="market-range" role="group" aria-label="Chart period">
         {intraday && <button type="button" aria-pressed={!!day} onClick={() => {setPeriod("1D"); setHover(null);}}>1D</button>}
-        {[...ranges.keys(), null].map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
+        {!intradayOnly && [...ranges.keys(), null].map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
           onClick={() => { if (cycle) setCyclePeriod(n); else setPeriod(n); setHover(null); }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
       </div>}
     </div>
@@ -321,11 +325,13 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       {!isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
         <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
           {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
-          {debt ? signedPct(change) + " MoM" : candle ? signedPct(change) : changeLabel(indicator)}{rolling && " 24h"}{liveDay && " 1D"}
+          {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
+          {rolling && " 24h"}{liveDay && " 1D"}
         </span>}
       {(current || indicator.as_of) && <span>{day && current ? formatDate(day.day) + " · " + barTime(current.date)
         : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
         {sessionTime && " · " + sessionTime}
+        {volatility && (day || liveDay) && " · Delayed"}
         {isLatestBTC ? " · In progress (UTC)" : isBitcoin ? " UTC" : ""}</span>}
     </div>
     {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
@@ -355,7 +361,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
             <rect y={y(25)} width="1000" height={y(0) - y(25)} fill="var(--sale)" opacity=".065"/>
           </>}
           {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)} className="market-chart-grid"/>)}
-          <g className="chart-series" key={[months, !!chart, !!compare, cycle, logScale].join("-")}>
+          <g className="chart-series" key={[day ? "1D" : months, !!chart, !!compare, cycle, logScale].join("-")}>
             {chart ? <CandleMarks chart={chart} y={y}/> : <>
               {!isSentiment && !margin && !archivePath && <>
                 <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
@@ -395,7 +401,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     </>}
     {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC || !!sessionTime}/>}
     {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
-    {!isDrawdown && current && (isCape || indicator.id === "vix" || indicator.id === "vxn") &&
+    {!intradayOnly && !isDrawdown && current && (isCape || volatility) &&
       <HistoricalPercentiles indicator={indicator} current={current}/>}
     {(!isBitcoinSeries || externalChart) && <div className="market-history-foot">
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">

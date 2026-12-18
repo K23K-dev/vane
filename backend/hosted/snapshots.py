@@ -24,7 +24,7 @@ from backend.calendars.economic import (
     economic_calendar,
 )
 from backend.feed_http import calendar_client
-from backend.market.api import market_service
+from backend.market.api import MarketSummary, market_service, market_summary
 from backend.market.indicators import (
     FEAR_GREED,
     FORWARD_PE,
@@ -38,7 +38,17 @@ from backend.market.indicators import (
     supplement_spx,
 )
 
+
+class _Chart(MarketSnapshot):
+    # The publication day may differ from the last trading day.
+    slot: date
+
+
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
+# Fixed views of a single successful publication, never additional scheduled jobs.
+CHARTS = ("spy", "qqq", "spx")
+_MARKET_VIEWS = {"summary": MarketSummary, **dict.fromkeys(CHARTS, _Chart)}
+_READ_MODELS = {**MODELS, **_MARKET_VIEWS}
 PREFIX = "disclosed-dashboard"
 MAX_BYTES = 12 * 1024 * 1024
 REFRESH_SECONDS = 225
@@ -46,7 +56,7 @@ REFRESH_SECONDS = 225
 SnapshotBody = MarketSnapshot | EarningsCalendar | EconomicCalendar
 SavedSnapshot = tuple[date, SnapshotBody]
 _memory: dict[str, tuple[float, date, SavedSnapshot | None]] = {}
-_locks = {name: threading.Lock() for name in MODELS}
+_locks = {name: threading.Lock() for name in _READ_MODELS}
 _pool = ThreadPoolExecutor(max_workers=len(MODELS), thread_name_prefix="hosted-feed")
 _batch_lock = threading.Lock()
 _running: dict[str, Future] = {}
@@ -59,7 +69,9 @@ def _configured() -> bool:
 
 def _prefix(section: str) -> str:
     # Daily blobs are immutable. Market v3 predates SPX history.
-    version = "v4" if section == "market" else "v1"
+    if section in CHARTS:
+        return f"{_prefix('charts')}{section}/"
+    version = "v4" if section in {"market", "summary", "charts"} else "v1"
     return f"{PREFIX}/{version}/{section}/"
 
 
@@ -115,7 +127,7 @@ def _decode(section: str, raw: bytes) -> SnapshotBody:
         body = compressed.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("Oversized snapshot")
-    return MODELS[section].model_validate_json(body)
+    return _READ_MODELS[section].model_validate_json(body)
 
 
 def _read_valid(section: str, path: str) -> SnapshotBody | None:
@@ -130,7 +142,49 @@ def _read_valid(section: str, path: str) -> SnapshotBody | None:
         return None
 
 
+def _market_view(section: str, today: date, snapshot: MarketSnapshot) -> MarketSnapshot | None:
+    if section == "summary":
+        return market_summary(snapshot)
+    series = next((s for s in snapshot.indicators if s.id == section), None)
+    if not series or not series.history:
+        return None
+    return _Chart(slot=today, as_of=snapshot.as_of, indicators=[series], sectors=[], warnings=snapshot.warnings)
+
+
+def _valid_chart(section: str, today: date, data: SnapshotBody) -> bool:
+    if not isinstance(data, _Chart) or data.slot != today or len(data.indicators) != 1:
+        return False
+    series = data.indicators[0]
+    if series.id != section or not series.history:
+        return False
+    last = series.history[-1]
+    if last.date != series.as_of or last.value != series.value:
+        return False
+    # Compare against the overview if this worker already has it. A direct
+    # chart request should never have to download a second file to do so.
+    cached = _memory.get("summary")
+    if cached and cached[2] and cached[2][0] == today:
+        summary = cached[2][1]
+        return isinstance(summary, MarketSummary) and data.as_of == summary.as_of and any(
+            s.id == section and s.as_of == series.as_of and s.value == series.value for s in summary.indicators
+        )
+    return True
+
+
 def _load(section: str, today: date) -> SavedSnapshot | None:
+    if section in _MARKET_VIEWS:
+        # Older views must never be selected independently. Fall through to
+        # the full market loader for older publications and their warnings.
+        cached = _memory.get("market")
+        if cached and cached[1] == today:
+            retry_at, _, saved = cached
+            if saved and saved[0] == today and isinstance(saved[1], MarketSnapshot):
+                view = _market_view(section, today, saved[1])
+                return (today, view) if view is not None else None
+            if retry_at > time.monotonic():
+                return None
+        view = _read_valid(section, _key(section, today))
+        return (today, view) if view is not None else None
     # Most warm requests use memory; most cold requests need just one cheap
     # private GET. Only a missed publication needs the more expensive list API.
     tried = set()
@@ -154,7 +208,7 @@ def _load(section: str, today: date) -> SavedSnapshot | None:
 
 def read_snapshot(section: str) -> SnapshotBody | None:
     """Return a request-specific view of the validated feed, ready for FastAPI."""
-    if section not in MODELS or not _configured():
+    if section not in _READ_MODELS or not _configured():
         return None
     now = datetime.now(EASTERN)
     slot = _slot(now)
@@ -162,7 +216,8 @@ def read_snapshot(section: str) -> SnapshotBody | None:
         cached = _memory.get(section)
         # A completed daily market blob cannot change. Keep checking for a
         # missing publication when we've only found an older day (or nothing).
-        complete = section == "market" and cached and cached[2] and cached[2][0] == slot
+        immutable = section == "market" or section in _MARKET_VIEWS
+        complete = immutable and cached and cached[2] and cached[2][0] == slot
         if cached and cached[1] == slot and (complete or cached[0] > time.monotonic()):
             found = cached[2]
         else:
@@ -171,21 +226,26 @@ def read_snapshot(section: str) -> SnapshotBody | None:
             except Exception:
                 # Storage is optional. A warmed instance can still serve its last
                 # copy during an outage; a cold one can fall back to live providers.
-                found = cached[2] if cached else None
+                found = cached[2] if cached and section not in _MARKET_VIEWS else None
             _memory[section] = (time.monotonic() + (300 if found else 30), slot, found)
     if not found:
         return None
     saved, body = found
+    if section in CHARTS and not _valid_chart(section, slot, body):
+        return None
     warnings = body.warnings.copy()
     if saved < slot:
         warnings.append(f"Showing the dashboard snapshot from {saved.isoformat()}.")
     if isinstance(body, MarketSnapshot):
         # The histories are read-only. Copy the top-level lists so request
         # warnings and summary projections never alter the shared snapshot.
-        return body.model_copy(update={
+        update = {
             "indicators": body.indicators.copy(), "sectors": body.sectors.copy(),
             "warnings": warnings,
-        })
+        }
+        if isinstance(body, MarketSummary):
+            update.update(partial_history=body.partial_history.copy(), prior_highs=body.prior_highs.copy())
+        return body.model_copy(update=update)
     if isinstance(body, EarningsCalendar):
         if body.end_date < now.date():
             return None
@@ -336,6 +396,40 @@ def _earnings_usable(current: EarningsCalendar, previous: EarningsCalendar | Non
     )
 
 
+def _prune(section: str) -> None:
+    if section == "charts":
+        # One listing and at most one batched delete for all three charts.
+        paths = _blobs.list(section, 8 * len(CHARTS))
+        old = []
+        for ticker in CHARTS:
+            old.extend([path for path in paths if path.startswith(_prefix(ticker))][3:])
+    else:
+        old = _blobs.list(section, 8)[3:]
+    if old:
+        _blobs.delete(old)
+
+
+def _save_views(market: MarketSnapshot, today: date, deadline: float) -> None:
+    for section in _MARKET_VIEWS:
+        if time.monotonic() >= deadline:
+            return
+        try:
+            view = _market_view(section, today, market)
+            if view is None or (section in CHARTS and not _valid_chart(section, today, view)):
+                continue
+            body = view.model_dump_json().encode()
+            _blobs.put(_key(section, today), gzip.compress(body, compresslevel=5))
+        except Exception as exc:
+            log.warning("Could not save %s (%s)", section, type(exc).__name__)
+    for section in ("summary", "charts"):
+        if time.monotonic() >= deadline:
+            return
+        try:
+            _prune(section)
+        except Exception as exc:
+            log.warning("Could not prune %s (%s)", section, type(exc).__name__)
+
+
 def _capture(section: str, today: date, deadline: float) -> str:
     saved = _load(section, today)
     if saved and saved[0] == today:
@@ -368,9 +462,10 @@ def _capture(section: str, today: date, deadline: float) -> str:
         raise
     with _locks[section]:
         _memory[section] = (time.monotonic() + 300, today, (today, result))
-    old = _blobs.list(section, 8)[3:]
-    if old:
-        _blobs.delete(old)
+    _prune(section)
+    if section == "market" and time.monotonic() < deadline:
+        # Only the winner of the immutable full write may publish derived views.
+        _save_views(result, today, deadline)
     return "saved"
 
 

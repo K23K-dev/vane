@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchJson } from "../../lib/api";
+import { fetchStream } from "../../lib/api";
 import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
 import type { Indicator, Observation } from "../../lib/market";
 import { pollVisible } from "../../lib/refresh";
@@ -12,7 +12,8 @@ type Feed = {
   source?: "Yahoo Finance" | "Tiingo";
   session: string | null;
   previous_session?: string | null;
-  bars: {spy: Bar[]; qqq: Bar[]};
+  bars: Partial<Record<"spy" | "qqq" | "vix" | "vxn", Bar[]>>;
+  previous_closes?: Record<string, number>;
   sectors: Record<string, number>;
   sector_as_of: string | null;
   warning: string | null;
@@ -26,25 +27,40 @@ export type Intraday = {
   candle?: Bar;
 };
 
+export function isVolatility(id: string): id is "vix" | "vxn" {
+  return id === "vix" || id === "vxn";
+}
+
+function validBars(bars: Bar[], day: string) {
+  return Array.isArray(bars) && bars.every((bar, i) => bar && hasPrices(bar) &&
+    typeof bar.date === "string" && bar.date.startsWith(day + "T") && Number.isFinite(Date.parse(bar.date)) &&
+    (!i || Date.parse(bar.date) > Date.parse(bars[i - 1].date)));
+}
+
 export function intradaySeries(feed?: Feed, daily?: Indicator): Intraday | undefined {
-  if (!feed?.session || !daily || (daily.id !== "spy" && daily.id !== "qqq") ||
-      (daily.as_of && daily.as_of > feed.session)) return;
+  if (!feed?.session || !daily || (daily.as_of && daily.as_of > feed.session)) return;
+  const {id} = daily;
+  const volatility = isVolatility(id);
+  if (id !== "spy" && id !== "qqq" && !volatility) return;
+  const day = feed.session;
+  const rows = feed.bars[id];
+  if (!rows?.length) return;
   // Both feeds timestamp the start of each completed interval. Display the close.
-  const bars = feed.bars[daily.id].map(bar => ({
+  const bars = rows.map(bar => ({
     ...bar, date: new Date(Date.parse(bar.date) + 300_000).toISOString(),
   }));
-  if (!bars.length) return;
-  const day = feed.session;
   // An old daily snapshot must not turn a multi-session gain into a 1D move.
   const previous = daily.history.slice(-2).reverse().find(p => p.value > 0 && p.date < day &&
-    (!feed.previous_session || p.date === feed.previous_session));
+    (feed.previous_session ? p.date === feed.previous_session :
+      !volatility && Date.parse(day) - Date.parse(p.date) <= 7 * 86400000));
+  const fallback = feed.previous_closes?.[id];
   const candle = daily.as_of === day ? undefined : {
     date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
     low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
   };
   return {
-    day, bars, candle, source: feed.source ?? "Tiingo",
-    previous: previous && Date.parse(day) - Date.parse(previous.date) <= 7 * 86400000 ? previous.value : undefined,
+    day, bars, candle, source: volatility ? "Yahoo Finance" : feed.source ?? "Tiingo",
+    previous: previous?.value ?? (fallback && Number.isFinite(fallback) && fallback > 0 ? fallback : undefined),
   };
 }
 
@@ -65,12 +81,76 @@ export function quoteTime(stamp: string) {
   return stamp.startsWith(today) ? barTime(stamp) : formatDate(stamp, today) + " · " + barTime(stamp);
 }
 
-function validFeed(feed: Feed) {
-  const day = feed.session;
-  if (!day || !validDate(day)) return false;
-  return [feed.bars.spy, feed.bars.qqq].every(bars => Array.isArray(bars) && bars.every((bar, i) =>
-    hasPrices(bar) && bar.date.startsWith(day) && Number.isFinite(Date.parse(bar.date)) &&
-    (!i || Date.parse(bar.date) > Date.parse(bars[i - 1].date))));
+type Frame = Partial<Feed> & {done?: boolean};
+const incomplete = "Some intraday prices may be delayed or unavailable.";
+
+async function readFrames(response: Response, signal: AbortSignal, receive: (frame: Frame) => void) {
+  if (!response.headers?.get?.("content-type")?.includes("text/event-stream")) {
+    const feed = await response.json();
+    signal.throwIfAborted();
+    receive({...feed, done: true});
+    return;
+  }
+  const reader = response.body!.getReader();
+  const cancel = () => { void reader.cancel().catch(() => {}); };
+  signal.addEventListener("abort", cancel, {once: true});
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      const {value, done} = await reader.read();
+      signal.throwIfAborted();
+      if (done) throw new Error("Incomplete intraday stream");
+      // A network chunk can span several events or split one anywhere, even inside UTF-8.
+      const events = (pending + decoder.decode(value, {stream: true})).split(/\r?\n\r?\n/);
+      pending = events.pop()!;
+      for (const event of events) {
+        if (!event.startsWith("data:")) continue;
+        const frame: Frame = JSON.parse(event.slice(5));
+        receive(frame);
+        if (frame.done === true) return;
+      }
+    }
+  } finally {
+    signal.removeEventListener("abort", cancel);
+    cancel();
+  }
+}
+
+function validatedPrices(frame: Frame): Feed {
+  const day = frame.session;
+  if (frame.configured !== true || typeof day !== "string" || !validDate(day)
+    || (frame.source !== undefined && frame.source !== "Tiingo" && frame.source !== "Yahoo Finance")
+    || (frame.previous_session != null && (!validDate(frame.previous_session) || frame.previous_session >= day))) {
+    throw new Error("Invalid quote session");
+  }
+  const bars: Feed["bars"] = {};
+  const previous_closes: Record<string, number> = {};
+  let warning = typeof frame.warning === "string" ? frame.warning : null;
+  for (const id of ["spy", "qqq", "vix", "vxn"] as const) {
+    const rows = frame.bars?.[id];
+    if (rows === undefined) continue;
+    if (!validBars(rows, day)) {
+      warning ??= incomplete;
+      continue;
+    }
+    if (!rows.length) continue;
+    bars[id] = rows;
+    const previous = frame.previous_closes?.[id];
+    if (previous && Number.isFinite(previous) && previous > 0) previous_closes[id] = previous;
+  }
+  const stamp = frame.sector_as_of;
+  const sector_as_of = typeof stamp === "string" && stamp.startsWith(day + "T") && Number.isFinite(Date.parse(stamp))
+    && frame.sectors && Object.keys(frame.sectors).length && Object.values(frame.sectors).every(Number.isFinite) ? stamp : null;
+  return {configured: true, source: frame.source, session: day, previous_session: frame.previous_session,
+    bars, previous_closes, sectors: sector_as_of ? frame.sectors! : {}, sector_as_of, warning};
+}
+
+function merge(prior: Feed | undefined, next: Feed): Feed {
+  if (!prior || prior.session !== next.session || prior.source !== next.source) return next;
+  return {...next, bars: {...prior.bars, ...next.bars}, previous_closes: {...prior.previous_closes, ...next.previous_closes},
+    sectors: next.sector_as_of ? next.sectors : prior.sectors, sector_as_of: next.sector_as_of ?? prior.sector_as_of,
+    warning: next.warning ?? prior.warning};
 }
 
 // The intraday feed stays in the visible dashboard and never enters the daily cache.
@@ -82,14 +162,24 @@ export function useIntraday(enabled: boolean, revision?: number) {
       return;
     }
     return pollVisible(async signal => {
-      try {
-        const feed = await fetchJson<Feed>("/api/market/intraday", signal);
-        if (!signal.aborted) {
-          if (feed.configured && !validFeed(feed)) throw new Error("Invalid intraday prices.");
-          setSession(feed.configured ? {feed, warning: feed.warning} : {});
+      let received: Feed | undefined;
+      function receive(frame: Frame) {
+        if (frame.configured === false && frame.done === true) {
+          setSession({});
+          return;
         }
+        const feed = merge(received, validatedPrices(frame));
+        received = feed;
+        // Keep same-day siblings visible during refresh, then use only this response.
+        if (frame.done === true) setSession({feed, warning: feed.warning});
+        else setSession(previous => ({feed: merge(previous.feed, feed)}));
+      }
+      try {
+        await fetchStream("/api/market/intraday?stream=1", signal, (response, request) =>
+          readFrames(response, request, receive));
       } catch {
-        if (!signal.aborted) setSession({warning: "Intraday prices unavailable. Showing daily closes."});
+        if (!signal.aborted) setSession(received ? {feed: received, warning: incomplete}
+          : {warning: "Intraday prices unavailable. Showing daily closes."});
       }
     });
   }, [enabled, revision]);

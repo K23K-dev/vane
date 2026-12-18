@@ -1,10 +1,13 @@
+import asyncio
+import json
 from datetime import date
-from functools import lru_cache
+from functools import lru_cache, partial
 from itertools import islice
 from operator import attrgetter
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
@@ -51,13 +54,54 @@ def _feed(request: Request) -> TiingoFeed | YahooFeed | None:
     return None
 
 
-@router.get("/api/market/intraday", include_in_schema=False)
-def intraday(request: Request, response: Response) -> Intraday:
+async def _quote_events(read):
+    """Send each completed part once. Slow clients never hold the shared feed lock."""
+    loop = asyncio.get_running_loop()
+    events = asyncio.Queue()
+    common = {"configured", "source", "session", "previous_session"}
+
+    def publish(batch: Intraday, symbol: str):
+        if symbol == "sectors":
+            fields = common | {"sectors", "sector_as_of"}
+        else:
+            fields = {name: True for name in common}
+            fields.update(bars={symbol}, previous_closes={symbol})
+        frame = batch.model_dump_json(include=fields)
+        if not loop.is_closed():
+            loop.call_soon_threadsafe(events.put_nowait, frame)
+
+    async def refresh():
+        try:
+            return await asyncio.to_thread(read, publish=publish)
+        finally:
+            events.put_nowait(None)
+
+    task = asyncio.create_task(refresh())
+    try:
+        streamed = False
+        while (frame := await events.get()) is not None:
+            streamed = True
+            yield f"data: {frame}\n\n"
+        result = await task
+        # A cache hit has no incremental frames. Return the entire batch once.
+        final = result.model_dump(mode="json", include=common | {"warning"} if streamed else None)
+        final["done"] = True
+        yield "data: " + json.dumps(final, separators=(",", ":"), allow_nan=False) + "\n\n"
+    finally:
+        task.cancel()
+
+
+@router.get("/api/market/intraday", include_in_schema=False, response_model=Intraday)
+def intraday(request: Request, response: Response, stream: bool = False) -> Intraday | StreamingResponse:
     response.headers["Cache-Control"] = "private, no-store"
     feed = _feed(request)
     if feed is None:
         raise HTTPException(status_code=404)
-    return feed.read() if isinstance(feed, YahooFeed) else feed.read(tiingo_token())
+    read = feed.read if isinstance(feed, YahooFeed) else partial(feed.read, tiingo_token())
+    if stream:
+        return StreamingResponse(_quote_events(read), media_type="text/event-stream",
+                                 headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
+    return read()
 
 
 @router.get("/api/macro")
@@ -73,9 +117,8 @@ def market(snapshot: Snapshot) -> MarketSnapshot:
     return snapshot
 
 
-@router.get("/api/market/summary")
-def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
-    feed = _feed(request)
+def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
+    """Project the daily snapshot without any request-specific feed settings."""
     indicators = []
     partial = []
     prior_highs = {}
@@ -97,8 +140,15 @@ def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     return MarketSummary(
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
         warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs,
-        intraday_enabled=isinstance(feed, YahooFeed) or bool(feed and tiingo_token()),
     )
+
+
+@router.get("/api/market/summary")
+def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
+    brief = snapshot if isinstance(snapshot, MarketSummary) else market_summary(snapshot)
+    feed = _feed(request)
+    enabled = isinstance(feed, YahooFeed) or bool(feed and tiingo_token())
+    return brief.model_copy(update={"intraday_enabled": enabled})
 
 
 # Only Signals needs this fixed archive. Keep the live VIX series and its percentiles separate.

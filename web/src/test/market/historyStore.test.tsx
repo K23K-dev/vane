@@ -22,8 +22,21 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  localStorage.removeItem("vane.market-spy.v1");
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it("waits for a matching summary before using stored SPY history on a 1D visit", async () => {
+  const spy = {...series, id: "spy"};
+  await rememberHistory({snapshot, series: spy});
+  const load = vi.fn();
+  vi.stubGlobal("fetch", load);
+  const {result, rerender} = renderHook((stamp?: string) => useHistory("spy", stamp));
+  expect(result.current.entry).toBeUndefined();
+  rerender(snapshot);
+  expect(result.current.entry?.series).toEqual(spy);
+  expect(load).not.toHaveBeenCalled();
 });
 
 it("reuses the full daily history across app mounts until the summary changes", async () => {

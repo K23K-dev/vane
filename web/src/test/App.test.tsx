@@ -47,6 +47,7 @@ describe("Vane", () => {
     cleanup();
     localStorage.clear();
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.useRealTimers();
   });
 
@@ -249,6 +250,81 @@ describe("Vane", () => {
     vi.setSystemTime(Date.now() + 5 * 60_000);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
+  });
+
+  it("opens a fresh hosted chart before the summary and keeps it mounted as daily ranges arrive", async () => {
+    vi.stubEnv("VITE_HOSTED_RESEARCH", "1");
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-11T15:00:00Z"));
+    let finishSummary!: (value: Response) => void, finishHistory!: (value: Response) => void;
+    const summary = new Promise<Response>(resolve => { finishSummary = resolve; });
+    const history = new Promise<Response>(resolve => { finishHistory = resolve; });
+    const bar = {date: "2026-12-11T14:30:00Z", open: 100, high: 106, low: 99, value: 105};
+    const session = {configured: true, source: "Yahoo Finance", session: "2026-12-11", previous_session: "2026-12-10"};
+    let send!: (frame: object) => void;
+    const quotes = new ReadableStream({start(controller) {
+      send = frame => controller.enqueue(new TextEncoder().encode("data: " + JSON.stringify({...session, ...frame}) + "\n\n"));
+      send({previous_closes: {spy: 100}, bars: {spy: [bar]}});
+    }});
+    const load = vi.fn((url: string) => {
+      if (url === "/api/market/summary") return summary;
+      if (url === "/api/market/history/spy") return history;
+      return new Response(quotes, {headers: {"Content-Type": "text/event-stream; charset=utf-8"}});
+    });
+    vi.stubGlobal("fetch", load);
+    await act(async () => { render(<App/>); });
+    const chart = screen.getByRole("region", {name: "S&P 500 · SPY history"});
+    const plot = within(chart).getByRole("img");
+    expect(chart).toHaveTextContent("$105.00+5.00%");
+    expect(within(chart).queryByText("All")).toBeNull();
+    expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).not.toHaveTextContent("$105.00");
+    await act(async () => { send({bars: {qqq: [bar]}}); send({done: true, warning: null}); });
+    expect(within(chart).getByRole("img")).toBe(plot);
+    expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).toHaveTextContent("$105.00");
+    expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).not.toHaveTextContent("%");
+    expect(screen.getByRole("button", {name: /SPY drawdown/})).toBeDisabled();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
+    expect(localStorage.getItem("disclosed.market-summary.v1")).toBeNull();
+
+    const spy = {id: "spy", label: "S&P 500 · SPY", unit: "usd", as_of: "2026-12-10", value: 101,
+      history: [{date: "2026-12-10", value: 101}]};
+    await act(async () => { finishSummary(Response.json({as_of: "2026-12-10T23:00:00Z", partial_history: ["spy"],
+      indicators: [spy], sectors: [], warnings: [], intraday_enabled: true})); });
+    expect(load.mock.calls.at(-1)?.[0]).toBe("/api/market/history/spy");
+    expect(chart).toHaveTextContent("$105.00+3.96%");
+    expect(within(chart).getByRole("img")).toBe(plot);
+    await act(async () => { finishHistory(Response.json(spy)); });
+    expect(within(chart).getByRole("img")).toBe(plot);
+    expect(within(chart).getByText("1D")).toHaveAttribute("aria-pressed", "true");
+    expect(within(chart).getByText("All")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(localStorage.getItem("vane.market-spy.v1")).not.toContain("2026-12-11");
+  });
+
+  it("starts hosted prices alongside the summary, then uses the verified close without a second fetch", async () => {
+    vi.stubEnv("VITE_HOSTED_RESEARCH", "1");
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-11T15:00:00Z"));
+    const spy = {id: "spy", label: "SPY", unit: "usd", as_of: "2026-12-10", value: 100,
+      change: 0, change_pct: 0, history: [{date: "2026-12-10", value: 100}]};
+    const saved = {as_of: "2026-12-10T23:00:00Z", partial_history: [], indicators: [spy],
+      sectors: [], warnings: [], intraday_enabled: true};
+    localStorage.setItem("disclosed.market-summary.v1", JSON.stringify(saved));
+    let finish!: (value: Response) => void;
+    const summary = new Promise<Response>(resolve => { finish = resolve; });
+    const bar = {date: "2026-12-11T14:30:00Z", open: 100, high: 106, low: 99, value: 105};
+    const load = vi.fn((path: string) => path === "/api/market/summary" ? summary :
+      response({configured: true, session: "2026-12-11", bars: {spy: [bar], qqq: []}, sectors: {}}));
+    vi.stubGlobal("fetch", load);
+    await act(async () => { render(<App/>); });
+    expect(load.mock.calls.map(([path]) => path).sort()).toEqual(["/api/market/intraday?stream=1", "/api/market/summary"]);
+    const chart = screen.getByRole("region", {name: "SPY history"});
+    expect(chart).toHaveTextContent("$100.00");
+    expect(chart).not.toHaveTextContent("$105.00");
+    await act(async () => { finish(Response.json(saved)); });
+    expect(chart).toHaveTextContent("$105.00");
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   it("opens Market on SPY, reuses it for drawdowns and loads Shiller P/E only on selection", async () => {

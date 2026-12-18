@@ -15,10 +15,8 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from bs4 import BeautifulSoup, SoupStrainer
 from fastapi import APIRouter
 from pydantic import BaseModel, Field, ValidationError
-from yfinance.data import YfData
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
@@ -135,6 +133,8 @@ def _download(client: httpx.Client, start: date, end: date) -> tuple[list[Earnin
 
 
 def _quotes(symbols: list[str]) -> dict[str, dict]:
+    from backend.yahoo_client import YfData
+
     # The same quote endpoint and session transport used by yfinance's Ticker.info.
     try:
         data = YfData().get_raw_json("https://query1.finance.yahoo.com/v7/finance/quote",
@@ -222,6 +222,8 @@ def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[E
 
 def _constituents(client: httpx.Client, url: str, count: int) -> set[str] | None:
     """Unusable or incomplete tables mean unknown membership, never an empty index."""
+    from bs4 import BeautifulSoup, SoupStrainer
+
     try:
         response = client.get(url, headers={
             "User-Agent": f"{USER_AGENT} (https://github.com/K23K-dev/vane)",
@@ -252,6 +254,8 @@ def _expected_eps(event: EarningsEvent, deadline: float) -> float | None:
     remaining = deadline - monotonic()
     if remaining < 0.2:
         return None
+    from backend.yahoo_client import YfData
+
     try:
         data = YfData().get_raw_json(
             f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{event.symbol}",

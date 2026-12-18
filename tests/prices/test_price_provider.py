@@ -13,7 +13,7 @@ from backend.prices.yahoo import YahooPriceProvider
 
 def test_yahoo_download_uses_either_max_or_explicit_dates(monkeypatch) -> None:
     instrument = SimpleNamespace(history=lambda **kwargs: kwargs)
-    monkeypatch.setattr("backend.prices.yahoo.yf.Ticker", lambda _: instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda _: instrument)
 
     full = YahooPriceProvider._download("EXMP", "max")
     assert full["period"] == "max" and "start" not in full and "end" not in full

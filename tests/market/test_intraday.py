@@ -1,5 +1,10 @@
+import asyncio
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from threading import Event
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -7,9 +12,10 @@ from fastapi.testclient import TestClient
 
 from backend import settings
 from backend.hosted.api import create_hosted_app
+from backend.hosted.quotes import QuoteCache
 from backend.main import create_app
 from backend.market import intraday
-from backend.market.api import market_snapshot
+from backend.market.api import _quote_events, market_snapshot
 from backend.market.indicators import SECTORS, MarketSnapshot
 
 NOW = datetime(2026, 12, 16, 14, 42, tzinfo=UTC)
@@ -46,6 +52,9 @@ def upstream(monkeypatch):
               for symbol in SECTORS]
 
     def handle(req):
+        if req.url.host == "query1.finance.yahoo.com":
+            assert "authorization" not in req.headers
+            return httpx.Response(503)
         calls.append(req)
         assert req.headers["authorization"] == "Token private-test-key"
         assert req.url.host == "api.tiingo.com" and "private-test-key" not in str(req.url)
@@ -69,6 +78,9 @@ def test_credentials_load_on_demand_never_send_to_browser_or_follow_redirects(ap
 
     def redirect(req):
         calls.append(req)
+        if req.url.host == "query1.finance.yahoo.com":
+            assert "authorization" not in req.headers
+            return httpx.Response(302, headers={"Location": "https://example.org/"})
         assert req.headers["authorization"] == "Token private-test-key"
         if req.url.path.startswith("/iex/"):
             return httpx.Response(401, text="private-test-key")
@@ -83,9 +95,9 @@ def test_credentials_load_on_demand_never_send_to_browser_or_follow_redirects(ap
         assert summary.json()["intraday_enabled"]
         res = client.get(URL)
         assert res.headers["cache-control"] == "private, no-store"
-        assert res.json()["configured"] and res.json()["bars"] == {"spy": [], "qqq": []}
+        assert res.json()["configured"] and not any(res.json()["bars"].values())
         assert "private-test-key" not in summary.text + res.text + caplog.text
-        assert calls and all(req.url.host == "api.tiingo.com" for req in calls)
+        assert {req.url.host for req in calls} == {"api.tiingo.com", "query1.finance.yahoo.com"}
         config.clear()
         assert not client.get(URL).json()["configured"]
 
@@ -197,9 +209,10 @@ def yahoo(monkeypatch):
     timestamps = [opening - 300, opening, opening + 300, opening + 600, last]
     prices = {"open": [99]*5, "high": [102]*5, "low": [98]*5, "close": [99, 100, 101, 102, 102]}
     charts = {symbol: {
-        "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": "5m", "regularMarketTime": last},
+        "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": "5m",
+                 "regularMarketTime": last, "chartPreviousClose": 98.75},
         "timestamp": timestamps, "indicators": {"quote": [prices.copy()]},
-    } for symbol in ("SPY", "QQQ")}
+    } for symbol in ("SPY", "QQQ", "^VIX", "^VXN")}
     sectors = [{"symbol": symbol, "response": [{"meta": {
         "symbol": symbol, "currency": "USD", "regularMarketTime": last - 10,
         "regularMarketPrice": 98, "chartPreviousClose": 100,
@@ -226,20 +239,22 @@ def test_yahoo_batches_regular_session_only_and_expires_current_interval(yahoo):
     feed = intraday.YahooFeed()
     first = feed.read(NOW)
     assert first.source == "Yahoo Finance" and first.warning is None
+    assert first.previous_closes == {"spy": 98.75, "qqq": 98.75, "vix": 98.75, "vxn": 98.75}
+    assert set(first.bars) == {"spy", "qqq", "vix", "vxn"}
     assert first.previous_session.isoformat() == "2026-12-15"
     assert len(first.sectors) == len(SECTORS) and first.sectors["XLK"] == pytest.approx(-2)
     assert first.sector_as_of == NOW - timedelta(seconds=10)
     for bars in first.bars.values():
         assert [bar.value for bar in bars] == [100, 101]
         assert bars[-1].date == NOW.replace(minute=35)
-    assert feed.read(NOW.replace(minute=44)) is first and len(calls) == 3
+    assert feed.read(NOW.replace(minute=44)) is first and len(calls) == 5
 
     # After the next boundary the provider's clock must also advance before
     # the active bar counts. An older sector batch cannot be blended in.
     charts["SPY"]["meta"]["regularMarketTime"] = int(NOW.timestamp()) + 300
     sectors[0]["response"][0]["meta"]["regularMarketTime"] -= 600
     second = feed.read(NOW.replace(minute=47))
-    assert len(calls) == 6
+    assert len(calls) == 10
     assert [bar.value for bar in second.bars["spy"]] == [100, 101, 102]
     assert second.bars["qqq"] == first.bars["qqq"]
     assert second.warning and not second.sectors and second.sector_as_of is None
@@ -249,11 +264,14 @@ def test_yahoo_rejects_inconsistent_columns_and_unrelated_or_old_quotes(yahoo):
     calls, charts, sectors = yahoo
     charts["SPY"]["indicators"]["quote"][0]["open"] = [99]
     charts["QQQ"]["meta"]["symbol"] = "SPY"
+    charts["^VIX"]["meta"]["regularMarketTime"] -= 86400
+    charts["^VXN"]["meta"]["symbol"] = "^VIX"
     sectors.pop()
     feed = intraday.YahooFeed()
     failed = feed.read(NOW)
     assert failed.warning and not failed.sectors and not any(failed.bars.values())
-    assert feed.read(NOW) is failed and len(calls) == 3
+    assert not failed.previous_closes
+    assert feed.read(NOW) is failed and len(calls) == 5
     charts["QQQ"]["meta"]["symbol"] = "QQQ"
     assert not feed.read(NOW + timedelta(days=1)).bars["qqq"]
 
@@ -266,6 +284,57 @@ def test_yahoo_never_replaces_newer_bars_with_an_older_batch(yahoo):
     second = feed.read(NOW + timedelta(minutes=5))
     assert second.warning and second.bars["qqq"] == first.bars["qqq"]
     assert not feed.read(NOW + timedelta(days=1)).bars["qqq"]
+
+
+def test_volatility_uses_each_index_clock_and_never_invalidates_etfs(yahoo):
+    _, charts, _ = yahoo
+    # The partially formed 09:35 bar is still in the delayed response.
+    charts["^VIX"]["meta"]["regularMarketTime"] -= 240
+    charts["^VXN"]["meta"]["chartPreviousClose"] = -1
+    del charts["SPY"]["meta"]["chartPreviousClose"]
+    charts["QQQ"]["meta"]["chartPreviousClose"] = 0
+    feed = intraday.YahooFeed()
+    data = feed.read(NOW)
+    assert [bar.value for bar in data.bars["vix"]] == [100]
+    assert [bar.value for bar in data.bars["vxn"]] == [100, 101]
+    assert data.previous_closes == {"vix": 98.75}
+    assert data.warning is None and len(data.sectors) == 11
+    charts["^VIX"].clear()
+    later = feed.read(NOW + timedelta(minutes=5))
+    assert later.bars["vix"] == data.bars["vix"] and later.previous_closes == data.previous_closes
+    tomorrow = feed.read(NOW + timedelta(days=1))
+    assert not tomorrow.bars["vix"] and not tomorrow.previous_closes
+
+
+def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
+    calls, charts, _ = yahoo
+    close = NOW.replace(hour=21, minute=0)
+    final = int(close.timestamp())
+    for symbol, chart in charts.items():
+        last = final - 900 if symbol.startswith("^") else final
+        chart["meta"]["regularMarketTime"] = last
+        chart["timestamp"] = list(range(last - 1200, last + 1, 300))
+    feed = intraday.YahooFeed()
+    first = feed.read(close)
+    assert first.bars["spy"][-1].date == close - intraday.INTERVAL
+    assert first.bars["vix"][-1].date == close - timedelta(minutes=20)
+    assert len(calls) == 4 and not first.warning
+    for symbol in ("^VIX", "^VXN"):
+        charts[symbol]["meta"]["regularMarketTime"] = final
+        charts[symbol]["timestamp"] = charts["SPY"]["timestamp"]
+    second = feed.read(close + timedelta(minutes=15))
+    assert all(bars[-1].date == close - intraday.INTERVAL for bars in second.bars.values())
+    assert feed.read(close + timedelta(hours=1)) == second
+    assert len(calls) == 6
+
+
+def test_tiingo_still_uses_keyless_yahoo_for_volatility(yahoo, monkeypatch):
+    calls, _, _ = yahoo
+    monkeypatch.setattr(intraday, "_get", lambda *_args, **_kwargs: [])
+    data = intraday.TiingoFeed().read("private-test-key", NOW)
+    assert data.source == "Tiingo" and not data.bars["spy"]
+    assert len(calls) == 2 and all(data.bars[t] for t in ("vix", "vxn"))
+    assert all("private-test-key" not in str(req.url) for req in calls)
 
 
 def test_hosted_dashboard_shares_keyless_feed_without_touching_daily_snapshot(api, monkeypatch, yahoo):
@@ -287,10 +356,141 @@ def test_hosted_dashboard_shares_keyless_feed_without_touching_daily_snapshot(ap
         assert summary["intraday_enabled"] and not calls
         res = visitor.get(URL)
         assert res.status_code == 200 and res.json()["source"] == "Yahoo Finance"
-        assert res.json()["bars"]["spy"][-1]["value"] == 101 and len(calls) == 3
+        assert all(res.json()["bars"][ticker][-1]["value"] == 101 for ticker in ("spy", "qqq", "vix", "vxn"))
+        assert len(calls) == 5
         assert res.headers["cache-control"] == "private, no-store"
         assert res.headers["vercel-cdn-cache-control"] == "no-store"
         assert "never-use-on-hosted" not in res.text
         assert visitor.get("/api/market/summary").json() == summary
     with TestClient(hosted, **LOCAL) as other:
-        assert other.get(URL).json() == res.json() and len(calls) == 3
+        assert other.get(URL).json() == res.json() and len(calls) == 5
+
+
+def test_stream_delivers_each_chart_without_waiting_for_slow_siblings(monkeypatch, yahoo):
+    calls, _, _ = yahoo
+    slow = Event()
+    original = intraday._yahoo_bars
+
+    def blocked(ticker, *args):
+        if ticker != "spy":
+            assert slow.wait(4)
+        return original(ticker, *args)
+
+    def sectors(*_):
+        assert slow.wait(4)
+        return {}, None
+
+    monkeypatch.setattr(intraday, "_yahoo_bars", blocked)
+    monkeypatch.setattr(intraday, "_yahoo_sectors", sectors)
+    feed = intraday.YahooFeed()
+
+    async def visit():
+        read = partial(feed.read, now=NOW)
+        stream = _quote_events(read)
+        visitor = _quote_events(read)
+        try:
+            first = json.loads((await asyncio.wait_for(anext(stream), 2)).removeprefix("data: "))
+            assert list(first["bars"]) == ["spy"] and not first.get("done")
+            assert first["previous_closes"] == {"spy": 98.75}
+            # The second visitor arrives while all other symbols are still pending.
+            joined = await asyncio.wait_for(anext(visitor), 2)
+            assert json.loads(joined.removeprefix("data: ")) == first
+            assert len(calls) == 1
+        finally:
+            slow.set()
+        rest = [json.loads(frame.removeprefix("data: ")) async for frame in stream]
+        assert [json.loads(frame.removeprefix("data: ")) async for frame in visitor] == rest
+        assert {key for frame in rest[:-1] for key in frame["bars"]} == {"vix", "vxn", "qqq"}
+        assert rest[-1]["done"] and "sector" in rest[-1]["warning"].lower() and "bars" not in rest[-1]
+        cached = [json.loads(frame.removeprefix("data: ")) async for frame in _quote_events(read)]
+        assert cached == [{**feed.read(NOW).model_dump(mode="json"), "done": True}]
+        assert len(calls) == 4
+
+    asyncio.run(visit())
+
+
+def test_stream_keeps_local_key_private_and_does_not_buffer_with_gzip(api, upstream, monkeypatch):
+    app, config = api
+    config["TIINGO_API_KEY"] = "private-test-key"
+    reader = app.state.intraday.read
+    monkeypatch.setattr(app.state.intraday, "read", partial(reader, now=NOW))
+    with TestClient(app, **LOCAL) as client:
+        reply = client.get(URL + "?stream=1", headers={"accept-encoding": "gzip"})
+        assert reply.headers["content-type"].startswith("text/event-stream")
+        assert reply.headers["cache-control"] == "private, no-store"
+        assert "content-encoding" not in reply.headers and "private-test-key" not in reply.text
+        frames = [json.loads(line.removeprefix("data: ")) for line in reply.text.splitlines() if line]
+        assert len(frames) == 4 and frames[-1]["done"] and frames[-1]["warning"] is None
+        assert all(f["source"] == "Tiingo" and f["session"] == "2026-12-16" for f in frames)
+        assert len(next(f["sectors"] for f in frames if "sectors" in f)) == 11
+        assert client.get(URL + "?stream=1", headers={"sec-fetch-site": "cross-site"}).status_code == 404
+        assert len(upstream[0]) == 3
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    runtime = Mock()
+    runtime.get.return_value = None
+    monkeypatch.setattr("backend.hosted.quotes._runtime", lambda: runtime)
+    return runtime
+
+
+def test_runtime_cache_shared_between_workers_only_for_a_single_interval(api, yahoo, shared, monkeypatch):
+    calls, _, _ = yahoo
+    monkeypatch.setenv("VERCEL", "1")
+    first = create_hosted_app(api[0]).state.intraday
+    data = first.read(NOW)
+    assert len(calls) == 5
+    key, body, options = shared.set.call_args.args
+    assert options["ttl"] == 300 and json.loads(body) == data.model_dump(mode="json")
+    shared.get.return_value = body
+    assert first.read(NOW) is data and shared.get.call_count == 1
+    other = create_hosted_app(api[0]).state.intraday
+    assert other.read(NOW + timedelta(seconds=45)) == data
+    assert shared.get.call_count == 2 and shared.get.call_args.args == (key,)
+    assert shared.set.call_count == 1 and len(calls) == 5
+    # Even a cache incorrectly returning the previous slot must not freeze prices.
+    assert other.read(NOW + intraday.INTERVAL).warning
+    assert shared.get.call_args.args != (key,) and len(calls) == 10
+    assert shared.set.call_count == 1
+
+
+def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, shared):
+    calls, charts, _ = yahoo
+    close = NOW.replace(hour=21, minute=0)
+    for chart in charts.values():
+        end = int(close.timestamp())
+        chart["meta"]["regularMarketTime"] = end
+        chart["timestamp"] = list(range(end - 1200, end + 1, 300))
+    first = intraday.YahooFeed(QuoteCache()).read(close)
+    key, body, options = shared.set.call_args.args
+    assert options["ttl"] >= 86400
+    shared.get.return_value = body
+    other = intraday.YahooFeed(QuoteCache())
+    assert other.read(close + timedelta(hours=14)) == first and len(calls) == 4
+    assert shared.get.call_args.args == (key,)
+    assert other.read(close + timedelta(hours=15)) == first and shared.get.call_count == 2
+    tomorrow = other.read(NOW + timedelta(days=1))
+    assert tomorrow.session > first.session and not tomorrow.bars["spy"] and len(calls) == 9
+
+
+def test_invalid_or_unavailable_runtime_cache_falls_back_to_quotes(yahoo, shared):
+    calls, _, _ = yahoo
+    data = intraday.YahooFeed().read(NOW)
+    bad = data.model_dump(mode="json")
+    bad["bars"]["spy"][0]["low"] = 999
+    shared.get.side_effect = [ConnectionError(), "truncated", json.dumps(bad)]
+    shared.set.side_effect = ConnectionError()
+    for _ in range(3):
+        assert intraday.YahooFeed(QuoteCache()).read(NOW) == data
+    assert len(calls) == 20 and shared.set.call_count == 3
+
+
+def test_pending_cache_lookup_cannot_hold_up_the_feed(yahoo, shared):
+    release = Event()
+    shared.get.side_effect = lambda _: release.wait(4)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        try:
+            assert pool.submit(intraday.YahooFeed(QuoteCache()).read, NOW).result(timeout=2).bars["spy"]
+        finally:
+            release.set()

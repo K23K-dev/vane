@@ -86,7 +86,7 @@ def test_quoted_yahoo_ivs_skip_trade_history_and_solver(monkeypatch):
     instrument = SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain, history=Mock())
     ticker = Mock(return_value=instrument)
     solve = Mock()
-    monkeypatch.setattr(put_monitor.yf, "Ticker", ticker)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", ticker)
     monkeypatch.setattr(put_monitor, "_implied_vol", solve)
     result = put_monitor.load_yahoo_puts(None, now)
     ticker.assert_called_once_with("QQQ")
@@ -105,7 +105,7 @@ def test_history_failure_keeps_quotes_and_trades_separate(monkeypatch):
     )
     instrument = SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain,
                                  history=Mock(side_effect=TimeoutError))
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda ticker: instrument)
     snapshot = put_monitor.load_yahoo_puts(None, now)
     instrument.history.assert_called_once()
     quoted, historical = snapshot.puts
@@ -135,7 +135,7 @@ def test_trade_iv_only_fills_missing_ivs_using_exact_minute_and_pretrade_bill_ra
     distributions = pd.DataFrame({"Dividends": [8.0, 0.6, 4.0]},
                                  index=pd.to_datetime(["2024-12-01", "2026-09-01", "2026-12-10"]))
     instrument = SimpleNamespace(history=lambda **kwargs: minutes if kwargs["interval"] == "1m" else distributions)
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda symbol: SimpleNamespace(history=lambda **kwargs: bills))
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda symbol: SimpleNamespace(history=lambda **kwargs: bills))
     solve = Mock(wraps=put_monitor._implied_vol)
     monkeypatch.setattr(put_monitor, "_implied_vol", solve)
     put_monitor._estimate_trade_ivs(snapshot, instrument)
@@ -158,7 +158,7 @@ def test_missing_pretrade_minute_skips_dividend_and_bill_requests(monkeypatch):
     minutes = pd.DataFrame({"Close": [110.0]}, index=pd.to_datetime(["2026-12-09T15:00:00Z"]))
     instrument = SimpleNamespace(history=Mock(return_value=minutes))
     ticker = Mock()
-    monkeypatch.setattr(put_monitor.yf, "Ticker", ticker)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", ticker)
     put_monitor._estimate_trade_ivs(snapshot, instrument)
     instrument.history.assert_called_once()
     assert instrument.history.call_args.kwargs["interval"] == "1m"
@@ -172,7 +172,7 @@ def test_expiry_selection_and_distinct_timestamps(monkeypatch):
                             underlying={"regularMarketPrice": 100, "regularMarketTime": 1796850001,
                                         "symbol": "QQQ", "currency": "USD"})
     instrument = SimpleNamespace(options=dates, option_chain=lambda day: chain)
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda ticker: instrument)
     now = datetime(2026, 12, 10, 22, tzinfo=UTC)
     snapshot = put_monitor.load_yahoo_puts(None, now)
     assert snapshot.expiry == date(2027, 1, 8) and snapshot.dte == 29
@@ -206,7 +206,7 @@ def test_yahoo_checks_underlying_and_standard_put_symbols(monkeypatch, ticker, r
     def instrument(requested):
         assert requested == ticker
         return SimpleNamespace(options=["2026-12-10", "2027-01-08"], option_chain=lambda day: chain)
-    monkeypatch.setattr(put_monitor.yf, "Ticker", instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", instrument)
     result = put_monitor.load_yahoo_puts(None, now, ticker)
     assert result.ticker == ticker and result.asset_type == asset_type and result.spot == 100
     assert [row.symbol for row in result.puts] == [symbol]
@@ -237,7 +237,7 @@ def test_yahoo_calls_filter_contracts_and_preserve_only_provider_iv(monkeypatch)
     def instrument(ticker):
         assert ticker == "BRK-B"
         return SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain)
-    monkeypatch.setattr(put_monitor.yf, "Ticker", instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", instrument)
     monkeypatch.setattr(put_monitor, "_estimate_trade_ivs", lambda *args: pytest.fail("Put model used for calls"))
     result = put_monitor.load_yahoo_calls(None, now, "BRK-B")
     assert result.spot == 100 and result.spot_as_of == now and result.dte == 29
@@ -283,14 +283,14 @@ def test_yahoo_rejects_mismatched_or_unsupported_underlying(monkeypatch, changes
         puts=pd.DataFrame([_record(contractSymbol="AAPL270108P00095000")]),
     )
     instrument = SimpleNamespace(options=["2027-01-08"], option_chain=lambda day: chain)
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: instrument)
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda ticker: instrument)
     result = put_monitor.load_yahoo_puts(None, datetime(2026, 12, 10, tzinfo=UTC), "AAPL")
     assert not result.puts and result.spot is None and result.asset_type is None
     assert result.ticker == "AAPL" and "AAPL" in result.warnings[0]
 
 
 def test_no_listed_options_explains_unsupported_symbol(tmp_path, monkeypatch):
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: SimpleNamespace(options=[]))
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda ticker: SimpleNamespace(options=[]))
     result = PutMonitor(DiskCache(tmp_path), "zzzzz").snapshot()
     assert result.ticker == "ZZZZZ" and not result.puts and not result.quote_setup_required
     assert "no upcoming options for ZZZZZ" in result.quote_issue
@@ -352,7 +352,7 @@ def test_outage_cannot_restore_legacy_local_quotes(tmp_path, monkeypatch):
     for key in ("quoted:yahoo:default", f"quoted:yahoo:{expiry}"):
         monitor.cache.put_json(monitor.quote_namespace, key, legacy.model_dump(mode="json"))
         assert monitor._cached(key, 60) is None
-    monkeypatch.setattr(put_monitor.yf, "Ticker", lambda ticker: SimpleNamespace(options=[]))
+    monkeypatch.setattr("backend.yahoo_client.Ticker", lambda ticker: SimpleNamespace(options=[]))
     for requested in (None, expiry):
         result = monitor.snapshot(requested)
         assert not result.puts and not result.quote_cached

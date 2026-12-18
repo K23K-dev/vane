@@ -18,7 +18,8 @@ from backend.calendars.backup import supplement_bls
 from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import EconomicCalendar, economic_calendar
 from backend.hosted import snapshots
-from backend.market.api import market_service, market_snapshot, router as market_router
+from backend.hosted.quotes import QuoteCache
+from backend.market.api import MarketSummary, market_service, market_snapshot, router as market_router
 from backend.market.indicators import MarketSnapshot
 from backend.market.intraday import YahooFeed
 from backend.settings import Settings
@@ -32,8 +33,8 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
 
     app = FastAPI(lifespan=lifespan, openapi_url=None, docs_url=None, redoc_url=None,
                   exception_handlers=dashboard.exception_handlers)
-    # The full market response now includes a century of daily index levels.
-    app.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
+    # Compress the overview as well as the much larger daily histories.
+    app.add_middleware(GZipMiddleware, minimum_size=8 * 1024, compresslevel=4)
 
     @app.middleware("http")
     async def response_policy(request: Request, call_next):
@@ -82,16 +83,23 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
     def hosted_market(request: Request) -> MarketSnapshot:
-        saved = snapshots.read_snapshot("market")
+        if request.url.path.endswith("/api/market/summary"):
+            brief = snapshots.read_snapshot("summary")
+            if isinstance(brief, MarketSummary):
+                return brief
+        ticker = request.path_params.get("indicator_id")
+        saved = snapshots.read_snapshot(ticker) if ticker in snapshots.CHARTS else None
+        if saved is None:
+            saved = snapshots.read_snapshot("market")
         if not isinstance(saved, MarketSnapshot):
             return market_service().snapshot()
         # Keep the summary and unrelated charts independent of Yahoo.
-        if request.path_params.get("indicator_id") == "spx" or request.url.path.endswith("/api/market"):
+        if ticker == "spx" or request.url.path.endswith("/api/market"):
             indicators = [market_service().restore_spx(s) if s.id == "spx" else s for s in saved.indicators]
             return saved.model_copy(update={"indicators": indicators})
         return saved
 
-    app.state.intraday = YahooFeed()
+    app.state.intraday = YahooFeed(QuoteCache() if os.getenv("VERCEL") == "1" else None)
     app.dependency_overrides[market_snapshot] = hosted_market
     app.include_router(market_router)
     app.include_router(public_backtest_router(DiskCache(Settings.from_env().cache_dir)))
