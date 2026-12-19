@@ -16,7 +16,7 @@ type SavedChain = { data: OptionChain & { expiry: string }; received: number; is
 export type CryptoPreview = { series: Indicator; high_all: number | null };
 
 class TabCache {
-  technicals?: { chart: DailyChart; session: string };
+  technicals?: DailyChart;
   macro?: { data: MacroSnapshot; received: number };
   study?: StudySetup;
   backtest?: BacktestSession;

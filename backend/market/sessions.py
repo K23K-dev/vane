@@ -1,0 +1,68 @@
+"""Regular US equity trading sessions. All boundaries are Eastern times."""
+
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from dateutil.easter import easter
+
+EASTERN = ZoneInfo("America/New_York")
+DAY = timedelta(days=1)
+
+
+def regular_close(day: date) -> datetime:
+    """Regular close on a trading day, including recurring short sessions."""
+    short = (day.month, day.day) in {(7, 3), (12, 24)} or (
+        day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
+    )
+    return datetime.combine(day, time(13 if short else 16), EASTERN)
+
+
+def trading_day(day: date) -> bool:
+    # Recurring NYSE closures. A Saturday New Year's Day is not observed on Friday.
+    # https://www.nyse.com/markets/hours-calendars
+    weekday = day.weekday()
+    if weekday >= 5:
+        return False
+    if weekday == 0 and (
+        (day.month in (1, 2) and 15 <= day.day <= 21)
+        or (day.month == 5 and day.day >= 25) or (day.month == 9 and day.day <= 7)
+    ):
+        return False
+    if day.month == 11 and weekday == 3 and 22 <= day.day <= 28:
+        return False
+    if day == easter(day.year) - 2 * DAY or day == date(2025, 1, 9):
+        return False
+    for month, number in ((1, 1), (6, 19), (7, 4), (12, 25)):
+        holiday = date(day.year, month, number)
+        if holiday.weekday() == 5 and month != 1:
+            holiday -= DAY
+        elif holiday.weekday() == 6:
+            holiday += DAY
+        if day == holiday:
+            return False
+    return True
+
+
+def session(now: datetime) -> tuple[datetime, datetime]:
+    local = now.astimezone(EASTERN)
+    day = local.date() if local.time() >= time(9, 30) else local.date() - DAY
+    while not trading_day(day):
+        day -= DAY
+    return datetime.combine(day, time(9, 30), EASTERN), regular_close(day)
+
+
+def latest_close(now: datetime) -> datetime:
+    """The most recent regular close at or before now."""
+    opening, closing = session(now)
+    return closing if closing <= now else session(opening - DAY)[1]
+
+
+def next_close(now: datetime) -> datetime:
+    """The first regular close strictly after now."""
+    local = now.astimezone(EASTERN)
+    day = local.date()
+    if regular_close(day) <= local:
+        day += DAY
+    while not trading_day(day):
+        day += DAY
+    return regular_close(day)

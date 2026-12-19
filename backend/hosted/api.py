@@ -17,7 +17,7 @@ from backend.cache import DiskCache
 from backend.calendars.backup import supplement_bls
 from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import EconomicCalendar, economic_calendar
-from backend.hosted import snapshots
+from backend.hosted import crypto, snapshots
 from backend.hosted.quotes import QuoteCache
 from backend.market.api import MarketSummary, market_service, market_snapshot, router as market_router
 from backend.market.indicators import MarketSnapshot
@@ -48,13 +48,10 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
             # current summary, especially across a daily publication.
             response.headers["Cache-Control"] = "public, max-age=86400"
             response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=604800"
-        elif cacheable and request.url.path == "/api/macro":
+        elif cacheable and (request.url.path == "/api/macro" or request.url.path.startswith("/api/backtest/")):
+            # Only public macro releases, fixed-list fund histories and Treasury rates.
             response.headers["Cache-Control"] = "public, max-age=300"
-            response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=300"
-        elif cacheable and request.url.path.startswith("/api/backtest/"):
-            # Only public, fixed-list fund histories and Treasury rates reach this router.
-            response.headers["Cache-Control"] = "public, max-age=300"
-            response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=3600, stale-while-revalidate=86400"
+            response.headers["Vercel-CDN-Cache-Control"] = "public, s-maxage=900, stale-while-revalidate=60"
         else:
             response.headers["Cache-Control"] = "private, no-store"
             response.headers["Vercel-CDN-Cache-Control"] = "no-store"
@@ -70,6 +67,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         }.get(view, "/")
         return RedirectResponse(target, status_code=303)
 
+    @app.get("/api/cron/settle", include_in_schema=False)
     @app.get("/api/cron/refresh", include_in_schema=False)
     def cron_refresh(request: Request) -> JSONResponse:
         secret = os.environ.get("CRON_SECRET")
@@ -78,7 +76,10 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
             return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
-        result = snapshots.refresh_snapshots()
+        if request.url.path.endswith("/settle"):
+            result = snapshots.refresh_snapshots(settle=True)
+        else:
+            result = snapshots.refresh_snapshots()
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
@@ -86,13 +87,14 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         if request.url.path.endswith("/api/market/summary"):
             brief = snapshots.read_snapshot("summary")
             if isinstance(brief, MarketSummary):
-                return brief
+                return snapshots.current_market(brief)
         ticker = request.path_params.get("indicator_id")
         saved = snapshots.read_snapshot(ticker) if ticker in snapshots.CHARTS else None
         if saved is None:
             saved = snapshots.read_snapshot("market")
         if not isinstance(saved, MarketSnapshot):
             return market_service().snapshot()
+        saved = snapshots.current_market(saved)
         # Keep the summary and unrelated charts independent of Yahoo.
         if ticker == "spx" or request.url.path.endswith("/api/market"):
             indicators = [market_service().restore_spx(s) if s.id == "spx" else s for s in saved.indicators]
@@ -100,6 +102,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         return saved
 
     app.state.intraday = YahooFeed(QuoteCache() if os.getenv("VERCEL") == "1" else None)
+    app.state.crypto_fallback = crypto.fallback
     app.dependency_overrides[market_snapshot] = hosted_market
     app.include_router(market_router)
     app.include_router(public_backtest_router(DiskCache(Settings.from_env().cache_dir)))

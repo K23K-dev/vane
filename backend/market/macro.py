@@ -129,7 +129,9 @@ def macro_snapshot(cache: DiskCache, *, now: datetime | None = None) -> MacroSna
                 candidate = MacroSnapshot.model_validate_json(raw)
                 age = now - candidate.as_of
                 if timedelta(0) <= age < _MAX_AGE:
-                    if age < _FRESH:
+                    # The hosted file is already validated by Actions. A six-hour
+                    # local download cache would conceal a newer Pages release.
+                    if age < (timedelta(minutes=15) if is_serverless() else _FRESH):
                         return candidate
                     saved = candidate
         try:

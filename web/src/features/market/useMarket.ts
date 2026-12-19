@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchJson } from "../../lib/api";
+import { validDate } from "../../lib/format";
 import { recentSnapshot } from "../../lib/historyStore";
 import type { MarketSnapshot } from "../../lib/market";
 import { pollVisible, recentlyLoaded } from "../../lib/refresh";
@@ -10,6 +11,7 @@ const overviewKey = "disclosed.market-summary.v1";
 function isMarketSnapshot(value: unknown): value is MarketSnapshot {
   const data = value as Partial<MarketSnapshot> | null;
   return typeof data?.as_of === "string" && Number.isFinite(Date.parse(data.as_of))
+    && (data.expected_session === undefined || validDate(data.expected_session))
     && Array.isArray(data.indicators) && data.indicators.every(item =>
       typeof item?.id === "string" && Array.isArray(item.history))
     && Array.isArray(data.sectors) && data.sectors.every(item => typeof item?.ticker === "string")
@@ -46,7 +48,8 @@ export function useMarket(active: boolean) {
         const empty = !next.indicators.length && !next.sectors.length;
         if (empty && (previous || preview)) throw new Error("No market data returned.");
         last.current = { received: Date.now(), revision };
-        setLive(current => current?.as_of === next.as_of && current.intraday_enabled === next.intraday_enabled ? current : next);
+        // The expected trading session can advance before the next snapshot is published.
+        setLive(next);
         if (!empty) saveLocal(overviewKey, next.partial_history ? next : null);
       } catch (reason) {
         if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Market data unavailable.");

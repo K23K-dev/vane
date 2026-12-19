@@ -104,7 +104,7 @@ function restore(): Draft {
 type History = {symbol: string; prices: Price[]};
 
 async function loadRates(cache: ReturnType<typeof useTabCache>, signal: AbortSignal) {
-  if (cache.treasury && recentlyLoaded(cache.treasury.received, 3_600_000)) return cache.treasury.rates;
+  if (cache.treasury && recentlyLoaded(cache.treasury.received, 900_000)) return cache.treasury.rates;
   try {
     const {rates} = await fetchJson<{rates: Price[]}>("/api/backtest/rates/treasury", signal);
     if (!Array.isArray(rates) || !rates.length) throw new Error("Missing Treasury history");

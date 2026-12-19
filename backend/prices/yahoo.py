@@ -3,20 +3,12 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from backend.cache import DiskCache
 from backend.errors import UpstreamDataError
 from backend.prices.base import ChartRange, PriceHistoryResult
 from backend.prices.models import PriceBar
-
-EASTERN = ZoneInfo("America/New_York")
-
-
-def _crossed_daily_close(fetched_at: datetime, now: datetime) -> bool:
-    local = now.astimezone(EASTERN)
-    cutoff = local.replace(hour=16, minute=15, second=0, microsecond=0)
-    return local.weekday() < 5 and fetched_at < cutoff <= local
+from backend.prices.service import chart_schedule
 
 
 class YahooPriceProvider:
@@ -39,7 +31,9 @@ class YahooPriceProvider:
         if isinstance(cached, dict):
             try:
                 fetched_at = datetime.fromisoformat(cached["fetched_at"])
-                if not _crossed_daily_close(fetched_at, requested_at):
+                through = date.fromisoformat(cached["bars"][-1]["date"]) if cached["bars"] else None
+                _, refresh = chart_schedule(fetched_at, through)
+                if requested_at < refresh:
                     bars = tuple(PriceBar.model_validate(row) for row in cached["bars"])
                     return PriceHistoryResult(
                         bars=bars,

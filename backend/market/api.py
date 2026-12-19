@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import lru_cache, partial
 from itertools import islice
 from operator import attrgetter
@@ -16,6 +16,7 @@ from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import VXO, MarketIndicator, MarketService, MarketSnapshot, Observation, _indicator
 from backend.market.intraday import Intraday, TiingoFeed, YahooFeed
 from backend.market.macro import MacroSnapshot, macro_snapshot
+from backend.market.sessions import latest_close
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
 
@@ -39,6 +40,7 @@ Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
 class MarketSummary(MarketSnapshot):
     partial_history: list[str]
     prior_highs: dict[str, Observation]
+    expected_session: date | None = Field(default=None, exclude_if=lambda value: value is None)
     intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
@@ -149,7 +151,10 @@ def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     brief = snapshot if isinstance(snapshot, MarketSummary) else market_summary(snapshot)
     feed = _feed(request)
     enabled = isinstance(feed, YahooFeed) or bool(feed and tiingo_token())
-    return brief.model_copy(update={"intraday_enabled": enabled})
+    return brief.model_copy(update={
+        "intraday_enabled": enabled,
+        "expected_session": latest_close(datetime.now(UTC)).date(),
+    })
 
 
 # Only Signals needs this fixed archive. Keep the live VIX series and its percentiles separate.
@@ -174,13 +179,16 @@ def history(indicator_id: str, snapshot: Snapshot, response: Response) -> Market
 # Crypto trades on weekends, so neither route depends on the weekday equity snapshot.
 @router.get("/api/crypto/{indicator_id}/history")
 def crypto_history(
-    indicator_id: str, service: Annotated[MarketService, Depends(market_service)],
+    indicator_id: str, request: Request, service: Annotated[MarketService, Depends(market_service)],
 ) -> MarketIndicator:
     if indicator_id == "btc":
-        return bitcoin(service.cache)
-    if indicator_id == "crypto_fear_greed":
-        return crypto_sentiment(service.cache)
-    raise HTTPException(status_code=404, detail="Unknown crypto indicator")
+        series = bitcoin(service.cache)
+    elif indicator_id == "crypto_fear_greed":
+        series = crypto_sentiment(service.cache)
+    else:
+        raise HTTPException(status_code=404, detail="Unknown crypto indicator")
+    fallback = getattr(request.app.state, "crypto_fallback", None)
+    return fallback(series) if fallback else series
 
 
 class CryptoPreview(BaseModel):

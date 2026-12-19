@@ -6,13 +6,13 @@ import math
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from typing import ClassVar, Generic, Literal, TypeVar
-from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, Field
 
-EASTERN = ZoneInfo("America/New_York")
+from backend.market.sessions import EASTERN, regular_close
+
 MAX_ROWS = 120
 YAHOO_SOURCE = "Yahoo Finance via yfinance"
 Side = Literal["put", "call"]
@@ -126,15 +126,6 @@ def quote_number(value: object, *, positive: bool = False) -> float | None:
 def quote_count(value: object) -> int | None:
     number = quote_number(value)
     return int(number) if number is not None and number.is_integer() else None
-
-
-def regular_close(day: date) -> datetime:
-    # Listed U.S. expiries omit full holidays. These recurring short sessions
-    # close at 1 p.m. ET (eligible ETF options can trade another 15 minutes).
-    short = (day.month, day.day) in {(7, 3), (12, 24)} or (
-        day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
-    )
-    return datetime.combine(day, time(13 if short else 16), EASTERN)
 
 
 def options_close(day: date, ticker: str = "QQQ") -> datetime:

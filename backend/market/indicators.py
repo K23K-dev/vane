@@ -7,10 +7,9 @@ from collections import deque
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from threading import Lock
 from typing import Literal, NamedTuple
-from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
@@ -19,9 +18,9 @@ from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.finra import margin_debt
 from backend.market.fred_daily import daily_history
+from backend.market.sessions import EASTERN, latest_close, regular_close
 from backend.settings import is_serverless
 
-EASTERN = ZoneInfo("America/New_York")
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 SPX_START = int(datetime(1928, 1, 1, tzinfo=UTC).timestamp())
 # XLC, the newest of the eleven funds, has no observations before 2018.
@@ -419,17 +418,8 @@ def _treasury_curves(payload: str, today: date) -> dict[str, History]:
 
 def _latest_close_check(now: datetime) -> datetime:
     """Expire pre-close caches when US regular or early closing bars may be available."""
-    local = now.astimezone(EASTERN)
-    day = local.date()
-    if day.weekday() < 5:
-        for clock in (time(16, 15), time(13, 15)):
-            boundary = datetime.combine(day, clock, tzinfo=EASTERN)
-            if local >= boundary:
-                return boundary
-    day -= timedelta(days=1)
-    while day.weekday() >= 5:
-        day -= timedelta(days=1)
-    return datetime.combine(day, time(16, 15), tzinfo=EASTERN)
+    grace = timedelta(minutes=15)
+    return latest_close(now - grace) + grace
 
 
 def _yahoo_closes(payload: dict, now: datetime) -> PriceHistory:
@@ -438,7 +428,7 @@ def _yahoo_closes(payload: dict, now: datetime) -> PriceHistory:
         result["meta"].get("currentTradingPeriod", {}).get("regular", {}).get("end")
     )
     today = now.astimezone(EASTERN).date()
-    close_time = datetime.combine(today, time(16), tzinfo=EASTERN)
+    close_time = regular_close(today)
     if regular_end:
         exchange_close = datetime.fromtimestamp(regular_end, EASTERN)
         if exchange_close.date() == today:
@@ -629,18 +619,21 @@ class MarketService:
             self._spx_repair = series, repaired, now + ttl
             return repaired
 
-    def snapshot(self, *, now: datetime | None = None) -> MarketSnapshot:
+    def snapshot(self, *, now: datetime | None = None, only: set[str] | None = None) -> MarketSnapshot:
+        """Fetch a full dashboard, or just the feeds still awaiting a close."""
         with self._lock:
             now = now or datetime.now(UTC)
             if (
-                self._snapshot is not None
+                only is None and self._snapshot is not None
                 and self._valid_until is not None
                 and self._snapshot.as_of >= _latest_close_check(now)
                 and self._snapshot.as_of <= now < self._valid_until
             ):
                 return self._snapshot
-            sectors = [_equity(ticker, name) for ticker, name in SECTORS.items()]
-            sources = [info for info in INDICATORS if info.provider != "derived"] + sectors
+            selected = [info for info in INDICATORS if only is None or info.id in only]
+            sectors = ([_equity(ticker, name) for ticker, name in SECTORS.items()]
+                       if SECTOR_BREADTH in selected else [])
+            sources = [info for info in selected if info.provider != "derived"] + sectors
             self._curves = None
             with ThreadPoolExecutor(max_workers=6) as workers:
                 results = list(
@@ -648,31 +641,33 @@ class MarketService:
                 )
             histories = {info.id: (info, history) for info, history, _ in results}
             warnings = [warning for _, _, warning in results if warning]
-            sentiment = histories[FEAR_GREED.id][1]
+            sentiment = histories[FEAR_GREED.id][1] if FEAR_GREED.id in histories else []
             if sentiment:
                 latest = sentiment[-1][0]
                 today = now.astimezone(EASTERN).date()
                 if today - latest > timedelta(days=4) or any(
-                    histories[s][1] and histories[s][1][-1][0] > latest for s in ("spy", "qqq")
+                    s in histories and histories[s][1] and histories[s][1][-1][0] > latest for s in ("spy", "qqq")
                 ):
                     warnings.append(f"{FEAR_GREED.label}: latest source observation is dated {latest}.")
             closes = [histories[info.id][1] for info in sectors]
             breadth = _sector_breadth(closes)
             histories[SECTOR_BREADTH.id] = (SECTOR_BREADTH, breadth)
-            if not breadth:
+            if sectors and not breadth:
                 warnings.append("Sector breadth unavailable. All 11 ETFs need 50 matching sessions.")
             elif any(rows and rows[-1][0] > breadth[-1][0] for rows in closes):
                 warnings.append(f"Sector breadth uses the latest complete 50-session window ending {breadth[-1][0]}.")
-            self._snapshot = MarketSnapshot(
+            snapshot = MarketSnapshot(
                 as_of=now,
                 indicators=[
-                    _indicator(*histories[info.id]) for info in INDICATORS
+                    _indicator(*histories[info.id]) for info in selected
                 ],
                 sectors=[_sector(*histories[info.id]) for info in sectors],
                 warnings=warnings,
             )
-            self._valid_until = now + timedelta(seconds=60 if warnings else 300)
-            return self._snapshot
+            if only is None:
+                self._snapshot = snapshot
+                self._valid_until = now + timedelta(seconds=60 if warnings else 300)
+            return snapshot
 
     def _published_series(self, info: SeriesInfo, client: httpx.Client | None, now: datetime):
         if info.provider != "fred":
@@ -712,7 +707,7 @@ class MarketService:
         fresh_seconds = 6 * 3600 if monthly else 900
         fallback_seconds = (45 if monthly else 7) * 86400
         close_check = _latest_close_check(now)
-        session_bound = equity or info.provider == "cboe"
+        session_bound = equity or info.provider in {"cboe", "cnn", "historyofmarket", "treasury"}
 
         def cached(max_age: float, *, current_window: bool = False, allow_legacy: bool = False) -> SeriesHistory:
             for key in keys if allow_legacy else keys[:1]:
@@ -756,7 +751,7 @@ class MarketService:
             saved = cached(fallback_seconds)
             if saved and saved[-1][0] == today.replace(day=1) - timedelta(days=1):
                 return saved, None
-        if equity and history and history[-1][0] < today and 300 < close_age <= 7200:
+        if session_bound and history and history[-1][0] < close_check.date() and 300 < close_age <= 7200:
             # Check a lagging daily feed every five minutes around closing time.
             history = cached(300, current_window=True)
         if not history:
@@ -796,7 +791,7 @@ class MarketService:
             rows = [(row[0].isoformat(), *row[1:]) for row in history]
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
             if isinstance(history, _ForwardPEHistory):
-                data = {"attribution": history.attribution, "rows": rows}
+                data["attribution"] = history.attribution
             self.cache.put_json("market", keys[0], data)
 
         tolerance = MONTHLY_MAX_AGE if monthly else timedelta(days=7)
@@ -821,8 +816,7 @@ class MarketService:
         if info.provider == "cboe":
             response = client.get(CBOE_HISTORIES[info.symbol])
             response.raise_for_status()
-            last_day = today if now.astimezone(EASTERN).time() >= time(16, 15) else today - timedelta(days=1)
-            return _volatility_closes(response.text, last_day)
+            return _volatility_closes(response.text, _latest_close_check(now).date())
         if info.provider == "nyfed":
             response = client.get(NYFED_EFFR_CSV, params={
                 "startDate": "2000-01-01",

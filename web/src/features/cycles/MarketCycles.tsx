@@ -3,7 +3,7 @@ import { LoadingChart } from "../../components/Loading";
 import { useHistory } from "../../lib/useHistory";
 import MarketPage, { type MarketPageProps } from "../market/MarketPage";
 import { hasSessionGap } from "../../charts/equitySessions";
-import { validDate } from "../../lib/format";
+import { formatDate, validDate } from "../../lib/format";
 import FractalStudy from "./FractalStudy";
 
 export default function MarketCycles({data, revision, ...status}: MarketPageProps) {
@@ -23,6 +23,8 @@ export default function MarketCycles({data, revision, ...status}: MarketPageProp
   const waiting = !data ? !status.error : partial && !series && !failed;
   const error = status.error || (!waiting && !history ? "Full SPX history is unavailable." : "");
   return <MarketPage title="Market cycles" {...status} retryOnly error={error}>
+    {history && series?.as_of && data?.expected_session && series.as_of < data.expected_session &&
+      <p className="chart-notice" role="status">SPX through {formatDate(series.as_of)}. Waiting for the latest close.</p>}
     {history && <FractalStudy history={history}/>}
     {waiting && <div className="market-panel"><LoadingChart label="Loading market cycles…"/></div>}
   </MarketPage>;

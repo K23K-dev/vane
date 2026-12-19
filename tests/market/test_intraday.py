@@ -17,6 +17,7 @@ from backend.main import create_app
 from backend.market import intraday
 from backend.market.api import _quote_events, market_snapshot
 from backend.market.indicators import SECTORS, MarketSnapshot
+from backend.market.sessions import EASTERN, latest_close, next_close
 
 NOW = datetime(2026, 12, 16, 14, 42, tzinfo=UTC)
 URL = "/api/market/intraday"
@@ -200,6 +201,22 @@ def test_after_hours_fetches_last_session_once_without_live_sectors(now, final_b
     assert len(calls) == 2
 
 
+@pytest.mark.parametrize("now, previous, following", [
+    ("2026-03-09T19:59:59Z", "2026-03-06T21:00Z", "2026-03-09T20:00Z"),  # DST
+    ("2026-07-03T15:00Z", "2026-07-02T20:00Z", "2026-07-06T20:00Z"),  # July 4 observed
+    ("2026-11-27T17:59Z", "2026-11-25T21:00Z", "2026-11-27T18:00Z"),  # Thanksgiving
+    ("2026-11-27T18:00Z", "2026-11-27T18:00Z", "2026-11-30T21:00Z"),  # exact early close
+    ("2026-12-28T14:15Z", "2026-12-24T18:00Z", "2026-12-28T21:00Z"),  # Monday premarket
+    ("2026-12-28T21:00Z", "2026-12-28T21:00Z", "2026-12-29T21:00Z"),  # exact regular close
+])
+def test_session_boundaries_follow_exchange_calendar(now, previous, following):
+    now = datetime.fromisoformat(now)
+    before, after = latest_close(now), next_close(now)
+    assert before.tzinfo == after.tzinfo == EASTERN
+    assert before == datetime.fromisoformat(previous)
+    assert after == datetime.fromisoformat(following)
+
+
 @pytest.fixture
 def yahoo(monkeypatch):
     calls = []
@@ -307,9 +324,11 @@ def test_volatility_uses_each_index_clock_and_never_invalidates_etfs(yahoo):
 
 
 def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
-    calls, charts, _ = yahoo
+    calls, charts, sectors = yahoo
     close = NOW.replace(hour=21, minute=0)
     final = int(close.timestamp())
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = final
     for symbol, chart in charts.items():
         last = final - 900 if symbol.startswith("^") else final
         chart["meta"]["regularMarketTime"] = last
@@ -318,14 +337,33 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
     first = feed.read(close)
     assert first.bars["spy"][-1].date == close - intraday.INTERVAL
     assert first.bars["vix"][-1].date == close - timedelta(minutes=20)
-    assert len(calls) == 4 and not first.warning
+    assert len(calls) == 5 and not first.warning
+    assert first.sector_as_of == close and len(first.sectors) == 11
     for symbol in ("^VIX", "^VXN"):
-        charts[symbol]["meta"]["regularMarketTime"] = final
-        charts[symbol]["timestamp"] = charts["SPY"]["timestamp"]
+        charts[symbol]["meta"]["regularMarketTime"] = final + 900
+        charts[symbol]["timestamp"] = list(range(final - 300, final + 901, 300))
     second = feed.read(close + timedelta(minutes=15))
-    assert all(bars[-1].date == close - intraday.INTERVAL for bars in second.bars.values())
+    assert second.sectors == first.sectors
+    assert second.bars["spy"][-1].date == close - intraday.INTERVAL
+    assert second.bars["vix"][-1].date == close + timedelta(minutes=10)
     assert feed.read(close + timedelta(hours=1)) == second
-    assert len(calls) == 6
+    assert len(calls) == 7
+
+
+def test_close_waits_for_a_complete_auction_without_extending_live_quote_lifetime(yahoo, shared):
+    _, _, sectors = yahoo
+    close = NOW.replace(hour=21, minute=0)
+    stamp = close - timedelta(minutes=3)
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = int(stamp.timestamp())
+    feed = intraday.YahooFeed(QuoteCache())
+    live = feed.read(stamp)
+    assert live.sector_as_of == stamp and len(live.sectors) == 11
+    sectors.pop()
+    assert feed.read(close).sector_as_of == stamp
+    assert feed.read(close + timedelta(minutes=5)).sectors == live.sectors
+    late = feed.read(close + timedelta(minutes=10))
+    assert not late.sectors and late.sector_as_of is None and not shared.set.called
 
 
 def test_tiingo_still_uses_keyless_yahoo_for_volatility(yahoo, monkeypatch):
@@ -456,22 +494,62 @@ def test_runtime_cache_shared_between_workers_only_for_a_single_interval(api, ya
 
 
 def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, shared):
-    calls, charts, _ = yahoo
+    calls, charts, sectors = yahoo
     close = NOW.replace(hour=21, minute=0)
-    for chart in charts.values():
-        end = int(close.timestamp())
-        chart["meta"]["regularMarketTime"] = end
+    bell = int(close.timestamp())
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = bell
+    for symbol, chart in charts.items():
+        end = bell + 900 if symbol.startswith("^") else bell
+        chart["meta"].update(regularMarketTime=end + 1, regularMarketPrice=104)
         chart["timestamp"] = list(range(end - 1200, end + 1, 300))
-    first = intraday.YahooFeed(QuoteCache()).read(close)
+    # Yahoo sometimes supplies a VXN close without the last 15 minutes of bars.
+    charts["^VXN"]["meta"]["currentTradingPeriod"] = {"regular": {"end": bell}}
+    charts["^VXN"]["timestamp"] = charts["SPY"]["timestamp"]
+    first = intraday.YahooFeed(QuoteCache()).read(close + timedelta(minutes=30))
+    assert all(bars[-1].value == bars[-1].high == 104 for bars in first.bars.values())
+    assert first.bars["spy"][-1].date == close - intraday.INTERVAL
+    assert first.bars["vix"][-1].date == close + timedelta(minutes=10)
+    assert first.bars["vxn"][-2].date == close - intraday.INTERVAL
+    assert first.bars["vxn"][-1].date == close + timedelta(minutes=15)
+    assert first.bars["vxn"][-1].closing_print
+    assert first.sector_as_of == close and len(first.sectors) == 11
     key, body, options = shared.set.call_args.args
     assert options["ttl"] >= 86400
     shared.get.return_value = body
     other = intraday.YahooFeed(QuoteCache())
-    assert other.read(close + timedelta(hours=14)) == first and len(calls) == 4
+    assert other.read(close + timedelta(hours=14)) == first and len(calls) == 5
     assert shared.get.call_args.args == (key,)
     assert other.read(close + timedelta(hours=15)) == first and shared.get.call_count == 2
     tomorrow = other.read(NOW + timedelta(days=1))
-    assert tomorrow.session > first.session and not tomorrow.bars["spy"] and len(calls) == 9
+    assert tomorrow.session > first.session and not tomorrow.bars["spy"] and len(calls) == 10
+    assert not tomorrow.sectors
+
+
+@pytest.mark.parametrize("offset", [-86400, -300, 300])
+def test_early_close_retries_only_missing_sector_quotes_then_reuses_them_all_weekend(yahoo, shared, offset):
+    calls, charts, sectors = yahoo
+    close = datetime.fromisoformat("2026-11-27T18:00:00Z")
+    bell = int(close.timestamp())
+    for symbol, chart in charts.items():
+        end = bell + 900 if symbol.startswith("^") else bell
+        chart["meta"].update(regularMarketTime=end + 300, regularMarketPrice=999)
+        chart["timestamp"] = list(range(end - 900, end + 301, 300))
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = bell
+    bad = sectors[0]["response"][0]["meta"]
+    bad["regularMarketTime"] += offset
+    feed = intraday.YahooFeed(QuoteCache())
+    first = feed.read(close + timedelta(hours=2))
+    assert not first.sectors and first.warning and not shared.set.called
+    assert all(bars[-1].value != 999 for bars in first.bars.values())
+    assert first.bars["spy"][-1].date == close - intraday.INTERVAL
+    assert feed.read(close + timedelta(hours=2, minutes=30)) is first and len(calls) == 5
+    bad["regularMarketTime"] = bell
+    final = feed.read(close + timedelta(hours=3))
+    assert len(calls) == 6 and len(final.sectors) == 11 and not final.warning
+    assert final.sector_as_of == close and shared.set.call_count == 1
+    assert feed.read(close + timedelta(days=2)) is final and len(calls) == 6
 
 
 def test_invalid_or_unavailable_runtime_cache_falls_back_to_quotes(yahoo, shared):

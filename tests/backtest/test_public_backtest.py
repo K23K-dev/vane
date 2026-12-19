@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from backend.backtest import public as feed
 from backend.cache import DiskCache
+from scripts.build_pages import build_backtest
 
 
 def csv_file(*rows):
@@ -100,7 +101,8 @@ def test_offline_fallback_then_refresh_never_regresses_to_older_or_malformed_dat
     assert requests == [feed._SOURCE] * 4
 
 
-def test_treasury_uses_only_the_three_month_series_and_reuses_it(hosted):
+def test_treasury_uses_only_the_three_month_series_and_reuses_it(hosted, monkeypatch):
+    monkeypatch.setattr(feed, "latest_close", lambda now: datetime(2024, 7, 1, 20, tzinfo=UTC))
     client, requests, responses = hosted
     responses.append(httpx.Response(200, text="observation_date,DGS3MO\n2024-07-01,4.25\n"))
     for _ in range(2):
@@ -128,3 +130,52 @@ def test_offline_treasury_coverage(hosted):
     rates = client.get("/api/backtest/rates/treasury").json()["rates"]
     assert len(rates) > 11000
     assert rates[0]["date"] == "1981-09-01"
+
+
+def test_serverless_uses_mirror_and_rechecks_funds_at_close(hosted, monkeypatch):
+    client, requests, responses = hosted
+    monkeypatch.setattr(feed, "is_serverless", lambda: True)
+    close = datetime(2024, 7, 3, 17, tzinfo=UTC)
+    monkeypatch.setattr(feed, "latest_close", lambda now: close)
+    fresh = csv_file(("2024-07-05", "15"), ("2024-07-03", "13.5"), ("2024-07-02", "12"), ("2024-07-01", "11"))
+    responses.extend([httpx.Response(200, text=SAMPLE), httpx.Response(200, text=fresh)])
+    assert client.get("/api/backtest/TSP-C").json()["prices"][-1]["date"] == "2024-07-03"
+    close = datetime(2024, 7, 5, 20, tzinfo=UTC)
+    assert client.get("/api/backtest/TSP-C").json()["prices"][-1]["date"] == "2024-07-05"
+    assert requests == [f"{feed.PAGES_URL}/{feed.TSP_FILE}"] * 2
+
+
+def test_serverless_appends_new_treasury_release_even_when_fred_succeeds(hosted, monkeypatch, tmp_path):
+    _, requests, responses = hosted
+    monkeypatch.setattr(feed, "is_serverless", lambda: True)
+    monkeypatch.setattr(feed, "treasury_rates", lambda *_: [{"date": "2026-12-17", "value": 4.4}])
+    cache = DiskCache(tmp_path)
+    assert feed._rates(cache, datetime(2026, 12, 18, 20, 59, tzinfo=UTC))[-1]["date"] == "2026-12-17"
+    assert requests == []
+    responses.append(httpx.Response(200, text="Date,3 Mo\n12/18/2026,4.42\n12/17/2026,0\n"))
+    for _ in range(2):
+        rates = feed._rates(cache, datetime(2026, 12, 18, 21, 1, tzinfo=UTC))
+        assert rates == [{"date": "2026-12-17", "value": 4.4}, {"date": "2026-12-18", "value": 4.42}]
+    assert requests == [f"{feed.PAGES_URL}/{feed.YIELD_FILE}"]
+
+
+def test_pages_retains_complete_funds_and_yields_on_partial_update(tmp_path, monkeypatch):
+    bundle = tmp_path / "base.csv"
+    bundle.write_text(SAMPLE)
+    monkeypatch.setattr(feed, "_BUNDLE", bundle)
+    tsp = tmp_path / "tsp.csv"
+    prior = csv_file(("2024-07-05", "15"), ("2024-07-03", "13.5"), ("2024-07-02", "12"), ("2024-07-01", "11"))
+    tsp.write_text(csv_file(("2024-07-08", "14"), ("2024-07-05", "15"), ("2024-07-02", "12"), ("2024-07-01", "11")))
+    yields = "Date,3 Mo\n01/02/2026,4.0\n01/05/2026,4.1\n"
+
+    def fetch(request):
+        if request.url.path.endswith(feed.TSP_FILE):
+            return httpx.Response(200, text=prior)
+        if request.url.path.endswith(feed.YIELD_FILE):
+            return httpx.Response(200, text=yields)
+        return httpx.Response(200, text="Date,3 Mo\n01/02/2026,4.0\n01/06/2026,4.2\n")
+
+    with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
+        build_backtest(client, datetime(2026, 1, 6, 22, tzinfo=UTC), tmp_path, tsp)
+    assert (tmp_path / feed.TSP_FILE).read_text() == prior
+    assert (tmp_path / feed.YIELD_FILE).read_text() == yields

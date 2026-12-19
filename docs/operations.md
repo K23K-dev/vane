@@ -41,7 +41,9 @@ Each Vercel worker checks memory first. Workers in the same region can reuse a v
 
 [CI](https://github.com/K23K-dev/vane/actions/workflows/ci.yml) runs on pull requests, pushes to `main` and manual runs. It runs pytest and Vitest, type-checks and builds the public dashboard, then checks the hosted FastAPI routes with upstream providers offline. The workflow has read-only access to repository contents. Vercel deploys pushes to `main` independently.
 
-[Refresh market data](https://github.com/K23K-dev/vane/actions/workflows/refresh-calendar.yml) builds a single [GitHub Pages site](https://k23k-dev.github.io/vane/) for FRED and BLS. The workflow runs at 15:23 and 21:23 UTC on weekdays, at 10:23 UTC on Saturdays and when changes to the workflow or its data builders land on `main`. Pages replaces the entire site on publication, so keep the feeds together.
+[Refresh market data](https://github.com/K23K-dev/vane/actions/workflows/refresh-calendar.yml) builds a single [GitHub Pages site](https://k23k-dev.github.io/vane/). It runs at 15:23 and 21:23 UTC on weekdays, 04:23 UTC Tuesday through Saturday for late releases, and 10:23 UTC Saturday for the BLS backup. Changes to the workflow or its data builders on `main` also trigger a run. Pages replaces the entire site on publication, so keep the feeds together.
+
+Backtest uses the validated TSP share price file and three-month Treasury yields on Pages. The workflow downloads the official TSP CSV with PowerShell and checks all 16 funds before publication. Vercel also checks the original providers when the published data trails the latest U.S. session. The separate stock and ETF archive is historical and ends in November 2017.
 
 Vercel reads the validated macro series, 1986–89 VXO closes, daily yields and volatility backups, and weekly claims schedule from Pages. Local development continues to query FRED directly. A failed download can reuse the previous verified copy with its original timestamp. Macro and claims expire after seven days. The VXO archive is fixed. Missing daily backups or claims fall back to the original publishers or the New York Fed. A missing required file stops publication, leaving the previous site in place.
 
@@ -55,7 +57,16 @@ To rebuild the [historical price archive](research.md#backtest), run `uv run --l
 
 [The Vercel project](https://vercel.com/kevin-kous-projects/vane/deployments) deploys the [repository](https://github.com/K23K-dev/vane) with [vercel.json](../vercel.json). The build sets `VITE_HOSTED_RESEARCH=1` and serves the React bundle alongside `backend.main:app` with `VANE_SERVERLESS=1`.
 
-Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. The [weekday cron](https://vercel.com/docs/cron-jobs/usage-and-pricing) runs during the 23:00 UTC hour and saves market, earnings and economic calendar snapshots. Options quotes load on demand. Successful public fund and rate requests can stay in the CDN cache for an hour.
+Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. Both [Hobby cron jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing) run once per scheduled day, within the specified UTC hour.
+
+| Job | UTC hour | Coverage |
+| --- | --- | --- |
+| `/api/cron/refresh` | 23, Monday–Friday | Market indicators, sectors, earnings, economic calendar |
+| `/api/cron/settle` | 04, daily | Completed Bitcoin candles and daily crypto sentiment. Tuesday–Saturday it also retries missed publications and saves late market readings. |
+
+The summary reports the most recent regular close as `expected_session`. Starting 15 minutes after the close, including short trading days, requests check lagging daily series and share the result across charts. Vane retains the original observation dates during outages. EFFR normally trails by one business day. Monthly and quarterly releases follow their publishers’ calendars.
+
+Signals, Cycles and CTA use the same daily market histories. Options and Technicals request the selected ticker on demand. Technicals checks again after the next session closes and retries delayed bars. Projection uses the user's inputs. The hosted macro, fund and rate responses have a 15-minute CDN lifetime.
 
 Vane keeps three snapshots per feed. Each successful market publication also saves a small private overview for the same day. If that overview is missing or invalid, Vane builds it from the full snapshot. If the latest full snapshot fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
 

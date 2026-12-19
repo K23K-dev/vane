@@ -39,15 +39,18 @@ const sessionLabels: Indicator[] = metrics.flatMap(([id, name, symbol]) => {
   }];
 });
 
-function SectorPerformance({ sectors = [], loading, feed }: {
-  sectors?: Sector[]; loading: boolean; feed: ReturnType<typeof useIntraday>["feed"];
+function SectorPerformance({ sectors = [], loading, feed, expected }: {
+  sectors?: Sector[]; loading: boolean; feed: ReturnType<typeof useIntraday>["feed"]; expected?: string;
 }) {
   const [period, setPeriod] = useState<typeof periods[number][0]>("day_pct");
   const day = feed?.session;
   const intraday = period === "day_pct" && day && feed.sector_as_of?.startsWith(day) &&
     Number.isFinite(Date.parse(feed.sector_as_of)) && sectors.length === 11 &&
-    sectors.every(s => (!s.as_of || s.as_of < day) && Number.isFinite(feed.sectors[s.ticker])) ? feed : undefined;
-  const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name, change: intraday?.sectors[s.ticker] ?? s[period] }))
+    sectors.some(s => !s.as_of || s.as_of < day) &&
+    sectors.every(s => (!s.as_of || s.as_of <= day) && Number.isFinite(feed.sectors[s.ticker])) ? feed : undefined;
+  const lagging = expected && !intraday && sectors.some(s => s.as_of && s.as_of < expected);
+  const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name,
+    change: intraday && s.as_of !== day ? intraday.sectors[s.ticker] : s[period] }))
     .sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
   const scale = Math.max(0.01, ...ranked.map(s => Math.abs(s.change ?? 0)));
   const up = ranked.filter(s => (s.change ?? 0) > 0).length;
@@ -56,7 +59,8 @@ function SectorPerformance({ sectors = [], loading, feed }: {
 
   return <section className="market-panel market-sectors" aria-label="Sector performance">
     <div className="market-panel-head">
-      <h2>Sector performance{intraday?.sector_as_of && <small>{quoteTime(intraday.sector_as_of)}</small>}</h2>
+      <h2>Sector performance{intraday?.sector_as_of ? <small>{quoteTime(intraday.sector_as_of)}</small>
+        : lagging && <small role="status">Awaiting {formatDate(expected, todayEastern())} close</small>}</h2>
       <div className="market-segment" role="group" aria-label="Sector return period">
         {periods.map(([id, label]) =>
           <button key={id} type="button" aria-pressed={period === id} onClick={() => setPeriod(id)}>{label}</button>)}
@@ -112,6 +116,9 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
   const opening = import.meta.env.VITE_HOSTED_RESEARCH === "1" && (!data || (!!status.saved && !status.error));
   const quotes = useIntraday(!cryptoOpen && (enabled || opening), revision);
   const {feed, warning} = enabled || !data ? quotes : {};
+  const sessionDay = feed?.session;
+  const sectorsCovered = warning === "Intraday sector prices unavailable." && sessionDay
+    && data?.sectors.length === 11 && data.sectors.every(s => s.as_of && s.as_of >= sessionDay && s.day_pct != null);
   function selectMarket(id: string) {
     setFocus(id);
     // On narrow screens the selector sits below the chart.
@@ -156,7 +163,8 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
       return drawdownSeries(indicators.get(id), priorHigh);
     }
     const spx = drawdown("spx")?.history.at(-1);
-    const marketDate = ["spy", "qqq", "spx"].map(id => daily.get(id)?.as_of ?? "").sort()[2];
+    const closes = ["spy", "qqq", "spx"].map(id => daily.get(id)?.as_of ?? "");
+    const marketDate = [...closes, data?.expected_session ?? ""].sort().at(-1)!;
     // A hosted snapshot can outlive these feeds' seven-day fallback.
     for (const id of ["fear_greed", "forward_pe"]) {
       const day = indicators.get(id)?.as_of;
@@ -180,7 +188,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
   const page = cryptoOpen ? {loading: bitcoin.loading || sentiment.loading, onRefresh: status.onRefresh, error: ""}
     : status;
   return <MarketPage title="Market overview" selector={selector} {...page}>
-    {warning && <p className="chart-notice" role="status">{warning}</p>}
+    {warning && !sectorsCovered && <p className="chart-notice" role="status">{warning}</p>}
     {cryptoOpen ? <CryptoPanel bitcoin={bitcoin} sentiment={sentiment} revision={revision}/> :
     <div className="market-columns" ref={dashboard}>
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
@@ -194,15 +202,21 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
           const series = indicators.get(id);
           const session = sessions.get(id);
           const bars = session?.candle && session.bars;
+          const stale = series?.as_of && data?.expected_session && series.as_of < data.expected_session
+            && (id === "spy" || id === "qqq" || isVolatility(id) || id === "sector_breadth" || id === "cta");
           const stamp = bars ? quoteTime(bars.at(-1)!.date)
+            : stale ? "As of " + formatDate(series.as_of, today)
             : isVolatility(id) && series?.as_of ? formatDate(series.as_of, today) : undefined;
           const detail = stamp ?? (id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle);
           const change = series?.unit === "usd" ? series.change_pct : series?.change;
           return <button key={id} className="market-metric" type="button" data-indicator={id}
             aria-label={"View " + label + " history"} aria-pressed={focus === id}
+            aria-description={stale ? detail : undefined}
             data-trend={change ? (change > 0 ? "up" : "down") : undefined}
             onClick={() => selectMarket(id)}>
-            <span className="market-symbol" data-timed={stamp ? true : undefined}><b>{symbol}</b><span>{detail}</span></span>
+            <span className="market-symbol" data-timed={stamp ? true : undefined} data-stale={stale || undefined}>
+              <b>{symbol}</b><span>{detail}</span>
+            </span>
             <strong>{initial && !series ? <span className="skeleton"/> : !series ? "—" : id === "margin_debt" ? debtAmount(series.value) : level(series.value, series.unit)}</strong>
             <span className="market-change">{initial && series?.change == null ? <span className="skeleton"/> : series ? changeLabel(series) : "—"}</span>
             {series && <Sparkline points={bars ?? series.history}/>}
@@ -219,7 +233,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
         <section className="market-panel market-history market-wait" role="status">
           <h2>Indicator history</h2><p>Market history is unavailable.</p>
         </section>}
-      <SectorPerformance sectors={data?.sectors} loading={initial} feed={feed}/>
+      <SectorPerformance sectors={data?.sectors} loading={initial} feed={feed} expected={data?.expected_session}/>
       <DipSignals spx={spx} vix={daily.get("vix")} loading={initial}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
     </div>}

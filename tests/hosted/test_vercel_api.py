@@ -71,6 +71,19 @@ def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):
     assert hosted.get("/api/health").status_code == 200 and len(runs) == 1
 
 
+def test_overnight_job_uses_same_cron_secret(hosted, monkeypatch):
+    calls = []
+    def refresh(*, settle):
+        calls.append(settle)
+        return {"status": "complete", "sections": {}}
+    monkeypatch.setattr(snapshots, "refresh_snapshots", refresh)
+    assert hosted.get("/api/cron/settle").status_code == 401
+    assert hosted.get("/api/cron/settle", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert not calls
+    assert hosted.get("/api/cron/settle", headers={"Authorization": "Bearer local-cron-test-only"}).status_code == 200
+    assert calls == [True]
+
+
 def test_public_snapshot_read_and_live_fallback(hosted, monkeypatch):
     stamp = datetime.now(UTC)
     saved = EarningsCalendar(events=[], fetched_at=stamp, end_date=stamp.date(), warnings=[])

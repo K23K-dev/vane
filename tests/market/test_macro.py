@@ -131,7 +131,7 @@ def test_macro_endpoint_is_independent_and_only_caches_fixed_successes(monkeypat
         assert response.json() == snapshot.model_dump(mode="json")
         if hosted:
             assert response.headers["Cache-Control"] == "public, max-age=300"
-            assert response.headers["Vercel-CDN-Cache-Control"] == "public, s-maxage=3600, stale-while-revalidate=300"
+            assert response.headers["Vercel-CDN-Cache-Control"] == "public, s-maxage=900, stale-while-revalidate=60"
             query = client.get("/api/macro?refresh=1")
         monkeypatch.setattr(market_api, "macro_snapshot", lambda cache: None)
         failed = client.get("/api/macro")

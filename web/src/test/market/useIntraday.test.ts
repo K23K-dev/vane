@@ -77,6 +77,29 @@ it("clears quotes quietly when a local feed becomes unconfigured", async () => {
   expect(load).toHaveBeenCalledTimes(2);
 });
 
+it("retains newer bars and sector prices across partial or failed refreshes and clears the warning on recovery", async () => {
+  vi.useFakeTimers();
+  const last = {...bar, date: "2026-12-16T20:55:00Z"};
+  const close = {configured: true, session: "2026-12-16", bars: {spy: [last], qqq: [last]},
+    sectors: {XLK: 2}, sector_as_of: "2026-12-16T21:00:00Z"};
+  vi.stubGlobal("fetch", vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(close))
+    .mockResolvedValueOnce(Response.json({...close, bars: {spy: [bar]}, sectors: {XLK: 1}, sector_as_of: bar.date}))
+    .mockResolvedValueOnce(Response.json({configured: true, session: "2026-12-15", bars: {}}))
+    .mockResolvedValueOnce(Response.json({}, {status: 503}))
+    .mockResolvedValueOnce(Response.json(close)));
+  const {result} = renderHook(() => useIntraday(true));
+  await act(async () => {});
+  for (let i = 0; i < 3; i++) {
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
+    expect(result.current.feed).toMatchObject(close);
+    expect(result.current.warning).toBeTruthy();
+  }
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(result.current.feed).toMatchObject(close);
+  expect(result.current.warning).toBeFalsy();
+});
+
 it("keeps pending same-session quotes, clears them at rollover and cancels on exit", async () => {
   const first = stream(), second = stream(), third = stream();
   const load = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response)

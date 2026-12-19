@@ -40,6 +40,49 @@ it("never labels a multi-day move as today's return if the daily snapshot missed
   expect(session?.previous).toBeUndefined();
 });
 
+it("uses the actual timestamp of a separately published index closing print", () => {
+  const bar = {date: "2026-12-16T21:00:00Z", open: 20, low: 20, high: 22, value: 21};
+  const close = {...bar, closing_print: true, date: "2026-12-16T21:15:00Z", value: 22};
+  const feed = {configured: true, session: "2026-12-16", bars: {vxn: [bar, close]},
+    sectors: {}, sector_as_of: null, warning: null};
+  const vxn = intradaySeries(feed, series([{date: "2026-12-15", value: 19}], "vxn"));
+  expect(vxn?.bars.map(row => row.date)).toEqual(["2026-12-16T21:05:00.000Z", "2026-12-16T21:15:00.000Z"]);
+  expect(vxn?.candle?.value).toBe(22);
+});
+
+it("marks lagging closes and suspends stale dip signals when the session advances before the snapshot", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-16T20:59:00Z"));
+  const daily = [{date: "2026-12-14", value: 100}, {date: "2026-12-15", value: 89}];
+  const stocks = series(daily);
+  const data = {...marketData(stocks, series(daily, "qqq"), {...stocks, id: "spx"},
+    series([{date: "2026-12-15", value: 27}], "vix")), expected_session: "2026-12-15", intraday_enabled: true};
+  const bar = {date: "2026-12-16T20:55:00Z", open: 90, low: 89, high: 92, value: 91};
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/market/summary" ? Response.json(data)
+    : Response.json({configured: true, session: "2026-12-16", bars: data.expected_session === "2026-12-16" ? {spy: [bar]} : {}})));
+  function Dashboard() {
+    return <MarketOverview {...useMarket(true)} onCryptoChange={() => {}}/>;
+  }
+  await act(async () => { render(<Dashboard/>); });
+  const dip = screen.getByRole("region", {name: "SPX dip signals"});
+  expect(dip).toHaveTextContent("Triggered");
+  expect(screen.queryByText("As of Dec 15")).toBeNull();
+  data.expected_session = "2026-12-16";
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(screen.getByRole("button", {name: "View S&P 500 history"})).toHaveTextContent("16:00 ET$91.00");
+  expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).toHaveTextContent("As of Dec 15");
+  expect(screen.getByRole("button", {name: "View S&P 500 volatility history"})).toHaveTextContent("As of Dec 15");
+  expect(dip).toHaveTextContent("Unavailable");
+  expect(dip).not.toHaveTextContent("Triggered");
+  data.as_of = "2026-12-16T21:10:00Z";
+  data.indicators = data.indicators.map(item => ({...item, as_of: data.expected_session,
+    history: [...item.history, {date: data.expected_session, value: item.value!}]}));
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(screen.queryByText("As of Dec 15")).toBeNull();
+  expect(screen.getByRole("button", {name: "View S&P 500 history"})).toHaveTextContent("$89.00");
+  expect(dip).toHaveTextContent("Triggered");
+});
+
 it("shows delayed index bars and point changes without mixing today's VIX into daily dip signals", async () => {
   vi.useFakeTimers({toFake: ["Date"]});
   vi.setSystemTime(new Date("2026-12-16T15:00:00Z"));
@@ -107,6 +150,8 @@ it("isolates missing and invalid volatility bars from the rest of the feed", asy
 });
 
 it("uses completed five-minute closes on ETF charts and 1D sectors until official closes arrive", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-16T21:05:00Z"));
   const daily = [{date: "2026-10-01", value: 90}, {date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}];
   const data: MarketSnapshot = {
     as_of: "2026-12-15", warnings: [], intraday_enabled: true,
@@ -148,8 +193,15 @@ it("uses completed five-minute closes on ETF charts and 1D sectors until officia
   expect(container.querySelectorAll(".market-candles rect")).toHaveLength(1);
   expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).toHaveTextContent("$101.00");
   fireEvent.click(screen.getByText("All"));
-  fireEvent.click(sectors.getByText("1D"));
   const close = {date: payload.session, value: 97};
+  rerender(<MarketOverview {...marketProps} data={{...data, expected_session: close.date,
+    sectors: data.sectors.map((s, i) => i ? s : {...s, as_of: close.date}),
+  }}/>);
+  expect(sectors.getByText("Awaiting Dec 16 close")).toBeVisible();
+  fireEvent.click(sectors.getByText("1D"));
+  expect(sectors.getAllByText("+8.00%")).toHaveLength(10);
+  expect(sectors.getByText("+1.00%")).toBeVisible();
+  expect(sectors.queryByText(/Awaiting/)).toBeNull();
   rerender(<MarketOverview {...marketProps} data={{...data,
     indicators: data.indicators.map(s => ({...s, history: [...daily, close], as_of: close.date, value: close.value})),
     sectors: data.sectors.map(s => ({...s, as_of: close.date})),
@@ -212,6 +264,23 @@ it("keeps delayed bars usable without claiming percentiles when daily history fa
   expect(panel.getByText(/09:35 ET · Delayed/)).toBeVisible();
   expect(panel.queryByText("All")).toBeNull();
   expect(panel.queryByLabelText("Historical volatility percentiles")).toBeNull();
+});
+
+it("keeps the latest session on screen while a new daily snapshot loads", async () => {
+  const spy = series([{date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}]);
+  const data = {...marketData(spy), intraday_enabled: true, partial_history: ["spy"]};
+  const bar = {date: "2026-12-16T20:55:00Z", open: 100, low: 99, high: 106, value: 105};
+  const history = vi.fn().mockResolvedValueOnce(Response.json(spy)).mockReturnValue(new Promise(() => {}));
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/market/history/spy" ? history()
+    : Response.json({configured: true, session: "2026-12-16", bars: {spy: [bar]}})));
+  const {rerender} = render(<MarketOverview {...marketProps} data={data}/>);
+  const panel = within(await screen.findByRole("region", {name: "S&P 500 history"}));
+  await panel.findByText("All");
+  expect(panel.getByText("$105.00")).toBeVisible();
+  rerender(<MarketOverview {...marketProps} data={{...data, as_of: "2026-12-16T21:01:00Z"}}/>);
+  expect(await panel.findByText("Updating chart…")).toBeVisible();
+  expect(panel.getByText("$105.00")).toBeVisible();
+  expect(panel.getByText("1D")).toHaveAttribute("aria-pressed", "true");
 });
 
 it("updates a selected 5Y chart, quotes and drawdowns without changing cached closes", async () => {

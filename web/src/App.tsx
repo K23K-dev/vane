@@ -113,9 +113,10 @@ function Dashboard() {
   const [compact, setCompact] = useState(() => readLocal(compactKey) === "true");
   const market = useMarket((view === "market" && !cryptoOpen) || view === "cycles" || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
-    if (market.saved) return null;
-    const reading = market.data?.indicators.find(indicator => indicator.id === id);
-    return reading?.as_of ? reading.value : null;
+    if (market.saved || !market.data) return null;
+    const reading = market.data.indicators.find(indicator => indicator.id === id);
+    if (!reading?.as_of || (market.data.expected_session && reading.as_of < market.data.expected_session)) return null;
+    return reading.value;
   }
 
   useEffect(() => {

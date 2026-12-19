@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
@@ -6,7 +6,19 @@ import pytest
 from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.prices.base import PriceHistoryResult
 from backend.prices.models import PriceBar
-from backend.prices.service import ChartService
+from backend.prices.service import ChartService, chart_schedule
+
+
+@pytest.mark.parametrize(("hour", "through", "retry"), [
+    (18, date(2026, 11, 25), "2026-11-27T18:20:00+00:00"),  # Previous session, before Thanksgiving.
+    (19, date(2026, 11, 25), "2026-11-27T20:15:00+00:00"),  # Back off after an hour.
+    (18, date(2026, 11, 24), "2026-11-30T21:15:00+00:00"),  # Longer suspension.
+    (18, date(2026, 11, 27), "2026-11-30T21:15:00+00:00"),  # Latest bar, wait for Monday.
+])
+def test_completed_session_and_next_chart_check(hour, through, retry):
+    completed, refresh = chart_schedule(datetime(2026, 11, 27, hour, 15, tzinfo=UTC), through)
+    assert completed == date(2026, 11, 27)
+    assert refresh == datetime.fromisoformat(retry)
 
 
 def test_search_filters_listings_and_chart_resolves_us_share_class(monkeypatch) -> None:

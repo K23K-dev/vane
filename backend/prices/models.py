@@ -35,6 +35,8 @@ class ChartResponse(BaseModel):
     exchange: str | None = None
     currency: str = "USD"
     as_of: date | None = None
+    completed_session: date | None = None
+    refresh_at: datetime | None = None
     fetched_at: datetime
     sources: dict[str, str]
     warnings: list[str]

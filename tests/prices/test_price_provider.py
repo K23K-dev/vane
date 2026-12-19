@@ -60,6 +60,26 @@ def test_yahoo_provider_returns_and_caches_only_sessions_in_range(
     assert cached.bars == result.bars
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    class Clock(datetime):
+        instant: datetime
+
+        @classmethod
+        def now(cls, tz=UTC):
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr("backend.prices.yahoo.datetime", Clock)
+    return Clock
+
+
+def candle(day):
+    return pd.DataFrame(
+        {"Open": [100.0], "High": [105.0], "Low": [98.0], "Close": [105.0]},
+        index=[day],
+    )
+
+
 @pytest.mark.parametrize(
     ("cutoff", "expected_close"),
     [
@@ -69,31 +89,55 @@ def test_yahoo_provider_returns_and_caches_only_sessions_in_range(
     ],
 )
 def test_yahoo_cache_refreshes_once_at_weekday_close(
-    tmp_path, monkeypatch, cutoff, expected_close
+    tmp_path, monkeypatch, cutoff, expected_close, clock
 ) -> None:
-    now = cutoff - timedelta(minutes=30)
-
-    class Clock(datetime):
-        @classmethod
-        def now(cls, tz=UTC):
-            return now.astimezone(tz)
-
-    monkeypatch.setattr("backend.prices.yahoo.datetime", Clock)
+    clock.instant = cutoff - timedelta(minutes=30)
     provider = YahooPriceProvider(DiskCache(tmp_path))
-    frame = pd.DataFrame(
-        {"Open": [100.0], "High": [105.0], "Low": [98.0], "Close": [105.0]},
-        index=[cutoff.date()],
-    )
+    frame = candle(cutoff.date())
     download = Mock(side_effect=[frame, frame.assign(Close=99.0)])
     monkeypatch.setattr(provider, "_download", download)
 
     assert provider.history("EXMP", "max").bars[-1].close == 105.0
-    now = cutoff - timedelta(seconds=1)
+    clock.instant = cutoff - timedelta(seconds=1)
     assert provider.history("EXMP", "max").bars[-1].close == 105.0
     download.assert_called_once()
 
-    now = cutoff
+    clock.instant = cutoff
     assert provider.history("EXMP", "max").bars[-1].close == expected_close
-    now += timedelta(minutes=30)
+    clock.instant += timedelta(minutes=30)
     assert provider.history("EXMP", "max").bars[-1].close == expected_close
     assert download.call_count == (2 if cutoff.weekday() < 5 else 1)
+
+
+def test_late_close_retries_then_caches_after_short_session(tmp_path, monkeypatch, clock):
+    # Friday after Thanksgiving closes at 13:00 Eastern.
+    cutoff = datetime(2026, 11, 27, 18, 15, tzinfo=UTC)
+    clock.instant = cutoff - timedelta(minutes=30)
+    provider = YahooPriceProvider(DiskCache(tmp_path))
+    frame = candle(cutoff.date())
+    late = candle(date(2026, 11, 25))
+    download = Mock(side_effect=[frame, late, frame.assign(Close=99.0)])
+    monkeypatch.setattr(provider, "_download", download)
+
+    assert provider.history("EXMP", "max").bars[-1].close == 105.0
+    clock.instant = cutoff
+    assert provider.history("EXMP", "max").bars[-1].date == date(2026, 11, 25)
+    clock.instant += timedelta(minutes=4)
+    assert provider.history("EXMP", "max").bars[-1].date == date(2026, 11, 25)
+    clock.instant += timedelta(minutes=1)
+    assert provider.history("EXMP", "max").bars[-1].close == 99.0
+    clock.instant += timedelta(minutes=5)
+    assert provider.history("EXMP", "max").bars[-1].close == 99.0
+    assert download.call_count == 3
+
+
+@pytest.mark.parametrize("last", [None, date(2026, 8, 14)])
+def test_no_rapid_retries_for_empty_or_long_inactive_tickers(tmp_path, monkeypatch, last, clock):
+    clock.instant = datetime(2026, 12, 7, 21, 15, tzinfo=UTC)
+    provider = YahooPriceProvider(DiskCache(tmp_path))
+    download = Mock(return_value=candle(last) if last else pd.DataFrame())
+    monkeypatch.setattr(provider, "_download", download)
+    provider.history("EXMP", "max")
+    clock.instant += timedelta(minutes=30)
+    provider.history("EXMP", "max")
+    download.assert_called_once()

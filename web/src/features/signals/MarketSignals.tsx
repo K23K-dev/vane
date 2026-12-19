@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, RotateCcw } from "lucide-react";
 import Dropdown from "../../components/Dropdown";
 import { LoadingChart } from "../../components/Loading";
+import { formatDate } from "../../lib/format";
 import { useHistory } from "../../lib/useHistory";
 import { useTabCache } from "../../lib/tabCache";
 import { analyzeConditions, type Metric, type Rule, type RuleContext } from "./conditions";
@@ -163,7 +164,11 @@ function HistoricalConditions(props: Props) {
   const fallback = !ready && last?.rules === rules && last.skipOverlaps === skipOverlaps && last.result.episodes.length
     ? last.result : null;
   const result = fallback ?? computed;
-  const notice = fallback ? (unavailable.length ? "Refresh failed. Showing previous results." : "Updating history…") : archiveNotice;
+  const missing = props.data?.indicators.filter(s => (s.id === "spx" || (volatility && s.id === "vix"))
+    && s.as_of && props.data?.expected_session && s.as_of < props.data.expected_session);
+  const lag = missing?.map(s => s.id.toUpperCase() + " through " + formatDate(s.as_of)).join(" · ");
+  const notice = fallback ? (unavailable.length ? "Refresh failed. Showing previous results." : "Updating history…")
+    : lag || archiveNotice;
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
       : spx.error ? "SPX history is unavailable. Refresh to try again."

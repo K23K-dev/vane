@@ -9,7 +9,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.cache import DiskCache
+from backend.hosted import crypto
 from backend.hosted import api as hosted_api, snapshots as cloud
+from backend.market import api as market_api
 from backend.market.indicators import Candle, MarketService
 
 
@@ -70,6 +72,8 @@ def deployed(monkeypatch):
     store = PrivateStore()
     data = payloads(clock.now)
     monkeypatch.setattr(cloud, "datetime", Clock)
+    monkeypatch.setattr(market_api, "datetime", Clock)
+    monkeypatch.setattr(cloud, "_repair", None)
     monkeypatch.setattr(cloud, "_blobs", store)
     monkeypatch.setattr(cloud, "_fetch", lambda section: data[section])
     monkeypatch.setenv("BLOB_STORE_ID", "store_test")
@@ -104,6 +108,80 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
     for hour in (0, 22):
         assert cloud._slot(datetime(2026, 12, 14, hour, tzinfo=UTC)) == date(2026, 12, 11)
     assert cloud._slot(datetime(2026, 12, 12, 23, tzinfo=UTC)) == date(2026, 12, 11)
+
+
+def test_overlay_advances_at_early_close_and_preserves_prices_during_outage(deployed, monkeypatch, tmp_path):
+    clock, store, data = deployed
+    clock.now = datetime(2026, 11, 25, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    service = MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(cloud, "market_service", lambda: service)
+    requests = []
+
+    def download(info, *_):
+        requests.append(info.symbol)
+        if info.id != "spy" or requests.count("SPY") == 1:
+            return []
+        return [(date(2026, 11, 25), 550), (date(2026, 11, 27), 555)]
+
+    monkeypatch.setattr(service, "_download", download)
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        clock.now = datetime(2026, 11, 27, 18, 14, tzinfo=UTC)
+        before = client.get("/api/market/summary").json()
+        assert before["expected_session"] == "2026-11-27"
+        assert before["indicators"][0]["as_of"] == "2026-11-25" and not requests
+        clock.now += timedelta(minutes=1)
+        assert client.get("/api/market/summary").json()["as_of"] == before["as_of"]
+        assert client.get("/api/market/history/spy").json()["value"] == 550
+        assert requests.count("SPY") == 1
+        clock.now += timedelta(minutes=5)
+        updated = client.get("/api/market/summary").json()
+        assert updated["indicators"][0]["value"] == 555
+        assert updated["sectors"] == before["sectors"]
+        assert updated["as_of"] != before["as_of"]
+        history = client.get("/api/market/history/spy")
+        assert history.headers["x-market-snapshot"] == updated["as_of"]
+        assert history.json()["history"][-1]["date"] == "2026-11-27"
+        assert requests.count("SPY") == 2
+        assert cloud.read_snapshot("market").indicators[0].value == 550
+
+
+def test_overnight_job_updates_only_late_feeds_and_survives_cold_start(deployed, monkeypatch, tmp_path):
+    from backend.hosted import crypto
+
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 18, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    market = data["market"]
+    market["indicators"].extend([sentiment("2026-12-17"),
+                                 {**market["indicators"][0], "id": "effr", "as_of": "2026-12-17"}])
+    market["warnings"] = ["CNN Fear & Greed: latest source observation is dated 2026-12-17."]
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    original = store.files.copy()
+    service = MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(cloud, "market_service", lambda: service)
+    monkeypatch.setattr(crypto, "refresh_crypto", lambda: "saved")
+    calls = []
+
+    def download(info, *_):
+        calls.append(info.id)
+        return [(date(2026, 12, 17), 20, "extreme fear"), (date(2026, 12, 18), 36, "fear")]
+
+    monkeypatch.setattr(service, "_download", download)
+    clock.now = datetime(2026, 12, 19, 4, 15, tzinfo=UTC)
+    result = cloud.refresh_snapshots(settle=True)
+    assert result["status"] == "complete" and result["sections"]["market"] == "saved"
+    assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "already_saved"
+    assert all(store.files[key] == value for key, value in original.items())
+    cloud._memory.clear()
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        summary = client.get("/api/market/summary").json()
+        assert summary["indicators"][1]["as_of"] == "2026-12-18"
+        assert summary["indicators"][2]["as_of"] == "2026-12-17"
+        assert not summary["warnings"]
+        assert client.get("/api/market/history/fear_greed").json()["value"] == 36
+    assert calls == ["fear_greed"]
 
 
 def test_market_reuses_validated_histories_until_slot_changes_and_retries_missing_days(deployed, monkeypatch):
@@ -162,7 +240,7 @@ def test_cold_summary_reads_only_the_compact_snapshot_and_matches_history(deploy
         assert response.headers["content-encoding"] == "gzip"
         assert response.headers["cache-control"] == "private, no-store"
         brief = response.json()
-        assert brief == {**published, "intraday_enabled": True}
+        assert brief == {**published, "intraday_enabled": True, "expected_session": "2026-12-09"}
         assert brief["warnings"] == market["warnings"]
         assert brief["partial_history"] == ["spy"]
         assert brief["prior_highs"]["spy"] == market["indicators"][0]["history"][0]
@@ -248,6 +326,7 @@ def test_invalid_chart_falls_back_to_full_publication(deployed, issue):
 @pytest.mark.parametrize("failure", ["missing", "corrupt", "offline"])
 def test_summary_failure_uses_current_full_market_instead_of_older_summary(deployed, monkeypatch, failure):
     clock, store, data = deployed
+    monkeypatch.setattr(cloud, "_update_closes", lambda saved, *_: saved)
     assert cloud.refresh_snapshots()["status"] == "complete"
     cloud._memory.clear()
     assert cloud.read_snapshot("summary").indicators[0].value == 550
@@ -666,3 +745,84 @@ def test_official_blob_sdk_sends_scoped_oidc_and_immutable_private_upload(monkey
         client.put(path, b"test bytes")
         assert client.get(path) == b"test bytes"
     assert calls == ["GET", "PUT", "GET"]
+
+
+@pytest.fixture
+def crypto_feeds(deployed, monkeypatch):
+    from backend.market.indicators import FEAR_GREED, _equity, _indicator
+
+    clock, store, _ = deployed
+    clock.now = datetime(2026, 12, 19, 4, tzinfo=UTC)  # Saturday, after UTC rollover
+    monkeypatch.setattr(crypto, "datetime", cloud.datetime)
+    monkeypatch.setattr(crypto, "BTC_START", clock.now.date() - timedelta(days=1))
+
+    def prices(cache, *, now):
+        return _indicator(_equity("BTC", "Bitcoin"), [
+            Candle(now.date() - timedelta(days=1), 100, 98, 102, 95),
+            Candle(now.date(), 108, 100, 110, 99),
+        ])
+
+    def sentiment(cache, *, now):
+        score = _indicator(FEAR_GREED, [(now.date(), 35, "fear")])
+        return score.model_copy(update={"id": "crypto_fear_greed"})
+
+    monkeypatch.setattr(crypto, "bitcoin", prices)
+    monkeypatch.setattr(crypto, "crypto_sentiment", sentiment)
+    crypto._recent.cache_clear()
+    yield clock, store, prices(None, now=clock.now), sentiment(None, now=clock.now)
+    crypto._recent.cache_clear()
+
+
+def test_crypto_day_is_immutable_excludes_spot_and_retains_only_three_days(crypto_feeds):
+    clock, store, btc, score = crypto_feeds
+    for _ in range(4):
+        assert crypto.refresh_crypto() == "saved"
+        assert crypto.refresh_crypto() == "already_saved"
+        saved = crypto._read(clock.now.date())
+        prices, sentiment = saved.indicators
+        assert prices.value is prices.change is prices.change_pct is None
+        assert len(prices.history) == 1 and prices.history[-1].value == 100
+        assert prices.history[-1].date == clock.now.date() - timedelta(days=1)
+        assert sentiment.as_of == clock.now.date() and sentiment.value == 35
+        clock.now += timedelta(days=1)
+    assert len(store.files) == 3 and len(store.deletes) == 1
+    assert not crypto._read(score.as_of)
+
+
+def test_hosted_crypto_reads_backup_only_to_repair_missing_or_lagging_feeds(crypto_feeds, monkeypatch):
+    clock, store, btc, score = crypto_feeds
+    assert crypto.refresh_crypto() == "saved"
+    store.reads.clear()
+    app = hosted_api.create_hosted_app(FastAPI())
+    with TestClient(app) as client:
+        monkeypatch.setattr(market_api, "bitcoin", lambda cache: btc)
+        monkeypatch.setattr(market_api, "crypto_sentiment", lambda cache: score)
+        assert client.get("/api/crypto/btc").json()["series"]["value"] == 108
+        assert client.get("/api/crypto/crypto_fear_greed/history").json()["value"] == 35
+        assert not store.reads
+        # A spot request that crossed UTC midnight is no longer current.
+        previous = btc.model_copy(update={"history": btc.history[:1], "as_of": btc.history[0].date})
+        assert crypto.fallback(previous).value is None
+        btc.history.pop(0)
+        repaired = client.get("/api/crypto/btc/history").json()
+        assert repaired["value"] == 108 and len(repaired["history"]) == 2
+        score.as_of -= timedelta(days=1)
+        assert client.get("/api/crypto/crypto_fear_greed").json()["series"]["as_of"] == "2026-12-19"
+        btc.history.clear()
+        btc.as_of = btc.value = None
+        restored = client.get("/api/crypto/btc").json()["series"]
+        assert restored["value"] is None and restored["as_of"] == "2026-12-18"
+        assert len(store.reads) == 1
+        clock.now += timedelta(days=3)
+        assert crypto.fallback(btc) is btc
+
+
+def test_crypto_does_not_publish_stale_or_invalid_data(crypto_feeds, monkeypatch):
+    clock, store, btc, score = crypto_feeds
+    monkeypatch.setattr(crypto, "bitcoin", lambda *args, **kwargs: btc)
+    btc.history[0].high = 50
+    assert crypto.refresh_crypto() == "incomplete"
+    btc.history[0].high = 102
+    clock.now += timedelta(days=2)
+    assert crypto.refresh_crypto() == "incomplete"
+    assert not store.files

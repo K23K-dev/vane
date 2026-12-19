@@ -94,8 +94,11 @@ describe("Vane", () => {
   });
 
   function chart(ticker: string, closes: number[]) {
+    const closed = Date.now() >= Date.parse("2025-03-14T20:15:00Z");
     return response({
       ticker, company_name: ticker + " Fund",
+      completed_session: closed ? "2025-03-14" : "2025-03-13",
+      refresh_at: closed ? "2025-03-17T20:15:00Z" : "2025-03-14T20:15:00Z",
       prices: closes.map((close, i) => ({
         date: new Date(Date.UTC(2025, 2, 15 - closes.length + i)).toISOString().slice(0, 10),
         open: close, close, low: close - 1, high: close + 1, volume: 1000,
@@ -427,6 +430,26 @@ describe("Vane", () => {
     expect(await screen.findByRole("button", { name: "Covered call", pressed: true })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Cash-secured put" }));
     expect(window.location.search).toBe("?view=options");
+  });
+
+  it("withholds a prior-session volatility reading in Options until the next close arrives", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-16T20:59:00Z"));
+    window.history.replaceState({}, "", "/?view=options&symbol=QQQ");
+    const vxn = {id: "vxn", as_of: "2026-12-15", value: 23.5, history: []};
+    const data = {as_of: "2026-12-15", expected_session: "2026-12-15", indicators: [vxn], sectors: [], warnings: []};
+    vi.stubGlobal("fetch", (url: string) => url === "/api/market/summary" ? response(data) : response({}, 503));
+    render(<App/>);
+    expect(await screen.findByText("23.50")).toBeVisible();
+    data.expected_session = "2026-12-16";
+    vi.setSystemTime(new Date("2026-12-16T21:05:00Z"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(screen.queryByText("23.50")).toBeNull();
+    vxn.as_of = data.as_of = data.expected_session;
+    vxn.value = 26.25;
+    vi.setSystemTime(new Date("2026-12-16T21:25:00Z"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByText("26.25")).toBeVisible();
   });
 
   it("shows useful market errors for both JSON and non-JSON responses", async () => {

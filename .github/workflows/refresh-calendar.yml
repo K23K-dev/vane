@@ -4,6 +4,8 @@ on:
   schedule:
     # After U.S. morning releases and before the Vercel evening snapshot.
     - cron: "23 15,21 * * 1-5"
+    # Pick up late Treasury and TSP releases after the U.S. business day.
+    - cron: "23 4 * * 2-6"
     - cron: "23 10 * * 6"
   workflow_dispatch:
   push:
@@ -13,7 +15,9 @@ on:
       - scripts/build_pages.py
       - scripts/build_bls_calendar.py
       - scripts/sources.html
+      - backend/backtest/public.py
       - backend/market/macro.py
+      - backend/market/sessions.py
       - backend/market/fred_daily.py
       - backend/market/vxo.py
       - backend/calendars/economic.py
@@ -41,14 +45,19 @@ jobs:
           enable-cache: true
           cache-suffix: hosted
       - run: uv sync --locked
-      - name: Validate and package the calendar and FRED data together
+      - name: Download official TSP share prices
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Invoke-WebRequest -Uri 'https://www.tsp.gov/data/fund-price-history.csv' -OutFile "$env:RUNNER_TEMP/tsp.csv" -TimeoutSec 20
+      - name: Validate and package the calendar, FRED and Backtest data
         env:
           REFRESH_BLS: ${{ github.event_name != 'schedule' || github.event.schedule == '23 10 * * 6' }}
         run: |
           args=()
           if [[ "$REFRESH_BLS" == "true" ]]; then args+=(--refresh-bls); fi
-          .venv/bin/python -m scripts.build_pages --output "$RUNNER_TEMP/pages" "${args[@]}"
-          for file in bls-calendar.json fred-macro.json fred-vxo.csv index.html; do
+          .venv/bin/python -m scripts.build_pages --output "$RUNNER_TEMP/pages" --tsp "$RUNNER_TEMP/tsp.csv" "${args[@]}"
+          for file in bls-calendar.json fred-macro.json fred-vxo.csv tsp-fund-prices.csv index.html; do
             test -s "$RUNNER_TEMP/pages/$file"
           done
       - name: Package the verified data

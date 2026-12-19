@@ -32,8 +32,10 @@ from backend.market.indicators import (
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
     SPX,
+    MarketIndicator,
     MarketSnapshot,
     _indicator,
+    _latest_close_check,
     is_current_sentiment,
     supplement_spx,
 )
@@ -48,7 +50,7 @@ MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": Ec
 # Fixed views of a single successful publication, never additional scheduled jobs.
 CHARTS = ("spy", "qqq", "spx")
 _MARKET_VIEWS = {"summary": MarketSummary, **dict.fromkeys(CHARTS, _Chart)}
-_READ_MODELS = {**MODELS, **_MARKET_VIEWS}
+_READ_MODELS = {**MODELS, **_MARKET_VIEWS, "settlement": MarketSnapshot, "crypto": MarketSnapshot}
 PREFIX = "disclosed-dashboard"
 MAX_BYTES = 12 * 1024 * 1024
 REFRESH_SECONDS = 225
@@ -57,10 +59,14 @@ SnapshotBody = MarketSnapshot | EarningsCalendar | EconomicCalendar
 SavedSnapshot = tuple[date, SnapshotBody]
 _memory: dict[str, tuple[float, date, SavedSnapshot | None]] = {}
 _locks = {name: threading.Lock() for name in _READ_MODELS}
-_pool = ThreadPoolExecutor(max_workers=len(MODELS), thread_name_prefix="hosted-feed")
+_pool = ThreadPoolExecutor(max_workers=len(MODELS) + 1, thread_name_prefix="hosted-feed")
 _batch_lock = threading.Lock()
 _running: dict[str, Future] = {}
 log = logging.getLogger(__name__)
+
+# One worker shares a repair across summary, chart and full-history requests.
+_repair_lock = threading.Lock()
+_repair: tuple[datetime, date, datetime, MarketSnapshot] | None = None
 
 
 def _configured() -> bool:
@@ -319,6 +325,28 @@ def _calendar_snapshot(
                             unavailable_sources=sorted(failed), warnings=warnings)
 
 
+def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketIndicator | None:
+    """Keep earlier history when a cold worker receives only a short update."""
+    if fresh.id == FORWARD_PE.id:
+        values = {p.date: p.value for p in saved.history}
+        values.update((p.date, p.value) for p in fresh.history)
+        if len(values) > len(fresh.history):
+            return _indicator(FORWARD_PE, sorted(values.items())).model_copy(
+                update={"attribution": fresh.attribution})
+        return fresh
+    if fresh.id == SPX.id:
+        fresh = supplement_spx(fresh, saved)
+    if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
+        # A stock split can change the scale. Join only at an identical close.
+        first = fresh.history[0]
+        overlap = next((i for i, p in enumerate(saved.history)
+                        if p.date == first.date and p.value == first.value), None)
+        if overlap is None:
+            return None
+        return fresh.model_copy(update={"history": saved.history[:overlap] + fresh.history})
+    return fresh
+
+
 def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, today: date) -> MarketSnapshot:
     # A daily publication must not give an older observation a fresh lifetime.
     indicators = current.indicators.copy()
@@ -343,23 +371,8 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
-                if info == SPX:
-                    merged = supplement_spx(fresh, saved)
-                    # Only reconnect a truncated download at an identical close.
-                    if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
-                        first = fresh.history[0]
-                        overlap = next((i for i, p in enumerate(saved.history)
-                                        if p.date == first.date and p.value == first.value), None)
-                        if overlap is not None:
-                            merged = merged.model_copy(update={"history": saved.history[:overlap] + merged.history})
-                    indicators[index] = merged
-                elif info == FORWARD_PE:
-                    # A cold worker has no disk history if the provider returns a shorter window.
-                    values = {p.date: p.value for p in saved.history}
-                    values.update((p.date, p.value) for p in fresh.history)
-                    if len(values) > len(fresh.history):
-                        merged = _indicator(info, sorted(values.items()))
-                        indicators[index] = merged.model_copy(update={"attribution": fresh.attribution})
+                if info in (SPX, FORWARD_PE):
+                    indicators[index] = _preserve_history(fresh, saved) or fresh
                 continue
             indicators[index] = saved
         warnings.append(f"{info.label}: showing the saved reading from {saved.as_of}.")
@@ -397,6 +410,80 @@ def _earnings_usable(current: EarningsCalendar, previous: EarningsCalendar | Non
     )
 
 
+def _pending(market: MarketSnapshot, day: date) -> set[str]:
+    # Monthly data has its own release calendar. EFFR is published in arrears.
+    pending = set()
+    for series in market.indicators:
+        if series.id in {"cape", "margin_debt"}:
+            continue
+        due = _previous_weekday(day) if series.id == "effr" else day
+        if not series.as_of or series.as_of < due:
+            pending.add(series.id)
+    if any(not s.as_of or s.as_of < day for s in market.sectors):
+        pending.add("sector_breadth")
+    return pending
+
+
+def _update_closes(saved: MarketSnapshot, now: datetime, day: date) -> MarketSnapshot:
+    pending = _pending(saved, day)
+    if not pending:
+        return saved
+    fresh = market_service().snapshot(only=pending, now=now)
+    previous = {s.id: s for s in saved.indicators}
+    updates = {}
+    for series in fresh.indicators:
+        old = previous.get(series.id)
+        if (not old or not series.as_of or series.as_of > day or series.value is None
+                or (old.as_of and series.as_of <= old.as_of) or not series.history):
+            continue
+        merged = _preserve_history(series, old)
+        if merged is not None:
+            updates[series.id] = merged
+    sectors = {s.ticker: s for s in fresh.sectors if s.day_pct is not None and s.as_of == day}
+    advanced = [sectors.get(s.ticker, s) if not s.as_of or s.as_of < day else s for s in saved.sectors]
+    if not updates and advanced == saved.sectors:
+        return saved
+    resolved = tuple(previous[key].label + ": " for key in updates)
+    return MarketSnapshot(
+        as_of=now, indicators=[updates.get(s.id, s) for s in saved.indicators], sectors=advanced,
+        warnings=[w for w in saved.warnings if not w.startswith(resolved)],
+    )
+
+
+def current_market(saved: MarketSnapshot) -> MarketSnapshot:
+    """Skip all IO for current views. Repair a late feed even before the evening job."""
+    global _repair
+    now = datetime.now(UTC)
+    day = _latest_close_check(now).date()
+    if not _pending(saved, day) or not _configured():
+        return saved
+    with _repair_lock:
+        cached = _repair
+        full = saved
+        if cached and cached[:2] == (saved.as_of, day):
+            if cached[3].as_of <= now < cached[2]:
+                return cached[3]
+            full = cached[3]
+        try:
+            if _slot(now) == day and _pending(full, day):
+                settled = _read_valid("settlement", _key("settlement", day))
+                if isinstance(settled, MarketSnapshot) and _market_usable(settled, full):
+                    full = settled
+        except Exception as exc:
+            log.warning("Settlement read failed (%s)", type(exc).__name__)
+        if isinstance(full, (MarketSummary, _Chart)):
+            full = read_snapshot("market")
+            if not isinstance(full, MarketSnapshot):
+                return saved
+        try:
+            full = _update_closes(full, now, day)
+        except Exception as exc:
+            log.warning("Close check failed (%s)", type(exc).__name__)
+        ttl = timedelta(minutes=5) if _pending(full, day) else timedelta(days=1)
+        _repair = (saved.as_of, day, now + ttl, full)
+        return full
+
+
 def _prune(section: str) -> None:
     if section == "charts":
         # One listing and at most one batched delete for all three charts.
@@ -431,12 +518,25 @@ def _save_views(market: MarketSnapshot, today: date, deadline: float) -> None:
             log.warning("Could not prune %s (%s)", section, type(exc).__name__)
 
 
-def _capture(section: str, today: date, deadline: float) -> str:
+def _capture(section: str, today: date, deadline: float, settle: bool = False) -> str:
     saved = _load(section, today)
-    if saved and saved[0] == today:
-        return "already_saved"
     previous = saved[1] if saved else None
-    result = MODELS[section].model_validate(_fetch(section))
+    if saved and saved[0] == today:
+        if not settle or section != "market":
+            return "already_saved"
+        # The second job can extend the evening snapshot, never overwrite it.
+        now = datetime.now(UTC)
+        day = _latest_close_check(now).date()
+        if day != today or not _pending(previous, day):
+            return "already_saved"
+        section = "settlement"
+        if _read_valid(section, _key(section, today)) is not None:
+            return "already_saved"
+        result = _update_closes(previous, now, day)
+        if result is previous or not _market_usable(result, previous):
+            return "upstream_partial"
+    else:
+        result = MODELS[section].model_validate(_fetch(section))
     if section == "market":
         if previous:
             result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
@@ -446,7 +546,7 @@ def _capture(section: str, today: date, deadline: float) -> str:
         result = _calendar_snapshot(result, previous, datetime.now(UTC))
         if result is None:
             return "upstream_partial"
-    elif not _earnings_usable(result, previous):
+    elif section == "earnings" and not _earnings_usable(result, previous):
         return "upstream_partial"
     body = result.model_dump_json().encode()
     if len(body) > MAX_BYTES:
@@ -470,18 +570,23 @@ def _capture(section: str, today: date, deadline: float) -> str:
     return "saved"
 
 
-def refresh_snapshots() -> dict:
+def refresh_snapshots(*, settle: bool = False) -> dict:
     if not _configured():
         return {"status": "unconfigured", "sections": {}}
     with _batch_lock:
         if any(not job.done() for job in _running.values()):
             return {"status": "busy", "sections": {}}
         deadline = time.monotonic() + REFRESH_SECONDS
-        today = _slot(datetime.now(UTC))
+        now = datetime.now(UTC)
+        today = _slot(now)
         _running.clear()
         # Preserve Vercel's request-scoped OIDC credentials in the workers.
-        _running.update({name: _pool.submit(copy_context().run, _capture, name, today, deadline)
-                         for name in MODELS})
+        if not settle or now.weekday() in range(1, 6):
+            _running.update({name: _pool.submit(copy_context().run, _capture, name, today, deadline, settle)
+                             for name in MODELS})
+        if settle:
+            from backend.hosted.crypto import refresh_crypto
+            _running["crypto"] = _pool.submit(copy_context().run, refresh_crypto)
         jobs = dict(_running)
     completed, _ = wait(jobs.values(), timeout=max(0, deadline - time.monotonic()))
     sections = {}

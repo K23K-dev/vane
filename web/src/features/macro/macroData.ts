@@ -59,7 +59,7 @@ export function useMacro() {
   const [revision, refresh] = useState(0);
   useEffect(() => pollVisible(async (signal, background) => {
     const saved = cache.macro;
-    if ((!revision || background) && saved && recentlyLoaded(saved.received, saved.data.stale ? 300_000 : 3600_000)) return;
+    if ((!revision || background) && saved && recentlyLoaded(saved.received, saved.data.stale ? 300_000 : 900_000)) return;
     setLoading(true);
     try {
       const raw = await fetchJson<MacroPayload>("/api/macro", signal);

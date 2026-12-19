@@ -5,7 +5,7 @@ import type { Indicator, Observation } from "../../lib/market";
 import { pollVisible } from "../../lib/refresh";
 import { hasPrices } from "../../charts/candles";
 
-type Bar = Observation & {open: number; high: number; low: number};
+type Bar = Observation & {open: number; high: number; low: number; closing_print?: boolean};
 
 type Feed = {
   configured: boolean;
@@ -45,9 +45,10 @@ export function intradaySeries(feed?: Feed, daily?: Indicator): Intraday | undef
   const day = feed.session;
   const rows = feed.bars[id];
   if (!rows?.length) return;
-  // Both feeds timestamp the start of each completed interval. Display the close.
+  // Bars are dated at the interval start. A separate closing print already
+  // carries its actual time, even when it replaces a missing final bar.
   const bars = rows.map(bar => ({
-    ...bar, date: new Date(Date.parse(bar.date) + 300_000).toISOString(),
+    ...bar, date: new Date(Date.parse(bar.date) + (bar.closing_print === true ? 0 : 300_000)).toISOString(),
   }));
   // An old daily snapshot must not turn a multi-session gain into a 1D move.
   const previous = daily.history.slice(-2).reverse().find(p => p.value > 0 && p.date < day &&
@@ -146,11 +147,27 @@ function validatedPrices(frame: Frame): Feed {
     bars, previous_closes, sectors: sector_as_of ? frame.sectors! : {}, sector_as_of, warning};
 }
 
-function merge(prior: Feed | undefined, next: Feed): Feed {
-  if (!prior || prior.session !== next.session || prior.source !== next.source) return next;
-  return {...next, bars: {...prior.bars, ...next.bars}, previous_closes: {...prior.previous_closes, ...next.previous_closes},
-    sectors: next.sector_as_of ? next.sectors : prior.sectors, sector_as_of: next.sector_as_of ?? prior.sector_as_of,
-    warning: next.warning ?? prior.warning};
+function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
+  if (!prior?.session || !next.session || prior.source !== next.source || prior.session < next.session) return next;
+  if (prior.session > next.session) return {...prior, warning: incomplete};
+  // Another server may still be catching up after the bell. Never roll back a
+  // verified quote, or carry one across trading sessions or providers.
+  const bars = {...next.bars};
+  let retained = false;
+  for (const id of ["spy", "qqq", "vix", "vxn"] as const) {
+    const old = prior.bars[id], fresh = bars[id];
+    if (old && (!fresh || Date.parse(old.at(-1)!.date) > Date.parse(fresh.at(-1)!.date))) {
+      bars[id] = old;
+      retained = true;
+    }
+  }
+  const keepSectors = prior.sector_as_of && (!next.sector_as_of ||
+    Date.parse(prior.sector_as_of) > Date.parse(next.sector_as_of));
+  const {sectors, sector_as_of} = keepSectors ? prior : next;
+  const fallback = retained || keepSectors ? incomplete : null;
+  const warning = next.warning ?? (completed ? fallback : prior.warning);
+  return {...next, bars, previous_closes: {...prior.previous_closes, ...next.previous_closes},
+    sectors, sector_as_of, warning};
 }
 
 // The intraday feed stays in the visible dashboard and never enters the daily cache.
@@ -170,15 +187,16 @@ export function useIntraday(enabled: boolean, revision?: number) {
         }
         const feed = merge(received, validatedPrices(frame));
         received = feed;
-        // Keep same-day siblings visible during refresh, then use only this response.
-        if (frame.done === true) setSession({feed, warning: feed.warning});
-        else setSession(previous => ({feed: merge(previous.feed, feed)}));
+        setSession(previous => {
+          const latest = merge(previous.feed, feed, frame.done);
+          return {feed: latest, warning: frame.done ? latest.warning : previous.warning};
+        });
       }
       try {
         await fetchStream("/api/market/intraday?stream=1", signal, (response, request) =>
           readFrames(response, request, receive));
       } catch {
-        if (!signal.aborted) setSession(received ? {feed: received, warning: incomplete}
+        if (!signal.aborted) setSession(previous => previous.feed ? {...previous, warning: incomplete}
           : {warning: "Intraday prices unavailable. Showing daily closes."});
       }
     });

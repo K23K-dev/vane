@@ -20,7 +20,9 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
   const { entry, failed } = useHistory(id, snapshot, revision, preview);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
   const spy = useHistory(id === "margin_debt" ? "spy" : undefined, snapshot, revision, comparison);
-  const session = entry?.snapshot === snapshot ? intraday : undefined;
+  // A newer summary can arrive before its history. Keep the current session
+  // visible while the previous history is still mounted.
+  const session = intraday && entry?.series.as_of && entry.series.as_of > intraday.day ? undefined : intraday;
   const indicator = useMemo(() => {
     let series = entry?.series;
     if (session && series) series = withSession(series, session);

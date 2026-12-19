@@ -2,23 +2,23 @@
 
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from math import isfinite
 from threading import Lock
 from time import monotonic
 
 import httpx
-from dateutil.easter import easter
 from pydantic import BaseModel, Field
 
 from backend.feed_http import market_client
 from backend.hosted.quotes import QuoteCache
-from backend.market.indicators import EASTERN, SECTORS
-from backend.options.chain import regular_close
+from backend.market.indicators import SECTORS
+from backend.market.sessions import EASTERN, regular_close, session
 
 INTERVAL = timedelta(minutes=5)
-DAY = timedelta(days=1)
+INDEX_EXTENSION = timedelta(minutes=15)
+SECOND = timedelta(seconds=1)
 FUNDS = ("spy", "qqq")
 VOLATILITY = ("vix", "vxn")
 
@@ -29,6 +29,7 @@ class Bar(BaseModel):
     high: float
     low: float
     value: float
+    closing_print: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class Intraday(BaseModel):
@@ -41,40 +42,6 @@ class Intraday(BaseModel):
     sectors: dict[str, float] = Field(default_factory=dict)
     sector_as_of: datetime | None = None
     warning: str | None = None
-
-
-def _trading_day(day: date) -> bool:
-    # Recurring NYSE closures. A Saturday New Year's Day is not observed on Friday.
-    # https://www.nyse.com/markets/hours-calendars
-    weekday = day.weekday()
-    if weekday >= 5:
-        return False
-    if weekday == 0 and (
-        (day.month in (1, 2) and 15 <= day.day <= 21)
-        or (day.month == 5 and day.day >= 25) or (day.month == 9 and day.day <= 7)
-    ):
-        return False
-    if day.month == 11 and weekday == 3 and 22 <= day.day <= 28:
-        return False
-    if day == easter(day.year) - 2 * DAY or day == date(2025, 1, 9):
-        return False
-    for month, number in ((1, 1), (6, 19), (7, 4), (12, 25)):
-        holiday = date(day.year, month, number)
-        if holiday.weekday() == 5 and month != 1:
-            holiday -= DAY
-        elif holiday.weekday() == 6:
-            holiday += DAY
-        if day == holiday:
-            return False
-    return True
-
-
-def _session(now: datetime) -> tuple[datetime, datetime]:
-    local = now.astimezone(EASTERN)
-    day = local.date() if local.time() >= time(9, 30) else local.date() - DAY
-    while not _trading_day(day):
-        day -= DAY
-    return datetime.combine(day, time(9, 30), EASTERN), regular_close(day)
 
 
 class _AccessError(Exception):
@@ -135,13 +102,18 @@ def _bars(key: str, ticker: str, opening: datetime, until: datetime) -> tuple[li
 
 def _sector_moves(quotes, opening: datetime, now: datetime, started: float) -> tuple[dict[str, float], datetime | None]:
     returns, times = {}, []
-    # A quote can update while the request is in flight.
+    closing = regular_close(opening.date())
+    # A quote can update while the request is in flight. After the bell only
+    # Yahoo's regular-session fields are requested, never the latest IEX trade.
     received = now + timedelta(seconds=monotonic() - started)
-    if received >= regular_close(opening.date()):
-        return {}, None
+    earliest = max(opening, received - 2 * INTERVAL)
+    latest = min(received, closing)
+    if now >= closing:
+        earliest = closing - SECOND
+        latest = min(received, closing + SECOND)
     for ticker, stamp, price, prior in quotes:
         if (isinstance(ticker, str) and ticker.upper() in SECTORS and _price(price) and _price(prior)
-                and stamp and max(opening, received - 2 * INTERVAL) <= stamp <= received):
+                and stamp and earliest <= stamp <= latest):
             returns[ticker.upper()] = (price / prior - 1) * 100
             times.append(stamp)
     # A partial batch would silently mix today's moves with yesterday's.
@@ -169,6 +141,17 @@ def _epoch(value: object) -> datetime | None:
     return None
 
 
+def _closing(ticker: str, equity_close: datetime) -> datetime:
+    # Regular Cboe volatility dissemination runs 15 minutes past the ETF close.
+    return equity_close + INDEX_EXTENSION if ticker in VOLATILITY else equity_close
+
+
+def _complete(bars: list[Bar] | None, closing: datetime) -> bool:
+    if not bars:
+        return False
+    return bars[-1].date == (closing if bars[-1].closing_print else closing - INTERVAL)
+
+
 def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[Bar], float | None]:
     try:
         symbol = ("^" if ticker in VOLATILITY else "") + ticker.upper()
@@ -184,7 +167,29 @@ def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[B
         quote = data["indicators"]["quote"][0]
         prices = zip(map(_epoch, data["timestamp"]), quote["open"], quote["high"],
                      quote["low"], quote["close"], strict=True)
-        bars = _completed_bars(prices, opening, min(until, last + timedelta(seconds=1)))
+        equity_close = regular_close(opening.date())
+        closing = _closing(ticker, equity_close)
+        # The VXN chart sometimes stops at 16:00 with a single print at its
+        # endpoint. That print is not a completed 16:00–16:05 interval.
+        period = meta.get("currentTradingPeriod") or {}
+        regular = period.get("regular") if isinstance(period, dict) else None
+        end = _epoch(regular.get("end")) if isinstance(regular, dict) else None
+        chart_end = equity_close if end == equity_close else closing
+        bars = _completed_bars(prices, opening, min(until, chart_end, last + SECOND))
+        # A regular closing auction can differ from the last 5-minute trade.
+        # Yahoo sometimes stamps the official print one second past the bell.
+        price = meta.get("regularMarketPrice")
+        if bars and until >= closing and abs(last - closing) <= SECOND and _price(price):
+            final = bars[-1]
+            if final.date == closing - INTERVAL:
+                final.value = price
+                final.high = max(final.high, price)
+                final.low = min(final.low, price)
+            elif ticker in VOLATILITY:
+                # VXN can skip the last three intervals. Preserve the official
+                # point at its own time, without filling the missing candles.
+                bars.append(Bar(date=closing.astimezone(UTC), open=price, high=price,
+                                low=price, value=price, closing_print=True))
         # The live chart can arrive before the daily summary, or the daily
         # provider may still be missing the previous session.
         prior = meta.get("chartPreviousClose")
@@ -233,7 +238,7 @@ class _Batch:
                 notify(data, symbol)
 
 
-def _shareable(data: Intraday, opening: datetime, until: datetime, live: bool) -> bool:
+def _shareable(data: Intraday, opening: datetime, closing: datetime, now: datetime) -> bool:
     """Never promote a failed refresh, a previous session or an unfinished bar."""
     if not data.configured or data.warning or data.source != "Yahoo Finance" or data.session != opening.date():
         return False
@@ -241,17 +246,28 @@ def _shareable(data: Intraday, opening: datetime, until: datetime, live: bool) -
         return False
     if not all(map(_price, data.previous_closes.values())):
         return False
+    if data.sectors.keys() != SECTORS.keys() or not all(map(isfinite, data.sectors.values())) or not data.sector_as_of:
+        return False
+    live = now < closing
     if live:
-        if (data.sectors.keys() != SECTORS.keys() or not all(map(isfinite, data.sectors.values()))
-                or not data.sector_as_of or not max(opening, until - 2 * INTERVAL) <= data.sector_as_of < until + INTERVAL):
+        if not max(opening, now - 2 * INTERVAL) <= data.sector_as_of <= min(closing, now + INTERVAL):
             return False
-    elif data.sectors or data.sector_as_of:
+    elif now < closing + INDEX_EXTENSION or abs(data.sector_as_of - closing) > SECOND:
         return False
     for ticker, bars in data.bars.items():
-        if (ticker in FUNDS or not live) and (not bars or bars[-1].date <= until - 2 * INTERVAL):
+        until = min(now, _closing(ticker, closing))
+        if not live and not _complete(bars, until):
+            return False
+        if live and ticker in FUNDS and (not bars or bars[-1].date <= until - 2 * INTERVAL):
             return False
         last = opening - INTERVAL
         for bar in bars:
+            if bar.closing_print:
+                if (live or ticker not in VOLATILITY or bar is not bars[-1] or bar.date != until
+                        or last < opening or last >= until - INTERVAL
+                        or not _price(bar.value) or not bar.open == bar.high == bar.low == bar.value):
+                    return False
+                break
             if (not last < bar.date <= until - INTERVAL or (bar.date - opening) % INTERVAL
                     or not all(map(_price, (bar.open, bar.high, bar.low, bar.value)))
                     or not bar.low <= min(bar.open, bar.value) <= max(bar.open, bar.value) <= bar.high):
@@ -271,32 +287,38 @@ class _Feed:
     def _refresh(self, now: datetime | None, prices, sectors, source: str, publish: Publish | None,
                  cache: QuoteCache | None = None) -> Intraday:
         now = now or datetime.now(UTC)
-        opening, closing = _session(now)
+        opening, closing = session(now)
+        index_close = closing + INDEX_EXTENSION
         live = now < closing
         previous = self._snapshot
         # Align to exchange bars, not request times. A second tab may poll
         # a fraction of a second earlier than the first tab in the next slot.
         slot = now - (now - opening) % INTERVAL
+        # Late or unavailable providers do not need 5-minute retries overnight.
+        if now >= index_close + timedelta(hours=1):
+            slot = now.replace(minute=0, second=0, microsecond=0)
         if self._slot == slot:
             return previous
-        if not live and self._slot == closing and all(
-            previous.bars.get(t) and previous.bars[t][-1].date == closing - INTERVAL
+        needs_sectors = live or source == "Yahoo Finance"
+        sector_close = not live and previous.sector_as_of and abs(previous.sector_as_of - closing) <= SECOND
+        if now >= index_close and previous.session == opening.date() and (sector_close or not needs_sectors) and all(
+            _complete(previous.bars.get(t), _closing(t, closing))
             for t in (*FUNDS, *VOLATILITY)
         ):
             return previous
 
-        previous_open, _ = _session(opening - INTERVAL)
+        previous_open, _ = session(opening - INTERVAL)
         data = Intraday(configured=True, source=source, session=opening.date(), previous_session=previous_open.date())
         until = min(closing, now)
         # Completed sessions are reusable through weekends. During trading,
         # the exchange interval is part of the key even if a TTL expires late.
-        cache_slot = min(slot, closing)
+        cache_slot = min(slot, index_close)
         if cache:
             raw = cache.get(cache_slot)
             if raw:
                 try:
                     hit = Intraday.model_validate_json(raw, strict=True)
-                    if (hit.previous_session == data.previous_session and _shareable(hit, opening, until, live)
+                    if (hit.previous_session == data.previous_session and _shareable(hit, opening, closing, now)
                             and (previous.session != hit.session or all(
                                 not saved or (hit.bars[t] and hit.bars[t][-1].date >= saved[-1].date)
                                 for t, saved in previous.bars.items()
@@ -311,7 +333,8 @@ class _Feed:
                 # Cboe's last bars arrive later than the ETFs. Only retry
                 # incomplete charts after the bell, never a finished session.
                 saved = previous.bars.get(ticker)
-                if not live and saved and saved[-1].date == closing - INTERVAL:
+                end = _closing(ticker, closing)
+                if now >= end and _complete(saved, end):
                     data.bars[ticker] = saved
                     if ticker in previous.previous_closes:
                         data.previous_closes[ticker] = previous.previous_closes[ticker]
@@ -319,14 +342,23 @@ class _Feed:
                         publish(data, ticker)
                     continue
                 loader = _yahoo_bars if ticker in VOLATILITY else prices
-                pending[pool.submit(loader, ticker, opening, until)] = ticker
-            if live:
+                pending[pool.submit(loader, ticker, opening, min(now, end))] = ticker
+            if sector_close:
+                data.sectors, data.sector_as_of = previous.sectors, previous.sector_as_of
+                if publish:
+                    publish(data, "sectors")
+            elif needs_sectors:
                 pending[pool.submit(sectors, opening, now)] = "sectors"
             for task in as_completed(pending):
                 ticker = pending[task]
                 try:
                     if ticker == "sectors":
                         data.sectors, data.sector_as_of = task.result()
+                        # Bridge a delayed closing auction with the last valid
+                        # batch only while it still meets the live age limit.
+                        if (not live and not data.sectors and previous.session == data.session
+                                and previous.sector_as_of and now - 2 * INTERVAL <= previous.sector_as_of < closing):
+                            data.sectors, data.sector_as_of = previous.sectors, previous.sector_as_of
                         if publish and data.sectors:
                             publish(data, ticker)
                         continue
@@ -349,11 +381,11 @@ class _Feed:
             not data.bars[t] or data.bars[t][-1].date <= until - 2 * INTERVAL for t in FUNDS
         ):
             data.warning = f"{source} candles may be delayed or unavailable."
-        elif not data.warning and live and not data.sectors:
+        elif not data.warning and needs_sectors and not data.sectors:
             data.warning = "Intraday sector prices unavailable."
         self._snapshot = data
         self._slot = slot
-        if cache and _shareable(data, opening, until, live):
+        if cache and _shareable(data, opening, closing, now):
             cache.set(cache_slot, data.model_dump_json(), ttl=300 if live else 4 * 86400)
             self._slot = cache_slot
         return data

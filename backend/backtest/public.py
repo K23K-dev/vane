@@ -16,12 +16,15 @@ from fastapi.responses import JSONResponse, Response
 from backend.backtest.api import treasury_rates
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.indicators import EASTERN, TREASURY_CSV, _official_rows, _read_csv, _reading
-from backend.settings import PROJECT_ROOT
+from backend.market.indicators import TREASURY_CSV, _official_rows, _read_csv, _reading
+from backend.market.sessions import EASTERN, latest_close
+from backend.settings import PAGES_URL, PROJECT_ROOT, is_serverless
 
 _SOURCE = "https://www.tsp.gov/data/fund-price-history.csv"
 _BUNDLE = PROJECT_ROOT / "data" / "tsp-fund-prices.csv"
 _RATE_BUNDLE = _BUNDLE.with_name("treasury-3mo.csv")
+TSP_FILE = "tsp-fund-prices.csv"
+YIELD_FILE = "treasury-3mo.csv"
 _FUNDS = {
     **{f"TSP-{letter}": f"{letter} Fund" for letter in "CSIFG"},
     "TSP-LIN": "L Income",
@@ -42,7 +45,9 @@ def _parse(text: str, today: date) -> dict[str, list[dict]]:
         if None in row or None in row.values():
             raise ValueError("Incomplete TSP row")
         day = date.fromisoformat(row["Date"])
-        if day > today or day.weekday() >= 5:  # The inception row is a Saturday.
+        if day > today:
+            raise ValueError("Future TSP share price")
+        if day.weekday() >= 5:  # The inception row is a Saturday.
             continue
         if day in seen:
             raise ValueError("Duplicate TSP business day")
@@ -63,6 +68,18 @@ def _parse(text: str, today: date) -> dict[str, list[dict]]:
     return histories
 
 
+def checked_funds(text: str, today: date) -> dict[str, list[dict]]:
+    histories = _parse(text, today)
+    dates = [row["date"] for row in histories["TSP-C"]]
+    if any((date.fromisoformat(b) - date.fromisoformat(a)).days > 7 for a, b in zip(dates, dates[1:])):
+        raise ValueError("Gap in TSP history")
+    # Lifecycle funds start later, but must contain every close since inception.
+    if any(len(prices) < 2 or [row["date"] for row in prices] != dates[-len(prices):]
+           for prices in histories.values()):
+        raise ValueError("Incomplete TSP funds")
+    return histories
+
+
 class _FundPrices:
     """Share one download across all funds and retain the newest complete history for each."""
 
@@ -70,11 +87,10 @@ class _FundPrices:
         self._lock = Lock()
         self._saved: dict[str, tuple[str, str, bytes]] = {}
         self._refresh_at = 0.0
+        self._checked_for: str | None = None
 
     def _update(self, text: str, today: date) -> None:
-        for symbol, prices in _parse(text, today).items():
-            if len(prices) < 2:
-                continue
+        for symbol, prices in checked_funds(text, today).items():
             first, last = prices[0]["date"], prices[-1]["date"]
             previous = self._saved.get(symbol)
             if previous and (first > previous[0] or last < previous[1]):
@@ -84,20 +100,28 @@ class _FundPrices:
 
     def read(self, symbol: str) -> bytes:
         with self._lock:
-            if monotonic() >= self._refresh_at:
-                today = datetime.now(EASTERN).date()
+            now = datetime.now(EASTERN)
+            expected = latest_close(now).date().isoformat()
+            if expected != self._checked_for or monotonic() >= self._refresh_at:
+                today = now.date()
                 if not self._saved:
                     try:
                         self._update(_BUNDLE.read_text(encoding="utf-8"), today)
                     except (OSError, csv.Error, ValueError):
                         pass  # Optional when running directly from a Python package.
-                try:
-                    response = market_client.get().get(_SOURCE, timeout=6)
-                    response.raise_for_status()
-                    self._update(response.text, today)
-                    self._refresh_at = monotonic() + 3600
-                except (httpx.HTTPError, csv.Error, ValueError):
-                    self._refresh_at = monotonic() + (900 if self._saved else 60)
+                sources = (f"{PAGES_URL}/{TSP_FILE}", _SOURCE) if is_serverless() else (_SOURCE,)
+                for source in sources:
+                    try:
+                        response = market_client.get().get(source, timeout=6)
+                        response.raise_for_status()
+                        self._update(response.text, today)
+                        if self._saved["TSP-C"][1] >= expected:
+                            break
+                    except (httpx.HTTPError, csv.Error, ValueError):
+                        continue
+                ready = self._saved and self._saved["TSP-C"][1] >= expected
+                self._refresh_at = monotonic() + (3600 if ready else 900 if self._saved else 60)
+                self._checked_for = expected
             if not self._saved:
                 raise HTTPException(502, "TSP share price history is unavailable. Please try again later.")
             if symbol not in self._saved:
@@ -105,35 +129,56 @@ class _FundPrices:
             return self._saved[symbol][2]
 
 
+def treasury_updates(client: httpx.Client, today: date, *, published: bool) -> dict[date, float]:
+    if published:
+        response = client.get(f"{PAGES_URL}/{YIELD_FILE}", timeout=4)
+    else:
+        response = client.get(TREASURY_CSV, params={
+            "type": "daily_treasury_yield_curve", "field_tdr_date_value": "all", "_format": "csv",
+        }, timeout=6)
+    response.raise_for_status()
+    updates = {}
+    for day, entry in _official_rows(response.text, "Date", {"3 Mo"}, today):
+        rate = _reading(entry["3 Mo"])
+        if day in updates:
+            raise ValueError("Duplicate Treasury observation")
+        if rate is not None and day.weekday() < 5:
+            updates[day] = rate
+    if not updates:
+        raise ValueError("No Treasury updates")
+    return updates
+
+
 def _rates(cache: DiskCache, now: datetime) -> list[dict]:
-    # Some cloud regions cannot reach FRED. Keep the long public-domain series
-    # and extend it with the Treasury's own daily three-month par yields.
-    fallback = cache.get_json("public-backtest", "treasury-3mo", max_age_seconds=3600)
-    if fallback:
-        return fallback
+    # A valid FRED archive can still be one release behind Treasury.
+    expected = latest_close(now).date().isoformat()
+    saved = cache.get_json("public-backtest", "treasury-3mo", max_age_seconds=7 * 86400)
+    if isinstance(saved, dict) and saved["expected"] == expected and now.timestamp() < saved["retry"]:
+        return saved["rates"]
     try:
-        return treasury_rates(cache, now)
+        rates = treasury_rates(cache, now)
     except HTTPException as exc:
         if exc.status_code != 502 or not _RATE_BUNDLE.is_file():
             raise
-    rows = dict(_read_csv(_RATE_BUNDLE.read_text(encoding="utf-8"), "observation_date", "DGS3MO", now.date()))
-    if not rows:
-        raise HTTPException(502, "No Treasury rate history available.")
-    last = max(rows)
-    if (now.date() - last).days > 2:
+        rows = _read_csv(_RATE_BUNDLE.read_text(encoding="utf-8"), "observation_date", "DGS3MO", now.date())
+        rates = [{"date": day.isoformat(), "value": rate} for day, rate in rows if day.weekday() < 5]
+        if not rates:
+            raise HTTPException(502, "No Treasury rate history available.")
+    if isinstance(saved, dict) and saved["rates"][-1]["date"] > rates[-1]["date"]:
+        rates = saved["rates"]
+    for published in ((True, False) if is_serverless() else (False,)):
+        if rates[-1]["date"] >= expected:
+            break
         try:
-            response = market_client.get().get(TREASURY_CSV, params={
-                "type": "daily_treasury_yield_curve", "field_tdr_date_value": "all", "_format": "csv",
-            }, timeout=6)
-            response.raise_for_status()
-            for day, entry in _official_rows(response.text, "Date", {"3 Mo"}, now.date()):
-                rate = _reading(entry["3 Mo"])
-                if day > last and rate is not None:
-                    rows[day] = rate
+            updates = treasury_updates(market_client.get(), now.date(), published=published)
+            last = date.fromisoformat(rates[-1]["date"])
+            rates.extend({"date": day.isoformat(), "value": updates[day]} for day in sorted(updates) if day > last)
         except (httpx.HTTPError, ValueError, csv.Error):
-            pass  # The browser flags any cash intervals with inadequate coverage.
-    rates = [{"date": day.isoformat(), "value": rows[day]} for day in sorted(rows) if day.weekday() < 5]
-    cache.put_json("public-backtest", "treasury-3mo", rates)
+            continue  # The browser flags any cash intervals with inadequate coverage.
+    ttl = 3600 if rates[-1]["date"] >= expected else 900
+    cache.put_json("public-backtest", "treasury-3mo", {
+        "expected": expected, "retry": now.timestamp() + ttl, "rates": rates,
+    })
     return rates
 
 

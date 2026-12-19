@@ -5,7 +5,7 @@ import Dropdown from "../../components/Dropdown";
 import { LoadingChart } from "../../components/Loading";
 import { TickerSearch } from "../../components/TickerInput";
 import { fetchJson } from "../../lib/api";
-import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
+import { formatDate, validDate } from "../../lib/format";
 import { pollVisible } from "../../lib/refresh";
 import { anniversary } from "../../lib/returns";
 import { useTabCache } from "../../lib/tabCache";
@@ -38,16 +38,12 @@ const shapes: Record<Pattern["kind"], string> = {
 type Filter = "All patterns" | Pattern["kind"];
 const kinds: Filter[] = ["All patterns", ...Object.keys(shapes) as Pattern["kind"][]];
 
-// Match the price cache boundary. A partial daily candle cannot confirm a breakout.
-function lastSession(now = new Date()) {
-  const today = todayEastern(now);
-  return timeEastern(now) >= "16:15" ? today : new Date(Date.parse(today) - 86_400_000).toISOString().slice(0, 10);
-}
-
-async function loadChart(ticker: string, session: string, signal: AbortSignal) {
+async function loadChart(ticker: string, signal: AbortSignal) {
   const data = await fetchJson<DailyChart>("/api/chart/" + encodeURIComponent(ticker) + "?range=5y", signal);
-  if (data?.ticker !== ticker || !Array.isArray(data.prices)) throw new Error("Unexpected price history.");
-  const complete = data.prices.filter(bar => bar.date <= session);
+  if (data?.ticker !== ticker || !Array.isArray(data.prices) || !validDate(data.completed_session)
+    || !Number.isFinite(Date.parse(data.refresh_at))) throw new Error("Unexpected price history.");
+  // A partial daily candle cannot confirm a breakout. The server knows early closes and holidays.
+  const complete = data.prices.filter(bar => bar.date <= data.completed_session);
   if (complete.length < 2) throw new Error("Not enough daily prices for " + displayTicker(ticker) + ".");
   // Adjusted prices can round a wick just inside its body. Restore that
   // boundary before grouping so an otherwise valid period cannot disappear.
@@ -132,6 +128,9 @@ function Study({chart}: {chart: DailyChart}) {
               onClick={() => { setPeriod(p); setFocus("trendlines"); }}>{p}</button>)}
         </div>
       </header>
+      {prices.at(-1)!.date < chart.completed_session && <p role="status" className="chart-notice">
+        Latest available close {formatDate(prices.at(-1)!.date)}. Missing data through {formatDate(chart.completed_session)}.
+      </p>}
       <TechnicalChart bars={prices} ticker={ticker} pattern={selected} sessions={periods[period]}
         key={selected ? selected.kind + selected.start + "-" + selected.end : period}/>
     </section>
@@ -142,22 +141,31 @@ function Study({chart}: {chart: DailyChart}) {
 
 function Analysis({ticker}: {ticker: string}) {
   const cache = useTabCache();
-  const [chart, setChart] = useState(() => cache.technicals?.chart.ticker === ticker ? cache.technicals.chart : undefined);
+  const [chart, setChart] = useState(() => cache.technicals?.ticker === ticker ? cache.technicals : undefined);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => pollVisible(async signal => {
-    const session = lastSession();
-    if (cache.technicals?.chart.ticker === ticker && cache.technicals.session === session) return;
-    try {
-      const chart = await loadChart(ticker, session, signal);
-      if (signal.aborted) return;
-      cache.technicals = { chart, session };
-      setChart(chart);
-      setError("");
-    } catch (err) {
-      if (!signal.aborted) setError(err instanceof Error ? err.message : "Could not load daily prices.");
-    }
-  }), [ticker, cache, attempt]);
+  useEffect(() => {
+    let retryAt = 0;
+    let failures = 0;
+    return pollVisible(async signal => {
+      const saved = cache.technicals?.ticker === ticker ? cache.technicals : undefined;
+      if (Date.now() < retryAt || (saved && Date.now() < Date.parse(saved.refresh_at))) return;
+      try {
+        const chart = await loadChart(ticker, signal);
+        if (signal.aborted) return;
+        cache.technicals = chart;
+        setChart(chart);
+        setError("");
+        failures = 0;
+      } catch (err) {
+        if (signal.aborted) return;
+        // Unknown symbols and empty histories require a manual retry. For a
+        // failed refresh keep the existing chart and back off to hourly checks.
+        retryAt = saved ? Date.now() + Math.min(60, 5 * 2 ** failures++) * 60_000 : Infinity;
+        setError(err instanceof Error ? err.message : "Could not load daily prices.");
+      }
+    });
+  }, [ticker, cache, attempt]);
 
   return <>
     {error && <div className="panel view-failure" role="alert"><p>{error}</p>
@@ -172,7 +180,7 @@ export default function Technicals({symbol, onSymbolChange}: {
   symbol?: string; onSymbolChange: (symbol: string) => void;
 }) {
   const cache = useTabCache();
-  const ticker = symbol ?? cache.technicals?.chart.ticker ?? "QQQ";
+  const ticker = symbol ?? cache.technicals?.ticker ?? "QQQ";
   return <main className="ta-page">
     <header>
       <h1>Technicals</h1>

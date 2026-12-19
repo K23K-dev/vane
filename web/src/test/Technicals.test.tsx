@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import TechnicalChart from "../features/technicals/TechnicalChart";
 import Technicals from "../features/technicals/Technicals";
@@ -6,8 +6,13 @@ import type { Bar } from "../features/technicals/types";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+function chart(ticker: string, prices: Bar[], completed_session = prices.at(-1)?.date, refresh_at = "2099-01-01T21:15:00Z") {
+  return Response.json({ticker, company_name: "Fund", prices, completed_session, refresh_at});
+}
 
 // Deliberately include more than 5 × 252 weekdays and two partial months.
 function history() {
@@ -20,22 +25,72 @@ function history() {
   return bars;
 }
 
+async function refocusAt(time: string) {
+  vi.setSystemTime(new Date(time));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+}
+
+it("flags a missing close, retries when due and stops after the late candle arrives", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2025-01-14T21:15:00Z"));
+  const prices = history().slice(-3);
+  const request = vi.fn()
+    .mockResolvedValueOnce(chart("QQQ", prices.slice(0, 2), "2025-01-14", "2025-01-14T21:20:00Z"))
+    .mockResolvedValueOnce(chart("QQQ", prices));
+  vi.stubGlobal("fetch", request);
+  render(<Technicals onSymbolChange={() => {}}/>);
+  expect(await screen.findByText(/Latest available close Jan 13, 2025/)).toBeVisible();
+  await refocusAt("2025-01-14T21:17:00Z");
+  expect(request).toHaveBeenCalledTimes(1);
+  await refocusAt("2025-01-14T21:20:00Z");
+  await waitFor(() => expect(screen.getByRole("img").querySelectorAll(".market-candles rect")).toHaveLength(3));
+  expect(screen.queryByRole("status")).toBeNull();
+  await refocusAt("2025-01-14T22:00:00Z");
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("keeps old history labeled without repeatedly polling a suspended ticker", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2025-01-14T21:15:00Z"));
+  const request = vi.fn(async () => chart("ABT", history().slice(0, 2), "2025-01-14", "2025-01-15T21:15:00Z"));
+  vi.stubGlobal("fetch", request);
+  render(<Technicals symbol="ABT" onSymbolChange={() => {}}/>);
+  expect(await screen.findByText(/Latest available close Jan 16, 2020/)).toBeVisible();
+  await refocusAt("2025-01-15T15:30:00Z");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it.each([404, 200])("does not keep querying an unknown or empty listing (%i)", async status => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2025-01-14T21:15:00Z"));
+  const request = vi.fn(async () => status === 404 ? Response.json({detail: "Ticker not found"}, {status})
+    : chart("ABT", [], "2025-01-14"));
+  vi.stubGlobal("fetch", request);
+  render(<Technicals symbol="ABT" onSymbolChange={() => {}}/>);
+  expect(await screen.findByRole("alert")).toHaveTextContent(status === 404 ? "Ticker not found" : "Not enough daily prices");
+  await refocusAt("2025-01-14T22:00:00Z");
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole("button", {name: "Try again"}));
+  await screen.findByRole("alert");
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
 it("retains candles with only adjustment rounding on the high and low", async () => {
   const prices = [
     {date: "2024-05-01", open: 99, high: 100 - 1e-9, low: 99 + 1e-9, close: 100, volume: 1000},
     {date: "2024-05-02", open: 101, high: 101 - 1e-14, low: 100 + 1e-14, close: 100, volume: 1000},
   ];
-  vi.stubGlobal("fetch", async () => Response.json({ticker: "ABT", company_name: "Abbott", prices}));
+  vi.stubGlobal("fetch", async () => chart("ABT", prices));
   render(<Technicals symbol="ABT" onSymbolChange={() => {}}/>);
-  const chart = await screen.findByRole("img");
-  expect(chart.querySelectorAll(".market-candles rect")).toHaveLength(2);
+  const plot = await screen.findByRole("img");
+  expect(plot.querySelectorAll(".market-candles rect")).toHaveLength(2);
   expect(screen.getByRole("group", {name: "Candle prices"})).toHaveTextContent("O101.00H101.00L100.00C100.00");
 });
 
 it.each([{low: 100.000001}, {high: 99.999999}])("rejects a wick inside the body beyond rounding tolerance %o", async invalid => {
   const prices = history().slice(0, 2);
   Object.assign(prices[0], invalid);
-  vi.stubGlobal("fetch", async () => Response.json({ticker: "ABT", company_name: "Abbott", prices}));
+  vi.stubGlobal("fetch", async () => chart("ABT", prices));
   render(<Technicals symbol="ABT" onSymbolChange={() => {}}/>);
   expect(await screen.findByRole("alert")).toHaveTextContent("gaps or invalid prices");
   expect(screen.queryByRole("img")).toBeNull();
@@ -49,7 +104,7 @@ it("opens the full history from a developing setup and weekly candles from an ol
   }
   place(55, [...flag, 122]);
   place(prices.length - flag.length, flag);
-  const request = vi.fn(async () => Response.json({ticker: "QQQ", company_name: "Fund", prices}));
+  const request = vi.fn(async () => chart("QQQ", prices));
   vi.stubGlobal("fetch", request);
   render(<Technicals onSymbolChange={() => {}}/>);
   const ranges = within(await screen.findByRole("group", {name: "Chart range"}));

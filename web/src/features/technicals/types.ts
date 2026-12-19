@@ -7,7 +7,13 @@ export type Bar = {
   volume: number;
 };
 
-export type DailyChart = { ticker: string; company_name: string; prices: Bar[] };
+export type DailyChart = {
+  ticker: string;
+  company_name: string;
+  prices: Bar[];
+  completed_session: string;
+  refresh_at: string;
+};
 
 // Indexes refer to trading sessions in the original daily series, inclusive.
 export type Segment = { start: number; end: number; from: number; to: number };
