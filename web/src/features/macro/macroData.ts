@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchJson } from "../../lib/api";
-import { validDate } from "../../lib/format";
-import { pollVisible, recentlyLoaded } from "../../lib/refresh";
+import { monthIndex, validDate } from "../../lib/format";
+import { pollVisible, recentlyLoaded, useFeed } from "../../lib/refresh";
 import { useTabCache } from "../../lib/tabCache";
 
 export const metrics = {
@@ -38,42 +38,33 @@ function parseSnapshot(raw: MacroPayload) {
     const points = new Map<number, number>();
     let last = 0;
     for (const [date, value] of raw.series[id]) {
-      const month = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
-      if (!validDate(date) || !Number.isFinite(value) || month <= last) throw new Error("Invalid observation");
       // FRED stamps GDP at quarter start. Place each observation at the quarter end.
-      points.set(id === "gdp" ? month + 2 : month, value);
+      const month = monthIndex(date) + (id === "gdp" ? 2 : 0);
+      if (!validDate(date) || !Number.isFinite(value) || month <= last) throw new Error("Invalid observation");
+      points.set(month, value);
       last = month;
     }
     if (!points.size) throw new Error("Missing series");
     series[id] = points;
-    if (id !== "recession") latest[id] = id === "gdp" ? last + 2 : last;
+    if (id !== "recession") latest[id] = last;
   }
   return {asOf: raw.as_of, stale: raw.stale, series, latest};
 }
 
 export function useMacro() {
   const cache = useTabCache();
-  const [data, setData] = useState(cache.macro?.data);
-  const [loading, setLoading] = useState(!data);
-  const [failed, setFailed] = useState(false);
+  const { data, loading, failed, update } = useFeed(cache.macro?.data);
   const [revision, refresh] = useState(0);
   useEffect(() => pollVisible(async (signal, background) => {
     const saved = cache.macro;
     if ((!revision || background) && saved && recentlyLoaded(saved.received, saved.data.stale ? 300_000 : 900_000)) return;
-    setLoading(true);
-    try {
+    return update(signal, async publish => {
       const raw = await fetchJson<MacroPayload>("/api/macro", signal);
-      if (signal.aborted) return;
       const next = parseSnapshot(raw);
+      publish(next);
       cache.macro = { data: next, received: Date.now() };
-      setData(next);
-      setFailed(false);
-    } catch {
-      if (!signal.aborted) setFailed(true);
-    } finally {
-      if (!signal.aborted) setLoading(false);
-    }
-  }), [cache, revision]);
+    });
+  }), [cache, revision, update]);
   return {data, loading, failed, refresh: () => refresh(n => n + 1)};
 }
 

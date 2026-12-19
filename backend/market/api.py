@@ -11,9 +11,16 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
-from backend.market.bitcoin import bitcoin
+from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
-from backend.market.indicators import VXO, MarketIndicator, MarketService, MarketSnapshot, Observation, _indicator
+from backend.market.indicators import (
+    VXO,
+    MarketIndicator,
+    MarketService,
+    MarketSnapshot,
+    Observation,
+    _indicator,
+)
 from backend.market.intraday import Intraday, TiingoFeed, YahooFeed
 from backend.market.macro import MacroSnapshot, macro_snapshot
 from backend.market.sessions import latest_close
@@ -21,6 +28,9 @@ from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
 
 router = APIRouter()
+# Full histories for these charts are published separately. The CTA preview
+# needs a year of prior SPX closes for its 28 daily scores.
+CHART_PREVIEWS = {"spy": 63, "qqq": 63, "spx": 252 + 28}
 
 
 @lru_cache(maxsize=1)
@@ -66,7 +76,7 @@ async def _quote_events(read):
         if symbol == "sectors":
             fields = common | {"sectors", "sector_as_of"}
         else:
-            fields = {name: True for name in common}
+            fields = dict.fromkeys(common, True)
             fields.update(bars={symbol}, previous_closes={symbol})
         frame = batch.model_dump_json(include=fields)
         if not loop.is_closed():
@@ -125,15 +135,14 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
     partial = []
     prior_highs = {}
     for series in snapshot.indicators:
-        # The combined CTA model needs a year of prior closes for its 28 daily scores.
-        limit = {"spy": 63, "qqq": 63, "spx": 252 + 28}.get(series.id, 28)
+        limit = CHART_PREVIEWS.get(series.id, 28)
         if len(series.history) <= limit:
             indicators.append(series)
             continue
         partial.append(series.id)
         # Seed the first visible drawdown with only the omitted closes. A record
         # inside the sparkline must not change the drawdowns before it.
-        if series.id in {"spy", "qqq", "spx"}:
+        if series.id in CHART_PREVIEWS:
             # Scan newest first to win ties without copying decades of prices.
             omitted = islice(reversed(series.history), limit, None)
             peak = max(omitted, key=attrgetter("value"))
@@ -201,7 +210,7 @@ def crypto_preview(series: Annotated[MarketIndicator, Depends(crypto_history)]) 
     # A missing daily high can hide the true peak. Require the full BTC archive.
     points = series.history
     preview = CryptoPreview(series=series.model_copy(update={"history": points[-28:]}))
-    if (series.id == "btc" and series.value is not None and points and points[0].date <= date(2014, 9, 17)
+    if (series.id == "btc" and series.value is not None and points and points[0].date <= BTC_START
             and points[-1].date == series.as_of and points[-1].value == series.value):
         peak = 0.0
         for i, point in enumerate(points):

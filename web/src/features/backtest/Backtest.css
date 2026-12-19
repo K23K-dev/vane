@@ -79,14 +79,22 @@
 }
 .bt-basket-head { gap: 4px; padding: 9px calc(var(--inset) - 6px) 9px var(--inset); }
 .bt-dot { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; margin-right: 4px; }
-.bt-basket-head label { display: flex; align-items: center; flex: 1; min-width: 0; position: relative; }
-.bt-basket-head label svg { position: absolute; right: 5px; color: var(--subtle); pointer-events: none; opacity: 0; }
-.bt-basket-head label:is(:hover,:focus-within) svg { opacity: 1; }
-.bt-basket-head input {
-  height: 28px; margin-left: -4px; padding: 0 22px 0 4px; font-size: 14px; letter-spacing: -.015em;
-  font-weight: 610; background: transparent; border-color: transparent; text-overflow: ellipsis;
+.bt-basket-head label {
+  display: flex; align-items: center; flex: 1; min-width: 0; gap: 7px; margin-right: 6px; cursor: text;
 }
-.bt-basket-head input:is(:hover,:focus) { background: var(--canvas); }
+.bt-basket-head label svg {
+  flex: none; color: var(--subtle); opacity: .65; stroke-width: 1.7; transition: color 140ms, opacity 140ms;
+}
+.bt-basket-head label:hover svg { color: var(--accent); opacity: 1; }
+.bt .bt-basket-head input {
+  field-sizing: content; width: auto; height: 28px; padding: 0; background: transparent;
+  font: 600 15px/1.25 var(--display); letter-spacing: -.02em; text-overflow: ellipsis;
+  border: 0; border-block: 2px solid transparent; border-radius: 0; caret-color: var(--accent);
+}
+.bt .bt-basket-head input:focus {
+  flex: 1; border-bottom-color: var(--accent); box-shadow: none; text-overflow: clip;
+}
+.bt-basket-head input:focus + svg { display: none; }
 .bt-basket-head > span { display: flex; align-items: center; gap: 4px; color: var(--sale); font-size: 12px; font-weight: 520; padding-right: 4px; }
 .bt-basket-head > span[data-valid=true] { color: var(--muted); }
 .bt-basket-head > span[data-valid=true] svg { color: var(--purchase); }
@@ -139,10 +147,8 @@
 }
 @container backtest (max-width: 430px) {
   .bt > header h1 { font-size: 21px; }
-  .bt-edit { min-height: 34px; }
 }
 @container backtest (max-width: 334px) {
-  .bt-edit { font-size: 11px; padding-inline: 5px; }
   .bt-edit svg { display: none; }
   .bt > header h1 { font-size: 19px; }
 }
@@ -178,6 +184,7 @@
   .bt-settings .date-field input { padding-left: 4px; font-size: 11.5px; }
   .bt-settings label { font-size: 11.5px; }
   .bt-holdings { --weight: 69px; --gap-x: 4px; }
-  .bt-holding input, .bt-basket-head input { font-size: 12px; }
+  .bt-holding input { font-size: 12px; }
+  .bt .bt-basket-head input { font-size: 14px; }
   .bt-basket { --inset: 9px; }
 }

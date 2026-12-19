@@ -2,7 +2,7 @@ import type { Bar, Swing, Trend } from "./types";
 
 // Scale each test by the previous 14 sessions' average true range. A gap
 // through a line shouldn't inflate its own allowance for a breach.
-export function dailyRanges(bars: Bar[], start: number, end: number) {
+function dailyRanges(bars: Bar[], start: number, end: number) {
   const ranges: number[] = [], averages: number[] = [];
   let sum = 0;
   for (let i = start; i <= end; i++) {
@@ -38,7 +38,7 @@ function swingPivots(start: number, end: number, ranges: number[], wick: (i: num
 
 // A pivot becomes observable three sessions after its wick. Keep earlier
 // pivots intact, even when the next one is on the same side.
-export function swings(bars: Bar[]): Swing[] {
+export function swingHistory(bars: Bar[]) {
   const end = bars.length - 1;
   const ranges = dailyRanges(bars, 0, end);
   const highs = new Set(swingPivots(0, end, ranges, i => bars[i].high, -1));
@@ -50,8 +50,10 @@ export function swings(bars: Bar[]): Swing[] {
     const side = highs.has(index) ? "high" : "low";
     points.push({index, side, price: bars[index][side]});
   }
-  return points;
+  return {bars, points, ranges};
 }
+
+export type SwingHistory = ReturnType<typeof swingHistory>;
 
 function bestLine(bars: Bar[], start: number, end: number, ranges: number[], side: Trend["side"]) {
   const sign = side === "Support" ? 1 : -1;
@@ -78,7 +80,7 @@ function bestLine(bars: Bar[], start: number, end: number, ranges: number[], sid
       anchors.push(last);
       // A pair of turns must span a month and only justifies a short extension.
       if (anchors.length === 2 && (span < 21 || age > Math.min(21, span / 3))) continue;
-      if (best && anchors.length < best.touches) continue;
+      if (best && anchors.length < best.anchors.length) continue;
 
       // Allow a small wick through the line, but reject a deep spike or
       // closes that collectively break it by a fifth of a daily range.
@@ -96,9 +98,9 @@ function bestLine(bars: Bar[], start: number, end: number, ranges: number[], sid
       if (breach > .2) continue;
       // Break ties in the touch count by span, recency, proximity and fit.
       const score = span / (span + 42) - age / 63 - gap / maxGap - breach / .2;
-      if (!best || anchors.length > best.touches || score > bestScore) {
+      if (!best || anchors.length > best.anchors.length || score > bestScore) {
         bestScore = score;
-        best = {side, start: first, end, from, to, touches: anchors.length, anchors};
+        best = {side, start: first, end, from, to, anchors};
       }
     }
   }

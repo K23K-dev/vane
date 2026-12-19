@@ -1,3 +1,5 @@
+import { useCallback, useState } from "react";
+
 const checks = new Set<() => void>();
 let timer: number | undefined;
 
@@ -5,6 +7,28 @@ let timer: number | undefined;
 export function recentlyLoaded(received: number, maxAge = 60_000) {
   const age = Date.now() - received;
   return age >= 0 && age < maxAge;
+}
+
+// Keep the last good reading on failure. A feed can publish a preview before its final response.
+export function useFeed<T>(initial: T) {
+  const [data, setData] = useState(initial);
+  const [loading, setLoading] = useState(initial == null);
+  const [failed, setFailed] = useState(false);
+  const update = useCallback(async (signal: AbortSignal, load: (publish: (next: T) => void) => Promise<void>) => {
+    setLoading(true);
+    try {
+      await load(next => {
+        signal.throwIfAborted();
+        setData(next);
+        setFailed(false);
+      });
+    } catch {
+      if (!signal.aborted) setFailed(true);
+    } finally {
+      if (!signal.aborted) setLoading(false);
+    }
+  }, []);
+  return { data, loading, failed, update };
 }
 
 function refreshVisible() {

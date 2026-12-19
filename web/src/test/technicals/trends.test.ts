@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
-import { channel } from "../features/technicals/patterns";
-import { trendLines } from "../features/technicals/trends";
+import { channel } from "../../features/technicals/patterns";
+import { trendLines } from "../../features/technicals/trends";
 
 function sessions(count = 37) {
   return Array.from({length: count}, (_, i) => ({
     date: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
-    open: 102, high: 105, low: 101, close: 103, volume: 1000,
+    open: 102, high: 105, low: 101, close: 103,
   }));
 }
 
@@ -18,8 +18,8 @@ it("fits rising support and falling resistance to visible wicks with absolute pi
   bars[21].high = 109.8;
   bars[33].high = 109;
   expect(trendLines(bars, 3, 36)).toEqual([
-    {side: "Support", start: 6, end: 36, from: 95, to: 97.5, touches: 3, anchors: [6, 18, 30]},
-    {side: "Resistance", start: 9, end: 36, from: 111, to: 108.75, touches: 3, anchors: [9, 21, 33]},
+    {side: "Support", start: 6, end: 36, from: 95, to: 97.5, anchors: [6, 18, 30]},
+    {side: "Resistance", start: 9, end: 36, from: 111, to: 108.75, anchors: [9, 21, 33]},
   ]);
 });
 
@@ -31,7 +31,7 @@ it("waits for the third confirming session and ignores everything past the visib
   const confirmed = trendLines(bars, 0, 33);
   expect(confirmed).toEqual(trendLines(bars.slice(0, 34), 0, 33));
   expect(confirmed).toEqual([
-    {side: "Support", start: 6, end: 33, from: 97, to: 97, touches: 3, anchors: [6, 18, 30]},
+    {side: "Support", start: 6, end: 33, from: 97, to: 97, anchors: [6, 18, 30]},
   ]);
   expect(trendLines(bars, 0, 34)).toEqual([]);
 });
@@ -49,7 +49,7 @@ it("limits the extension of a two-turn line and never uses a pivot outside the w
   bars[6].low = 98;
   bars[30].low = 96;
   expect(trendLines(bars, 0, 36)).toEqual([
-    {side: "Support", start: 6, end: 36, from: 98, to: 95.5, touches: 2, anchors: [6, 30]},
+    {side: "Support", start: 6, end: 36, from: 98, to: 95.5, anchors: [6, 30]},
   ]);
   expect(trendLines(bars, 7, 36)).toEqual([]);
   expect(trendLines(bars, 0, 59)).toEqual([]);

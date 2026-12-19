@@ -56,22 +56,20 @@ it("allows the NYSE four-day weeks in 1968 without adding trading sessions", () 
     .filter(p => !p.date.endsWith("-01-01"))
     .filter(p => p.date < "1968-06-12" || p.date > "1968-12-31" || new Date(p.date).getUTCDay() !== 3);
   const rule:Rule = {metric:"drawdown", op:"below", value:-10};
-  expect(analyzeConditions({spx}, [rule]).episodes.map(e => e.date)).toEqual(["1968-01-02", "1969-01-02"]);
-  const study = analyzeConditions({spx, cape:[{date:"1967-10-01",value:16}]},
-    [{metric:"cape", op:"above", value:10}]);
+  const study = analyzeConditions({spx}, [rule]);
+  expect(study.episodes.map(e => e.date)).toEqual(["1968-01-02", "1969-01-02"]);
   expect(study.episodes[0].forward[1]?.date).toBe("1969-01-02");
 });
 
 it("measures each filter on its own eligible days even when there are no shared matches", () => {
-  const spx = weekdays("2024-03-28", "2024-04-11");
-  const vix = spx.map(({date},i) => ({date, value:10 + i * 2}));
-  const cape = [{date:"2024-01-01", value:35}];
-  const rules: Rule[] = [{metric:"cape", op:"below", value:35}, {metric:"vix", op:"above", value:20}];
-  const study = analyzeConditions({spx,vix,cape}, rules);
+  const spx = weekdays("2024-03-28", "2024-04-15");
+  const vix = spx.slice(2).map(({date},i) => ({date, value:10 + i * 2}));
+  const rules: Rule[] = [{metric:"drawdown", op:"below", value:-10}, {metric:"vix", op:"above", value:20}];
+  const study = analyzeConditions({spx,vix}, rules);
   expect(study.episodes).toHaveLength(0);
   expect(study.prices[0].date).toBe("2024-04-01");
   expect(study.context.vix).toEqual({days:11, matches:5, low:12, median:20, high:28});
-  expect(study.context.cape).toMatchObject({days:9, matches:0, median:35});
+  expect(study.context.drawdown).toMatchObject({days:13, matches:0, median:0});
   expect(analyzeConditions({spx,vix}, [rules[1]], true).context.vix).toEqual(study.context.vix);
 });
 
@@ -79,22 +77,11 @@ it("counts a Friday and Monday as one episode, requiring all readings at the sam
   const spx = weekdays("2024-04-04", "2024-04-15");
   const vix = vixAt("2024-04-05", "2024-04-08", "2024-04-10", "2024-04-11", "2024-04-12");
   vix[3].value = 25;
-  const cape = [{date: "2024-01-01", value: 36}, {date: "2024-04-01", value: 10}];
-  const studies = analyzeConditions({spx, vix, cape}, [...trigger, {metric: "cape", op: "above", value: 35}]);
+  const studies = analyzeConditions({spx, vix}, trigger);
   expect(studies.sessions).toBe(5);
   expect(studies.episodes.map(e => e.date)).toEqual(["2024-04-05", "2024-04-10", "2024-04-12"]);
   expect(studies.context.vix).toMatchObject({matches:4, median:30});
-  expect(studies.context.cape?.median).toBe(36);
   expect(studies.summary[1].count).toBe(0);
-});
-
-it("lags CAPE by calendar month and never carries stale releases through missing months", () => {
-  const spx = weekdays("2024-02-01", "2024-06-28");
-  const cape = [{date: "2024-01-01", value: 36}, {date: "2024-03-01", value: 37}];
-  const rules: Rule[] = [{metric: "cape", op: "above", value: 35}];
-  const valuation = analyzeConditions({spx, cape}, rules);
-  expect(valuation.episodes.map(p => p.date)).toEqual(["2024-04-01", "2024-06-03"]);
-  expect(valuation.context.cape).toMatchObject({days:42, matches:42});
 });
 
 it("keeps exact thresholds out of both directions despite rounding noise", () => {

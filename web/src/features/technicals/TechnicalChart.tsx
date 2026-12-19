@@ -1,6 +1,7 @@
 import { memo, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { Eye, EyeOff, TrendingDown, TrendingUp } from "lucide-react";
 import { priceTicks } from "../../charts/axes";
+import { moveCursor, pointerFraction } from "../../charts/interaction";
 import { groupCandles } from "../../charts/candles";
 import { candleDate, CandleDetails, CandleMarks, candleX } from "../../charts/MarketCandles";
 import { money, signedPct } from "../../lib/format";
@@ -16,12 +17,7 @@ function displayCandles(visible: Bar[], closeup: boolean) {
   const days = (Date.parse(visible.at(-1)!.date) - Date.parse(visible[0].date)) / 86_400_000;
   const limit = closeup || visible.length <= 252 ? visible.length : days <= 3 * 366 ? 180 : 64;
   const grouped = groupCandles(visible.map(b => ({...b, value: b.close})), limit);
-  let next = 0;
-  const bars = grouped.bars.map(bar => {
-    let volume = 0;
-    while (next < visible.length && visible[next].date <= bar.date) volume += visible[next++].volume;
-    return {...bar, close: bar.value, volume};
-  });
+  const bars = grouped.bars.map(bar => ({...bar, close: bar.value}));
   return {bars, slots: grouped.slotDates.length, interval: grouped.interval};
 }
 
@@ -144,7 +140,7 @@ function Levels({trends, close}: {trends: Trend[]; close: number}) {
       return <div key={side}>
         <dt><i style={{background: color(side)}}/>{side}</dt>
         <dd>{line ? <>{money(line.to)}
-          <span>{signedPct(100 * (line.to / close - 1))} · {line.touches} touches</span>
+          <span>{signedPct(100 * (line.to / close - 1))} · {line.anchors.length} touches</span>
         </> : <span>No clear line</span>}</dd>
       </div>;
     })}
@@ -168,20 +164,16 @@ export default function TechnicalChart({bars, ticker, sessions, pattern}: Props)
   const change = previous ? 100 * (bar.close / previous - 1) : null;
   const Move = change != null && change < 0 ? TrendingDown : TrendingUp;
   function point(event: PointerEvent<SVGSVGElement>) {
-    const {left, width} = event.currentTarget.getBoundingClientRect();
-    if (!width) return;
-    const fraction = Math.max(0, Math.min(1, (event.clientX - left) / width));
+    const fraction = pointerFraction(event);
+    if (fraction == null) return;
     const slot = Math.min(chart.slots - 1, Math.floor(fraction * chart.slots));
     const index = chart.bars.findIndex(b => b.slot === slot);
     setHover(index < 0 ? undefined : index);
   }
   function key(event: KeyboardEvent<SVGSVGElement>) {
     if (event.key === "Escape") return setHover(undefined);
-    const next = event.key === "Home" ? 0 : event.key === "End" ? last :
-      event.key === "ArrowLeft" ? index - 1 : event.key === "ArrowRight" ? index + 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    setHover(Math.min(last, Math.max(0, next)));
+    const next = moveCursor(event, index, { max: last });
+    if (next != null) setHover(next);
   }
   const cursor = candleX(bar, chart.slots) / 10 + "%";
   const date = candleDate(bar);

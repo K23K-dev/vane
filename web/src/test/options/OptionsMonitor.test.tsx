@@ -1,6 +1,6 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import OptionsMonitor from "../../features/options/OptionsMonitor";
 import { TabCacheProvider } from "../../lib/tabCache";
 import { daysToExpiration, expirationPosition, selectStrike, twoSided, type CallChain, type PutChain, type OptionQuote } from "../../features/options/options";
@@ -18,9 +18,6 @@ const payload: PutChain = {
 
 const install = (data: PutChain | CallChain) => vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => data })));
 
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-beforeEach(() => localStorage.clear());
-
 function switchTo(ticker: string) {
   fireEvent.change(screen.getByRole("combobox", { name: "Stock or ETF ticker" }), { target: { value: ticker } });
   fireEvent.click(screen.getByRole("button", { name: "Load option chain" }));
@@ -36,6 +33,20 @@ describe("Option chain tab cache", () => {
   const options = <TabCacheProvider><OptionsMonitor {...putMode}/></TabCacheProvider>;
   const away = <TabCacheProvider>{null}</TabCacheProvider>;
   const response = (data: PutChain) => ({ ok: true, json: async () => data });
+
+  it("respects the provider's next automatic check while allowing manual refresh", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2030-10-16T17:00:00Z"));
+    install({ ...payload, quote_kind: "delayed", refresh_after: "2030-10-16T17:30:00Z" });
+    render(options);
+    await act(async () => { await vi.advanceTimersByTimeAsync(25 * 60_000); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
 
   it("paints a saved chain during a slow first fetch, then replaces it with fresh quotes", async () => {
     vi.useFakeTimers();
@@ -158,6 +169,48 @@ describe("Option chain tab cache", () => {
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("slider")).toBeNull();
     expect(load).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("Chain analytics", () => {
+  const strikes = [
+    { strike: 475, call_volume: 1234, put_volume: 0, call_oi: 75, put_oi: 2800, call_iv: .25, put_iv: .26 },
+    { strike: 480, call_volume: 24, put_volume: 53, call_oi: 90, put_oi: 125, call_iv: .234, put_iv: null },
+    { strike: 500, call_volume: 63, put_volume: 32, call_oi: 31, put_oi: 38, call_iv: .21, put_iv: .22 },
+  ];
+
+  it("uses chain spot for the move and lets users explore both sides without fetching again", async () => {
+    const move = { strike: 500, premium: 20, lower: 480, upper: 520 };
+    install({ ...payload, quote_kind: "delayed", spot: 498.5, analytics: { move, strikes } });
+    render(<OptionsMonitor {...putMode}/>);
+    const panel = within(await screen.findByRole("region", { name: "Chain analytics" }));
+    expect(panel.getByRole("heading", { name: "Implied move" })).toBeVisible();
+    for (const value of ["±$20.00", "±4.01%", "$480.00", "$520.00"]) expect(panel.getByText(value)).toBeVisible();
+    expect(panel.getByRole("slider", { name: "Volume by strike" }))
+      .toHaveAttribute("aria-valuetext", "$475 strike, Calls 1,234, Puts 0");
+    fireEvent.click(panel.getByRole("button", { name: "Open interest" }));
+    expect(panel.getByRole("slider", { name: "Open interest by strike" }))
+      .toHaveAttribute("aria-valuetext", "$475 strike, Calls 75, Puts 2,800");
+    fireEvent.click(panel.getByRole("button", { name: "IV skew" }));
+    const skew = panel.getByRole("slider", { name: "IV skew by strike" });
+    fireEvent.keyDown(skew, { key: "ArrowRight" });
+    expect(skew).toHaveAttribute("aria-valuetext", "$480 strike, Calls 23.4%, Puts —");
+    expect(screen.getByRole("button", { name: "Select $475 put", pressed: true })).toBeVisible();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps activity without a straddle and clears it when the next chain has no analytics", async () => {
+    install({ ...payload, quote_kind: "delayed", analytics: { move: null, strikes } });
+    render(<OptionsMonitor {...putMode}/>);
+    const panel = within(await screen.findByRole("region", { name: "Chain analytics" }));
+    expect(panel.queryByText(/±/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Select $480 put" }));
+    expect(panel.getByRole("slider", { name: "Volume by strike" }))
+      .toHaveAttribute("aria-valuetext", "$480 strike, Calls 24, Puts 53");
+    install(chainFor("SPY"));
+    switchTo("SPY");
+    await screen.findByRole("table", { name: /SPY puts/ });
+    expect(screen.queryByRole("region", { name: "Chain analytics" })).toBeNull();
   });
 });
 
@@ -522,38 +575,36 @@ describe("Put decisions", () => {
 
   it("preserves the selected strike while refreshing its quote and payoff in place", async () => {
     vi.useFakeTimers();
-    try {
-      let finish!: (value: Response) => void;
-      const response = (p: PutChain) => ({ ok: true, json: async () => p } as Response);
-      const fetchMock = vi.fn()
-        .mockResolvedValueOnce(response(payload))
-        .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
-        .mockImplementation(() => new Promise<Response>(() => {}));
-      vi.stubGlobal("fetch", fetchMock);
-      const { unmount } = await act(async () => render(<OptionsMonitor {...putMode}/>));
-      fireEvent.click(screen.getByRole("button", { name: "Select $480 put" }));
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(5 * 60_000);
-        window.dispatchEvent(new Event("focus"));
-      });
-      expect(fetchMock).toHaveBeenCalledTimes(2);
-      expect(fetchMock.mock.calls[1][0]).toContain("expiry=2030-11-15");
-      expect(screen.getByRole("heading", { name: "QQQ $480 put" })).toBeInTheDocument();
-      expect(screen.getByText("$490.00")).toBeInTheDocument();
-      await act(async () => {
-        finish(response({ ...payload, puts: payload.puts.map(row => row.strike === 480 ? { ...row, bid: 5 } : row) }));
-      });
-      expect(screen.getByRole("heading", { name: "QQQ $480 put" })).toBeInTheDocument();
-      expect(screen.getByText("$500.00", { selector: ".pm-metrics dd" })).toBeInTheDocument();
-      expect(screen.getByLabelText("Selected contract quote")).toHaveTextContent("Bid / share$5.00");
-      expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toContain("+$500");
-      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
-      expect(fetchMock).toHaveBeenCalledTimes(3);
-      expect(screen.getByRole("button", { name: "Select $480 put", pressed: true })).toBeVisible();
-      const signal = fetchMock.mock.calls.at(-1)![1].signal as AbortSignal;
-      unmount();
-      expect(signal.aborted).toBe(true);
-    } finally { cleanup(); vi.useRealTimers(); }
+    let finish!: (value: Response) => void;
+    const response = (p: PutChain) => ({ ok: true, json: async () => p } as Response);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response(payload))
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }))
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetchMock);
+    const { unmount } = await act(async () => render(<OptionsMonitor {...putMode}/>));
+    fireEvent.click(screen.getByRole("button", { name: "Select $480 put" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][0]).toContain("expiry=2030-11-15");
+    expect(screen.getByRole("heading", { name: "QQQ $480 put" })).toBeInTheDocument();
+    expect(screen.getByText("$490.00")).toBeInTheDocument();
+    await act(async () => {
+      finish(response({ ...payload, puts: payload.puts.map(row => row.strike === 480 ? { ...row, bid: 5 } : row) }));
+    });
+    expect(screen.getByRole("heading", { name: "QQQ $480 put" })).toBeInTheDocument();
+    expect(screen.getByText("$500.00", { selector: ".pm-metrics dd" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Selected contract quote")).toHaveTextContent("Bid / share$5.00");
+    expect(screen.getByRole("slider").getAttribute("aria-valuetext")).toContain("+$500");
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "Select $480 put", pressed: true })).toBeVisible();
+    const signal = fetchMock.mock.calls.at(-1)![1].signal as AbortSignal;
+    unmount();
+    expect(signal.aborted).toBe(true);
   });
   it("hides the previous payoff while a different expiration is pending", async () => {
     const alternate = "2030-12-20";

@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from threading import Lock
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypeGuard
 
 import httpx
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
@@ -17,8 +17,13 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.finra import margin_debt
-from backend.market.fred_daily import daily_history
-from backend.market.sessions import EASTERN, latest_close, regular_close
+from backend.market.fred_daily import FRED_CSV, daily_history
+from backend.market.sessions import (
+    CLOSE_GRACE,
+    EASTERN,
+    latest_close_check,
+    regular_close,
+)
 from backend.settings import is_serverless
 
 UNIX_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -67,6 +72,9 @@ class Candle(NamedTuple):
     open: float
     high: float
     low: float
+
+    def observation(self) -> Observation:
+        return Observation(date=self.day, value=self.close, open=self.open, high=self.high, low=self.low)
 
 
 PriceHistory = list[Close | Candle]
@@ -133,6 +141,18 @@ class SeriesInfo:
     source: str
     source_url: str
     note: str | None = None
+
+    @property
+    def monthly(self) -> bool:
+        return self.provider in {"shiller", "finra"}
+
+    @property
+    def max_age(self) -> timedelta:
+        """Local caches and hosted fallbacks use the same observation age limit."""
+        return timedelta(days=70 if self.monthly else 7)
+
+    def is_current(self, day: date | None, today: date) -> bool:
+        return day is not None and today - self.max_age <= day <= today
 
 
 def _equity(symbol: str, name: str) -> SeriesInfo:
@@ -219,7 +239,6 @@ MARGIN_DEBT = SeriesInfo(
 # Delayed or missing supplemental feeds should not freeze a day's equity data.
 OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, FORWARD_PE, MARGIN_DEBT, SPX)}
 OPTIONAL_WARNINGS = tuple(info.label + ": " for info in OPTIONAL_INDICATORS.values())
-MONTHLY_MAX_AGE = timedelta(days=70)
 
 INDICATORS = (
     _equity("SPY", "S&P 500 · SPY"),
@@ -273,7 +292,7 @@ INDICATORS = (
 )
 
 
-def _read_csv(payload: str, date_field: str, value_field: str, today: date) -> History:
+def read_history_csv(payload: str, date_field: str, value_field: str, today: date) -> History:
     reader = csv.DictReader(io.StringIO(payload))
     if not {date_field, value_field}.issubset(reader.fieldnames or ()):
         raise ValueError("Missing source columns")
@@ -310,7 +329,7 @@ class _ForwardPEHistory(list[Close]):
                     and type(value) in (float, int) and value > 0 and math.isfinite(value)):
                 values[day] = value
         super().__init__(sorted(values.items()))
-        if self and today - self[-1][0] > timedelta(days=7):
+        if self and not FORWARD_PE.is_current(self[-1][0], today):
             raise ValueError("Outdated forward P/E feed")
 
 
@@ -345,10 +364,6 @@ def _reading(raw: str | None) -> float | None:
     return value if value is not None and math.isfinite(value) else None
 
 
-def is_current_sentiment(day: date | None, today: date) -> bool:
-    return day is not None and today - timedelta(days=7) <= day <= today
-
-
 def _sentiment_rows(rows: Iterable, today: date) -> RatedHistory:
     # The mirror also contains an older reconstructed series. Only retain the
     # CNN era, including the published rating instead of inferring it from a rounded score.
@@ -376,11 +391,22 @@ def _fear_greed(payload: str, today: date) -> RatedHistory:
     return _sentiment_rows(((row["Date"], row["Fear Greed"], row["Rating"]) for row in reader), today)
 
 
+def valid_price(value: object) -> TypeGuard[int | float]:
+    return type(value) in (int, float) and value > 0 and math.isfinite(value)
+
+
+def valid_ohlc(opening: object, high: object, low: object, close: object) -> bool:
+    """Flat candles are valid for short intervals and crypto."""
+    return (
+        valid_price(opening) and valid_price(high) and valid_price(low) and valid_price(close)
+        and low <= opening <= high and low <= close <= high
+    )
+
+
 def _price_row(day: date, close: float, opening, high, low) -> Close | Candle:
     # Older SPX and volatility histories can repeat the close in all four columns.
     # Keep the close even when there's no usable intraday range.
-    if (all(type(v) in (float, int) and math.isfinite(v) and v > 0 for v in (opening, high, low))
-            and low < high and low <= min(opening, close) and high >= max(opening, close)):
+    if low != high and valid_ohlc(opening, high, low, close):
         return Candle(day, close, opening, high, low)
     return day, close
 
@@ -416,54 +442,39 @@ def _treasury_curves(payload: str, today: date) -> dict[str, History]:
     return {"DGS10": sorted(yields.items()), "T10Y2Y": sorted(spreads.items())}
 
 
-def _latest_close_check(now: datetime) -> datetime:
-    """Expire pre-close caches when US regular or early closing bars may be available."""
-    grace = timedelta(minutes=15)
-    return latest_close(now - grace) + grace
-
-
-def _yahoo_closes(payload: dict, now: datetime) -> PriceHistory:
-    result = payload["chart"]["result"][0]
-    regular_end = (
-        result["meta"].get("currentTradingPeriod", {}).get("regular", {}).get("end")
-    )
+def yahoo_closes(result: dict, now: datetime, *, adjusted: bool = False) -> PriceHistory:
+    """Use the same completed sessions for market candles and adjusted backtest prices."""
+    meta = result["meta"]
+    regular_end = meta.get("currentTradingPeriod", {}).get("regular", {}).get("end")
     today = now.astimezone(EASTERN).date()
     close_time = regular_close(today)
     if regular_end:
         exchange_close = datetime.fromtimestamp(regular_end, EASTERN)
         if exchange_close.date() == today:
             close_time = exchange_close
-    # Daily endpoints can return today's in-progress candle while the market is open.
-    last_day = (
-        today
-        if now >= close_time + timedelta(minutes=15)
-        else today - timedelta(days=1)
-    )
-    last_trade = result["meta"].get("regularMarketTime")
     # A delayed quote can still carry today's partial daily bar after the closing bell.
-    if last_trade and datetime.fromtimestamp(
-        last_trade, EASTERN
-    ) < close_time - timedelta(seconds=1):
-        last_day = min(last_day, today - timedelta(days=1))
-    quote = result["indicators"]["quote"][0]
-    prices = quote["close"]
-    ohl = [quote.get(name) for name in ("open", "high", "low")]
-    # A shifted column would attach prices to the wrong dates. Sector breadth
-    # only needs the original close arrays.
-    candles = result["meta"].get("symbol", "").upper() in CHART_SYMBOLS and all(
-        isinstance(column, list) and len(column) == len(prices) for column in ohl
-    )
+    last_trade = meta.get("regularMarketTime")
+    delayed = last_trade and datetime.fromtimestamp(last_trade, EASTERN) < close_time - timedelta(seconds=1)
+    last_day = today - timedelta(days=1) if delayed or now < close_time + CLOSE_GRACE else today
+
+    ohl = None
+    if adjusted:
+        # Never attach unadjusted highs or lows to a split-adjusted price.
+        prices = result["indicators"]["adjclose"][0]["adjclose"]
+    else:
+        quote = result["indicators"]["quote"][0]
+        prices = quote["close"]
+        if meta.get("symbol", "").upper() in CHART_SYMBOLS:
+            columns = [quote.get(name) for name in ("open", "high", "low")]
+            # A shifted column would attach prices to the wrong dates.
+            if all(isinstance(col, list) and len(col) == len(prices) for col in columns):
+                ohl = columns
     values = {}
     for i, (timestamp, price) in enumerate(zip(result["timestamp"], prices, strict=True)):
         # Windows rejects negative Unix timestamps in datetime.fromtimestamp.
         day = (UNIX_EPOCH + timedelta(seconds=timestamp)).astimezone(EASTERN).date()
-        if (
-            day <= last_day
-            and type(price) in (int, float)
-            and math.isfinite(price)
-            and price > 0
-        ):
-            values[day] = _price_row(day, price, *(column[i] for column in ohl)) if candles else (day, float(price))
+        if day <= last_day and valid_price(price):
+            values[day] = _price_row(day, price, *(column[i] for column in ohl)) if ohl else (day, float(price))
     return sorted(values.values())
 
 
@@ -551,8 +562,7 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
     if not points_only and value is not None:
         change_pct = _day_pct(history) if info.provider == "yahoo" else _pct(value, previous)
     points = [
-        Observation(date=row.day, value=row.close, open=row.open, high=row.high, low=row.low)
-        if isinstance(row, Candle) else
+        row.observation() if isinstance(row, Candle) else
         Observation(date=row[0], value=row[1], rating=row[2] if len(row) == 3 else None)
         for row in history
     ]
@@ -576,15 +586,19 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
 
 
 def _has_candle(point: Observation) -> bool:
-    return isinstance(_price_row(point.date, point.value, point.open, point.high, point.low), Candle)
+    return point.low != point.high and valid_ohlc(point.open, point.high, point.low, point.value)
 
 
-def supplement_spx(series: MarketIndicator, other: MarketIndicator) -> MarketIndicator:
+def supplement_spx(series: MarketIndicator, candidates: Iterable[Observation]) -> MarketIndicator:
     """Fill missing ranges without changing the snapshot's dates, closes or price scale."""
-    bars = {(p.date, p.value): p for p in other.history if _has_candle(p)}
-    if not bars:
+    missing = {(p.date, p.value): i for i, p in enumerate(series.history) if not _has_candle(p)}
+    if not missing:
         return series
-    history = [p if _has_candle(p) else bars.get((p.date, p.value), p) for p in series.history]
+    history = series.history.copy()
+    for point in candidates:
+        index = missing.get((point.date, point.value))
+        if index is not None and _has_candle(point):
+            history[index] = point
     return series.model_copy(update={"history": history})
 
 
@@ -610,7 +624,7 @@ class MarketService:
                 return cached[1]
             try:
                 rows, _ = self._series(SPX, None, now)
-                repaired = supplement_spx(series, _indicator(SPX, rows))
+                repaired = supplement_spx(series, (row.observation() for row in rows if isinstance(row, Candle)))
             except OSError:
                 repaired = series
             # Cache even a failed repair so a provider outage cannot turn
@@ -626,7 +640,7 @@ class MarketService:
             if (
                 only is None and self._snapshot is not None
                 and self._valid_until is not None
-                and self._snapshot.as_of >= _latest_close_check(now)
+                and self._snapshot.as_of >= latest_close_check(now)
                 and self._snapshot.as_of <= now < self._valid_until
             ):
                 return self._snapshot
@@ -649,18 +663,17 @@ class MarketService:
                     s in histories and histories[s][1] and histories[s][1][-1][0] > latest for s in ("spy", "qqq")
                 ):
                     warnings.append(f"{FEAR_GREED.label}: latest source observation is dated {latest}.")
-            closes = [histories[info.id][1] for info in sectors]
-            breadth = _sector_breadth(closes)
-            histories[SECTOR_BREADTH.id] = (SECTOR_BREADTH, breadth)
-            if sectors and not breadth:
-                warnings.append("Sector breadth unavailable. All 11 ETFs need 50 matching sessions.")
-            elif any(rows and rows[-1][0] > breadth[-1][0] for rows in closes):
-                warnings.append(f"Sector breadth uses the latest complete 50-session window ending {breadth[-1][0]}.")
+            if sectors:
+                closes = [histories[info.id][1] for info in sectors]
+                breadth = _sector_breadth(closes)
+                histories[SECTOR_BREADTH.id] = (SECTOR_BREADTH, breadth)
+                if not breadth:
+                    warnings.append("Sector breadth unavailable. All 11 ETFs need 50 matching sessions.")
+                elif any(rows and rows[-1][0] > breadth[-1][0] for rows in closes):
+                    warnings.append(f"Sector breadth uses the latest complete 50-session window ending {breadth[-1][0]}.")
             snapshot = MarketSnapshot(
                 as_of=now,
-                indicators=[
-                    _indicator(*histories[info.id]) for info in selected
-                ],
+                indicators=[_indicator(*histories[info.id]) for info in selected],
                 sectors=[_sector(*histories[info.id]) for info in sectors],
                 warnings=warnings,
             )
@@ -697,7 +710,7 @@ class MarketService:
     ) -> tuple[SeriesHistory, str | None]:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
-        monthly = info.provider in {"shiller", "finra"}
+        monthly = info.monthly
         candles = info.provider == "cboe" or (equity and info.symbol in CHART_SYMBOLS)
         # A warm close-only cache should not delay fetching the first OHLC series.
         # Keep its closes available if the source is offline during the upgrade.
@@ -706,7 +719,7 @@ class MarketService:
         today = now.astimezone(EASTERN).date()
         fresh_seconds = 6 * 3600 if monthly else 900
         fallback_seconds = (45 if monthly else 7) * 86400
-        close_check = _latest_close_check(now)
+        close_check = latest_close_check(now)
         session_bound = equity or info.provider in {"cboe", "cnn", "historyofmarket", "treasury"}
 
         def cached(max_age: float, *, current_window: bool = False, allow_legacy: bool = False) -> SeriesHistory:
@@ -725,7 +738,7 @@ class MarketService:
                 return []
             if info.provider == "cnn":
                 saved = _sentiment_rows(rows, today)
-                return saved if saved and is_current_sentiment(saved[-1][0], today) else []
+                return saved if saved and info.is_current(saved[-1][0], today) else []
             try:
                 if info == FORWARD_PE:
                     if not isinstance(entry, dict):
@@ -735,7 +748,7 @@ class MarketService:
                     restored = []
                     for raw_day, value, *ohl in rows:
                         day, close = date.fromisoformat(raw_day), float(value)
-                        if day <= today and math.isfinite(close) and close > 0:
+                        if day <= today and valid_price(close):
                             restored.append(_price_row(day, close, *ohl) if len(ohl) == 3 else (day, close))
                     return restored
                 return [(date.fromisoformat(day), float(value)) for day, value in rows]
@@ -759,7 +772,7 @@ class MarketService:
                 history = self._download(info, client, now)
                 if not history:
                     raise ValueError("No valid observations")
-                if info.provider == "cnn" and not is_current_sentiment(history[-1][0], today):
+                if info.provider == "cnn" and not info.is_current(history[-1][0], today):
                     raise ValueError("Outdated sentiment feed")
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, csv.Error):
                 saved = cached(fallback_seconds, allow_legacy=True)
@@ -794,8 +807,7 @@ class MarketService:
                 data["attribution"] = history.attribution
             self.cache.put_json("market", keys[0], data)
 
-        tolerance = MONTHLY_MAX_AGE if monthly else timedelta(days=7)
-        if today - history[-1][0] > tolerance:
+        if today - history[-1][0] > info.max_age:
             return history, f"{info.label}: latest source observation is dated {history[-1][0]}."
         return history, None
 
@@ -803,49 +815,35 @@ class MarketService:
         if client is None:
             client = market_client.get()
         today = now.astimezone(EASTERN).date()
+
+        def csv_text(url: str, **params: str) -> str:
+            return client.get(url, params=params).raise_for_status().text
+
         if info == FORWARD_PE:
-            response = client.get(FORWARD_PE_JSON)
-            response.raise_for_status()
-            return _forward_pe(response.json(), today)
+            return _forward_pe(client.get(FORWARD_PE_JSON).raise_for_status().json(), today)
         if info == MARGIN_DEBT:
             return margin_debt(client, today)
         if info.provider == "cnn":
-            response = client.get(FEAR_GREED_CSV)
-            response.raise_for_status()
-            return _fear_greed(response.text, today)
+            return _fear_greed(csv_text(FEAR_GREED_CSV), today)
         if info.provider == "cboe":
-            response = client.get(CBOE_HISTORIES[info.symbol])
-            response.raise_for_status()
-            return _volatility_closes(response.text, _latest_close_check(now).date())
+            return _volatility_closes(csv_text(CBOE_HISTORIES[info.symbol]), latest_close_check(now).date())
         if info.provider == "nyfed":
-            response = client.get(NYFED_EFFR_CSV, params={
-                "startDate": "2000-01-01",
-                "endDate": today.isoformat(),
-            })
-            response.raise_for_status()
-            return _effr_rates(response.text, today)
+            text = csv_text(NYFED_EFFR_CSV, startDate="2000-01-01", endDate=today.isoformat())
+            return _effr_rates(text, today)
         if info.provider == "treasury":
             # Both Treasury indicators come from the same published curve for each day.
             with self._treasury_lock:
                 if self._curves is None:
-                    response = client.get(TREASURY_CSV, params={"type": "daily_treasury_yield_curve",
-                                          "field_tdr_date_value": "all", "_format": "csv"})
-                    response.raise_for_status()
-                    self._curves = _treasury_curves(response.text, today)
+                    text = csv_text(TREASURY_CSV, type="daily_treasury_yield_curve",
+                                    field_tdr_date_value="all", _format="csv")
+                    self._curves = _treasury_curves(text, today)
                 return self._curves[info.symbol]
         if info.provider == "shiller":
-            response = client.get(CAPE_CSV)
-            response.raise_for_status()
-            return _read_csv(response.text, "Date", "PE10", today)
+            return read_history_csv(csv_text(CAPE_CSV), "Date", "PE10", today)
         if info.provider == "fred":
             if is_serverless():
                 return daily_history(client, info.symbol, today)
-            response = client.get(
-                "https://fred.stlouisfed.org/graph/fredgraph.csv",
-                params={"id": info.symbol},
-            )
-            response.raise_for_status()
-            return _read_csv(response.text, "observation_date", info.symbol, today)
+            return read_history_csv(csv_text(FRED_CSV, id=info.symbol), "observation_date", info.symbol, today)
         # Yahoo's range=max can silently change the interval to monthly.
         start = SPX_START if info == SPX else SECTOR_START if info.symbol in SECTORS else 0
         response = client.get(
@@ -857,12 +855,12 @@ class MarketService:
             },
         )
         response.raise_for_status()
-        payload = response.json()
-        meta = payload["chart"]["result"][0]["meta"]
+        result = response.json()["chart"]["result"][0]
+        meta = result["meta"]
         if (
             meta.get("currency") != "USD"
             or meta.get("symbol", "").upper() != info.symbol
             or meta.get("dataGranularity", "1d") != "1d"
         ):
             raise ValueError("Unexpected instrument, currency or interval for a daily U.S. equity quote")
-        return _yahoo_closes(payload, now)
+        return yahoo_closes(result, now)

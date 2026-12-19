@@ -1,18 +1,24 @@
 import { useEffect, useState } from "react";
 import { fetchStream } from "../../lib/api";
 import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
-import type { Indicator, Observation } from "../../lib/market";
+import type { Indicator } from "../../lib/market";
 import { pollVisible } from "../../lib/refresh";
-import { hasPrices } from "../../charts/candles";
+import { hasPrices, intradayIntervalMs, type Prices } from "../../charts/candles";
 
-type Bar = Observation & {open: number; high: number; low: number; closing_print?: boolean};
+const intradayIds = ["spy", "qqq", "vix", "vxn"] as const;
+type IntradayId = typeof intradayIds[number];
+type Bar = Prices & { closing_print?: boolean };
+
+export function isIntradayId(id: string): id is IntradayId {
+  return intradayIds.some(symbol => symbol === id);
+}
 
 type Feed = {
   configured: boolean;
   source?: "Yahoo Finance" | "Tiingo";
-  session: string | null;
+  session: string;
   previous_session?: string | null;
-  bars: Partial<Record<"spy" | "qqq" | "vix" | "vxn", Bar[]>>;
+  bars: Partial<Record<IntradayId, Bar[]>>;
   previous_closes?: Record<string, number>;
   sectors: Record<string, number>;
   sector_as_of: string | null;
@@ -37,31 +43,30 @@ function validBars(bars: Bar[], day: string) {
     (!i || Date.parse(bar.date) > Date.parse(bars[i - 1].date)));
 }
 
-export function intradaySeries(feed?: Feed, daily?: Indicator): Intraday | undefined {
-  if (!feed?.session || !daily || (daily.as_of && daily.as_of > feed.session)) return;
+export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intraday | undefined {
+  if (!feed || (daily.as_of && daily.as_of > feed.session)) return;
   const {id} = daily;
+  if (!isIntradayId(id)) return;
   const volatility = isVolatility(id);
-  if (id !== "spy" && id !== "qqq" && !volatility) return;
   const day = feed.session;
   const rows = feed.bars[id];
   if (!rows?.length) return;
   // Bars are dated at the interval start. A separate closing print already
   // carries its actual time, even when it replaces a missing final bar.
   const bars = rows.map(bar => ({
-    ...bar, date: new Date(Date.parse(bar.date) + (bar.closing_print === true ? 0 : 300_000)).toISOString(),
+    ...bar, date: new Date(Date.parse(bar.date) + (bar.closing_print === true ? 0 : intradayIntervalMs)).toISOString(),
   }));
   // An old daily snapshot must not turn a multi-session gain into a 1D move.
   const previous = daily.history.slice(-2).reverse().find(p => p.value > 0 && p.date < day &&
     (feed.previous_session ? p.date === feed.previous_session :
       !volatility && Date.parse(day) - Date.parse(p.date) <= 7 * 86400000));
-  const fallback = feed.previous_closes?.[id];
   const candle = daily.as_of === day ? undefined : {
     date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
     low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
   };
   return {
     day, bars, candle, source: volatility ? "Yahoo Finance" : feed.source ?? "Tiingo",
-    previous: previous?.value ?? (fallback && Number.isFinite(fallback) && fallback > 0 ? fallback : undefined),
+    previous: previous?.value ?? feed.previous_closes?.[id],
   };
 }
 
@@ -128,7 +133,7 @@ function validatedPrices(frame: Frame): Feed {
   const bars: Feed["bars"] = {};
   const previous_closes: Record<string, number> = {};
   let warning = typeof frame.warning === "string" ? frame.warning : null;
-  for (const id of ["spy", "qqq", "vix", "vxn"] as const) {
+  for (const id of intradayIds) {
     const rows = frame.bars?.[id];
     if (rows === undefined) continue;
     if (!validBars(rows, day)) {
@@ -148,13 +153,13 @@ function validatedPrices(frame: Frame): Feed {
 }
 
 function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
-  if (!prior?.session || !next.session || prior.source !== next.source || prior.session < next.session) return next;
+  if (!prior || prior.source !== next.source || prior.session < next.session) return next;
   if (prior.session > next.session) return {...prior, warning: incomplete};
   // Another server may still be catching up after the bell. Never roll back a
   // verified quote, or carry one across trading sessions or providers.
   const bars = {...next.bars};
   let retained = false;
-  for (const id of ["spy", "qqq", "vix", "vxn"] as const) {
+  for (const id of intradayIds) {
     const old = prior.bars[id], fresh = bars[id];
     if (old && (!fresh || Date.parse(old.at(-1)!.date) > Date.parse(fresh.at(-1)!.date))) {
       bars[id] = old;

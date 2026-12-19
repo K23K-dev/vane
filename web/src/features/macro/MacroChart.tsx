@@ -1,5 +1,6 @@
 import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { priceTicks } from "../../charts/axes";
+import { moveCursor, pointerFraction } from "../../charts/interaction";
 import { changeLabel, displayValue, metrics, observationMonth, period, type MacroSnapshot, type Metric } from "./macroData";
 
 const peers: Partial<Record<Metric, Metric>> = {
@@ -78,9 +79,8 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
   const plot = useMemo(() => plotData(data, id, years, compare ? peer : undefined), [data, id, years, compare, peer]);
   const {history, start, end, step, points, x, y, bars, threshold} = plot;
   if (!points.length) return <p role="status">No readings for this period.</p>;
-  const latest = points[points.length - 1][0];
   const quarterly = step === 3;
-  const month = observationMonth(id, hover ?? latest);
+  const month = observationMonth(id, hover ?? end);
   const current = history.get(month);
   const stamp = period(month, quarterly);
   const visible = month >= start && month <= end;
@@ -93,24 +93,13 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
   const unit = years ? years + "Y" : "All";
 
   function point(event: PointerEvent<HTMLDivElement>) {
-    const {left, width} = event.currentTarget.getBoundingClientRect();
-    if (!width) return;
-    const ratio = Math.max(0, Math.min(1, (event.clientX - left) / width));
-    select(start + step * Math.round((end - start) * ratio / step));
+    const fraction = pointerFraction(event);
+    if (fraction != null) select(start + step * Math.round((end - start) * fraction / step));
   }
   function move(event: KeyboardEvent) {
-    const first = points[0][0];
-    let next: number;
-    switch (event.key) {
-      case "ArrowLeft": case "ArrowDown": next = month - step; break;
-      case "ArrowRight": case "ArrowUp": next = month + step; break;
-      case "Home": next = first; break;
-      case "End": next = latest; break;
-      case "Escape": select(null); return;
-      default: return;
-    }
-    event.preventDefault();
-    select(Math.max(first, Math.min(latest, next)));
+    if (event.key === "Escape") return select(null);
+    const next = moveCursor(event, month, { min: points[0][0], max: end, step });
+    if (next != null) select(next);
   }
   return <>
     <div className="macro-reading">

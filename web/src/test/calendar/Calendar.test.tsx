@@ -1,14 +1,13 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { TabCacheProvider } from "../lib/tabCache";
-import Calendar from "../features/calendar/Calendar";
+import { beforeEach, expect, it, vi } from "vitest";
+import { TabCacheProvider } from "../../lib/tabCache";
+import Calendar from "../../features/calendar/Calendar";
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2030-10-16T12:00:00Z"));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 const response = (value: unknown) => ({ ok: true, json: async () => value });
 const release = (title: string, date = "2030-10-16", time_et = "08:30") =>

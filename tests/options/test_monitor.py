@@ -12,13 +12,15 @@ from fastapi.testclient import TestClient
 
 from backend.cache import DiskCache
 from backend.options import api as put_api
-from backend.options import monitor as put_monitor, opcalc
+from backend.options import monitor as put_monitor
+from backend.options import opcalc
 from backend.options.chain import (
     MAX_ROWS,
     CallRow,
     CallSnapshot,
     PutRow,
     PutSnapshot,
+    occ_symbol,
     options_close,
     sorted_strikes,
 )
@@ -30,6 +32,13 @@ def isolate_quote_credentials(monkeypatch):
     monkeypatch.setattr(put_monitor, "option_quote_token", lambda: "")
     monkeypatch.setattr(put_monitor, "is_hosted", lambda: False)
     monkeypatch.setattr(put_api, "is_hosted", lambda: False)
+
+
+def test_occ_strike_must_fit_eight_digits_after_scaling():
+    prefix = "QQQ270108P"
+    assert occ_symbol(prefix, 0.001) == prefix + "00000001"
+    assert occ_symbol(prefix, 99_999.999) == prefix + "99999999"
+    assert occ_symbol(prefix, 99_999.99999999999) is None
 
 
 def _record(strike=95, **changes):
@@ -268,6 +277,9 @@ def test_call_cache_rejects_wrong_side_bad_contracts_and_legacy_quotes(tmp_path)
         valid.model_copy(update={"calls": [CallRow(symbol="QQQ270108P00105000", strike=105)]}),
     ):
         monitor.cache.put_json(monitor.quote_namespace, key, invalid.model_dump(mode="json"))
+        assert monitor._cached(key, 60) is None
+    for missing in ("source", "calls"):
+        monitor.cache.put_json(monitor.quote_namespace, key, valid.model_dump(mode="json", exclude={missing}))
         assert monitor._cached(key, 60) is None
     monitor.cache.put_json(monitor.quote_namespace, key, valid.model_dump(mode="json"))
     assert monitor._cached(key, 60, expiry) == valid

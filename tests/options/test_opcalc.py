@@ -5,7 +5,9 @@ import httpx
 import pytest
 
 from backend.cache import DiskCache
+from backend.options import monitor
 from backend.options import opcalc as provider
+from backend.options.chain import MAX_ROWS
 
 NOW = datetime(2026, 12, 10, 18, tzinfo=UTC)
 EXPIRY = date(2027, 1, 8)
@@ -35,6 +37,19 @@ def reset_rate_limit(monkeypatch):
     monkeypatch.setattr(provider.time, "sleep", lambda _: None)
     yield
     provider._recent_requests.clear()
+
+
+def test_delayed_refresh_covers_final_print_then_waits_for_open():
+    assert provider._refresh_after(NOW, EXPIRY, "QQQ") == NOW + timedelta(minutes=30)
+    friday = datetime(2026, 12, 11, 21, 20, tzinfo=UTC)
+    final = provider._refresh_after(friday, EXPIRY, "QQQ")
+    assert final == friday + timedelta(minutes=30)
+    monday_open = datetime(2026, 12, 14, 14, 30, tzinfo=UTC)
+    assert provider._refresh_after(final, EXPIRY, "QQQ") == monday_open
+    assert provider._refresh_after(monday_open - timedelta(minutes=5), EXPIRY, "QQQ") == monday_open
+    # Do not hold an expiring chain past its own cutoff, even on a short day.
+    short_day = datetime(2026, 12, 24, 17, 50, tzinfo=UTC)
+    assert provider._refresh_after(short_day, short_day.date(), "AAPL") == short_day + timedelta(minutes=10)
 
 
 def test_requests_only_one_expiry_and_preserves_bid_offer_and_market_iv(tmp_path, monkeypatch):
@@ -109,6 +124,10 @@ def test_calls_and_puts_use_one_expiry_request_and_quota(tmp_path, monkeypatch, 
     assert first.fetched_at == second.fetched_at == NOW
     assert calls.has_quotes() and calls.expiry == puts.expiry == EXPIRY
     assert calls.quote_kind == "delayed" and calls.spot == puts.spot == 650
+    assert calls.analytics == puts.analytics and calls.analytics.move is None
+    put, call = calls.analytics.strikes
+    assert put.strike == 645 and put.call_iv is put.call_oi is put.call_volume is None
+    assert call.strike == 700 and call.put_iv is call.put_oi is call.put_volume is None
     assert "puts" not in calls.model_dump() and "calls" not in puts.model_dump()
     assert puts.puts[0].symbol == "BRKB270108P00645000"
     call, = calls.calls
@@ -120,6 +139,73 @@ def test_calls_and_puts_use_one_expiry_request_and_quota(tmp_path, monkeypatch, 
     assert usage["daily"] == usage["monthly"] == 2
 
 
+def test_analytics_use_same_strike_mids_and_preserve_zero_and_missing_counts():
+    data = chain(row(650, bid=7, ask=7.5, iv=25, volume=0, openInterest=None))
+    data["underlyingPrice"] = 651
+    data["calls"] = [row(650, bid=8, ask=8.2, iv=23, volume=24, openInterest=0)]
+    snapshot = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY])
+    assert snapshot.model_dump(mode="json")["analytics"] == {
+        "move": {"strike": 650, "premium": 15.35, "lower": 634.65, "upper": 665.35},
+        "strikes": [{"strike": 650, "call_iv": 0.23, "put_iv": 0.25, "call_volume": 24,
+                     "put_volume": 0, "call_oi": 0, "put_oi": None}],
+    }
+    data["underlyingPrice"] = None
+    assert "analytics" not in provider._parse_chain(data, EXPIRY, NOW, [EXPIRY]).model_dump()
+
+
+def test_analytics_cover_both_ranges_without_table_sampling():
+    records = [row(i) for i in range(790, 500, -1)]
+    data = {**chain(*records), "calls": records}
+    puts = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY])
+    calls = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY], snapshot_type=provider.CallSnapshot)
+    assert len(puts.puts) == len(calls.calls) == MAX_ROWS
+    assert puts.analytics == calls.analytics
+    assert [point.strike for point in puts.analytics.strikes] == list(range(520, 781))
+    assert all(point.call_oi == point.put_oi == 12930 for point in puts.analytics.strikes)
+    assert puts.analytics.move.strike == 650
+
+
+@pytest.mark.parametrize("bad_calls", [
+    [], [row(650, bid=0)], [row(650, ask=None)], [row(650, bid=11)], [row(650), row(650)],
+    [row(650, expiry="2027-01-15")], [row(650, underlyingSymbol="SPY")], [row(650, type="P")],
+])
+def test_invalid_atm_leg_does_not_shift_the_move_to_another_strike(bad_calls):
+    data = {**chain(row(650), row(655)), "calls": [*bad_calls, row(655)]}
+    analytics = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY]).analytics
+    assert analytics.move is None
+    assert analytics.strikes[0].call_iv is None
+
+
+def test_far_strike_and_invalid_metrics_do_not_produce_estimates():
+    data = {**chain(row(600, bid=0, ask=None, openInterest=0), row(610, iv="nan", volume=-1, openInterest=1.5)),
+            "calls": [row(610, volume=False, openInterest="inf", iv=True)]}
+    analytics = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY]).analytics
+    assert analytics.move is None
+    first, second = analytics.strikes
+    assert first.put_iv is None and first.put_oi == 0
+    assert second.call_iv is second.put_iv is second.call_volume is second.put_volume is None
+    assert second.call_oi is second.put_oi is None
+
+
+def test_old_session_is_rebuilt_from_raw_cached_chain_without_a_request(tmp_path, monkeypatch):
+    cache = DiskCache(tmp_path)
+    puts = monitor.PutMonitor(cache)
+    feed = monitor._feed_key(TOKEN)
+    old_key = f"v7:{feed}:{NOW.date()}:regular:default"
+    old = provider._parse_chain(chain(row(650)), EXPIRY, NOW, [EXPIRY])
+    cache.put_json(puts.quote_namespace, old_key, old.model_dump(mode="json", exclude={"analytics"}))
+    cache.put_json(provider.NAMESPACE, f"{KEY}:expirations:{NOW.date()}", LISTING)
+    cache.put_json(provider.NAMESPACE, f"{KEY}:chain:{EXPIRY}", {
+        "data": chain(row(650)), "fetched_at": NOW.isoformat(),
+    })
+    monkeypatch.setattr(provider.httpx, "get", lambda *a, **k: pytest.fail("unexpected HTTP call"))
+    key = puts._session_key(NOW, feed, None)
+    assert puts._cached(key, 180, None) is None
+    result = puts._load(key, feed, TOKEN, None, NOW)
+    assert result.analytics.move.strike == 650
+    assert puts._cached(key, 180, None).analytics == result.analytics
+
+
 def test_calls_filter_adjusted_crossed_ambiguous_and_mismatched_rows():
     data = chain(row(650))
     data["calls"] = [
@@ -127,10 +213,10 @@ def test_calls_filter_adjusted_crossed_ambiguous_and_mismatched_rows():
         row(650, contractSymbol="QQQ270108P00650000"), row(655, contractSymbol="SPY270108C00655000"),
         row(660, contractSymbol="QQQ270115C00660000"), row(665, contractSymbol="QQQ270108C00666000"),
         row(670, currency="CAD"), row(675, optionType="PUT"), row(680), row(680), row(690, type="p"),
-        row(700, contractSymbol="QQQ270108C00700000", type="C"), row(805),
+        row(700, contractSymbol="QQQ270108C00700000", type="C"), row(700.125), row(700.1251), row(805),
     ]
     result = provider._parse_chain(data, EXPIRY, NOW, [EXPIRY], snapshot_type=provider.CallSnapshot)
-    assert [r.symbol for r in result.calls] == ["QQQ270108C00700000"]
+    assert [r.symbol for r in result.calls] == ["QQQ270108C00700000", "QQQ270108C00700125"]
 
 
 @pytest.mark.parametrize("calls", [None, [], [row(650, bid=0)], [row(650, contractSymbol="QQQ270108P00650000")]])

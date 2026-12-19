@@ -9,9 +9,9 @@ from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from typing import ClassVar, Generic, Literal, TypeVar
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
-from backend.market.sessions import EASTERN, regular_close
+from backend.market.sessions import regular_close
 
 MAX_ROWS = 120
 YAHOO_SOURCE = "Yahoo Finance via yfinance"
@@ -19,12 +19,15 @@ Side = Literal["put", "call"]
 
 # ETF and ETN options with an extra 15 minutes in the regular session.
 # https://nasdaqtrader.com/Trader.aspx?id=optionshours
-LATE_CLOSE_FUNDS = frozenset("""
-    DBA DBB DBC DBO DIA DRAM EEM EFA EWY EWZ FXI GLD HYG IBIT IEF IVV IWM IWN IWO
-    IYR KBE KRE KWEB LQD MDY MOO OEF QQQ RSP SLV SMH SOXL SOXX SPY SVIX SVXY TIP
-    TLT UNG UUP UVIX UVXY VIXM VIXY VOO VXX VXZ XHB XLB XLC XLE XLF XLI XLK XLP
-    XLRE XLU XLV XLY XME XOP XRT
-""".split())
+LATE_CLOSE_FUNDS = frozenset((
+    "DBA", "DBB", "DBC", "DBO", "DIA", "DRAM", "EEM", "EFA", "EWY", "EWZ",
+    "FXI", "GLD", "HYG", "IBIT", "IEF", "IVV", "IWM", "IWN", "IWO", "IYR",
+    "KBE", "KRE", "KWEB", "LQD", "MDY", "MOO", "OEF", "QQQ", "RSP", "SLV",
+    "SMH", "SOXL", "SOXX", "SPY", "SVIX", "SVXY", "TIP", "TLT", "UNG", "UUP",
+    "UVIX", "UVXY", "VIXM", "VIXY", "VOO", "VXX", "VXZ", "XHB", "XLB", "XLC",
+    "XLE", "XLF", "XLI", "XLK", "XLP", "XLRE", "XLU", "XLV", "XLY", "XME",
+    "XOP", "XRT",
+))
 
 
 def normalize_ticker(value: str) -> str:
@@ -35,8 +38,19 @@ def normalize_ticker(value: str) -> str:
     return symbol.upper().replace(".", "-")
 
 
-def occ_root(ticker: str) -> str:
-    return ticker.replace("-", "")
+def occ_prefix(ticker: str, expiry: date, side: Side) -> str:
+    return f"{ticker.replace('-', '')}{expiry:%y%m%d}{side[0].upper()}"
+
+
+def occ_symbol(prefix: str, strike: float) -> str | None:
+    """Standard OCC strikes fit eight digits in thousandths of a dollar."""
+    if not 0.001 <= strike <= 99_999.999:
+        return None
+    scaled = strike * 1000
+    mills = round(scaled)
+    if not math.isclose(scaled, mills, rel_tol=0, abs_tol=1e-6):
+        return None
+    return f"{prefix}{mills:08d}"
 
 
 class OptionRow(BaseModel):
@@ -64,6 +78,28 @@ class PutRow(OptionRow):
     trade_dividend: float | None = None
 
 
+class StraddleMove(BaseModel):
+    strike: float
+    premium: float
+    lower: float
+    upper: float
+
+
+class StrikeMetrics(BaseModel):
+    strike: float
+    call_iv: float | None
+    put_iv: float | None
+    call_volume: int | None
+    put_volume: int | None
+    call_oi: int | None
+    put_oi: int | None
+
+
+class ChainAnalytics(BaseModel):
+    move: StraddleMove | None
+    strikes: list[StrikeMetrics]
+
+
 RowT = TypeVar("RowT", bound=OptionRow)
 
 
@@ -72,16 +108,18 @@ class OptionSnapshot(BaseModel, ABC, Generic[RowT]):
     ticker: str = "QQQ"
     asset_type: Literal["ETF", "EQUITY"] | None = None
     source: str = YAHOO_SOURCE
-    fetched_at: datetime
+    fetched_at: AwareDatetime
     spot: float | None = None
     spot_as_of: datetime | None = None
-    quote_as_of: datetime | None = None
+    quote_as_of: AwareDatetime | None = None
     quote_kind: Literal["end_of_day", "delayed"] | None = None
     quote_date: date | None = None
     quote_issue: str | None = None
     quote_setup_required: bool = False
     quote_fallback: bool = False
     quote_cached: bool = False
+    refresh_after: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    analytics: ChainAnalytics | None = Field(default=None, exclude_if=lambda value: value is None)
     expirations: list[date] = Field(default_factory=list)
     expiry: date | None = None
     dte: int | None = None
@@ -114,6 +152,8 @@ class CallSnapshot(OptionSnapshot[CallRow]):
 
 
 def quote_number(value: object, *, positive: bool = False) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError, OverflowError):
@@ -125,7 +165,7 @@ def quote_number(value: object, *, positive: bool = False) -> float | None:
 
 def quote_count(value: object) -> int | None:
     number = quote_number(value)
-    return int(number) if number is not None and number.is_integer() else None
+    return int(number) if number is not None and number.is_integer() and number < 2**53 else None
 
 
 def options_close(day: date, ticker: str = "QQQ") -> datetime:

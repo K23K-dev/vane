@@ -1,6 +1,6 @@
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import App from "../App";
 import ViewBoundary, { lazyView } from "../components/ViewBoundary";
 import * as Market from "../features/market/MarketOverview";
@@ -48,19 +48,6 @@ describe("Vane", () => {
     "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
   ];
 
-  afterEach(() => {
-    cleanup();
-    localStorage.clear();
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-    vi.useRealTimers();
-  });
-
-  beforeEach(() => {
-    window.history.replaceState({}, "", "/");
-    vi.restoreAllMocks();
-  });
-
   it("opens Market without fetching Crypto or Calendar data", async () => {
     const fetchMock = installFetch();
     render(<App />);
@@ -91,6 +78,34 @@ describe("Vane", () => {
     expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Expand navigation"}));
     expect(nav.getByRole("link", {name: "Calendar", current: "page"})).toBeVisible();
+  });
+
+  it("keeps mobile navigation closed until requested and dismisses it on page selection", async () => {
+    installFetch();
+    vi.stubGlobal("matchMedia", () => Object.assign(new EventTarget(), { matches: true }));
+    const user = userEvent.setup();
+    render(<App/>);
+    const menu = screen.getByRole("button", {name: "Open navigation"});
+    const drawer = screen.getByRole("dialog", {hidden: true}) as HTMLDialogElement;
+    // jsdom implements the open attribute but not the native dialog methods.
+    Object.assign(drawer, {
+      showModal() { drawer.open = true; },
+      close() { drawer.open = false; },
+    });
+    expect(screen.queryByRole("navigation")).toBeNull();
+    await user.click(menu);
+    const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
+    expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(destinations);
+    await user.click(nav.getByRole("link", {name: "Market", current: "page"}));
+    expect(drawer.open).toBe(false);
+    await user.click(menu);
+    await user.click(nav.getByRole("link", {name: "Calendar"}));
+    expect(drawer.open).toBe(false);
+    expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
+    await user.click(menu);
+    expect(nav.getByRole("link", {name: "Calendar", current: "page"})).toBeVisible();
+    await user.click(screen.getByRole("button", {name: "Close navigation"}));
+    expect(drawer.open).toBe(false);
   });
 
   function chart(ticker: string, closes: number[]) {
@@ -770,36 +785,31 @@ describe("Vane", () => {
 
   it("updates sectors after a new close and catches up when the tab returns", async () => {
     vi.useFakeTimers();
-    try {
-      window.history.replaceState({}, "", "/");
-      let closeDate = "2026-12-08";
-      let dailyReturn = 1;
-      const fetchMock = vi.fn((input: RequestInfo | URL) => {
-        if (String(input) === "/api/market/summary") return response({
-          indicators: [], warnings: [], as_of: closeDate,
-          sectors: [{ ticker: "XLK", name: "Technology", as_of: closeDate, day_pct: dailyReturn, month_pct: 2, ytd_pct: 3 }],
-        });
-        return response({events: [], warnings: []});
+    window.history.replaceState({}, "", "/");
+    let closeDate = "2026-12-08";
+    let dailyReturn = 1;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      if (String(input) === "/api/market/summary") return response({
+        indicators: [], warnings: [], as_of: closeDate,
+        sectors: [{ ticker: "XLK", name: "Technology", as_of: closeDate, day_pct: dailyReturn, month_pct: 2, ytd_pct: 3 }],
       });
-      vi.stubGlobal("fetch", fetchMock);
-      await act(async () => { render(<App />); });
-      expect(screen.getByText("+1.00%")).toBeInTheDocument();
-      expect(screen.getByRole("main")).not.toHaveTextContent(/\bUpdated\b/i);
-      closeDate = "2026-12-09";
-      dailyReturn = 2;
-      await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
-      expect(screen.getByText("+2.00%")).toBeInTheDocument();
-      closeDate = "2026-12-10";
-      dailyReturn = 3;
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(60_000);
-        window.dispatchEvent(new Event("focus"));
-      });
-      expect(screen.getByText("+3.00%")).toBeInTheDocument();
-    } finally {
-      cleanup();
-      vi.useRealTimers();
-    }
+      return response({events: [], warnings: []});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await act(async () => { render(<App />); });
+    expect(screen.getByText("+1.00%")).toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toHaveTextContent(/\bUpdated\b/i);
+    closeDate = "2026-12-09";
+    dailyReturn = 2;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(screen.getByText("+2.00%")).toBeInTheDocument();
+    closeDate = "2026-12-10";
+    dailyReturn = 3;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(60_000);
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByText("+3.00%")).toBeInTheDocument();
   });
 
   it("returns to Market from Calendar via the brand", async () => {

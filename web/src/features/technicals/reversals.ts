@@ -1,4 +1,4 @@
-import { dailyRanges } from "./trends";
+import type { SwingHistory } from "./trends";
 import type { Bar, Reversal, Swing } from "./types";
 
 function extreme(bars: Bar[], a: number, b: number, side: Swing["side"]) {
@@ -81,9 +81,8 @@ function shape(bars: Bar[], points: Map<number, Swing>, left: Swing, right: Swin
   return {kind, start, pivot, turns, detail, invalidation: bars[peak][left.side], first, from, level, sign, expiry};
 }
 
-export function reversals(bars: Bar[], points: Swing[]): Reversal[] {
+export function reversals({bars, points, ranges}: SwingHistory): Reversal[] {
   const matches: Reversal[] = [];
-  const ranges = dailyRanges(bars, 0, bars.length - 1);
   const turns = new Map(points.map(point => [point.index, point]));
   const earliest = {high: 0, low: 0};
   for (let b = 0; b < points.length; b++) {

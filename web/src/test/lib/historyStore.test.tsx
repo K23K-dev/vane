@@ -1,6 +1,6 @@
-import { cleanup, renderHook, waitFor } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import type { Indicator } from "../../lib/market";
 import { readHistory, rememberHistory } from "../../lib/historyStore";
 import { useHistory } from "../../lib/useHistory";
@@ -20,13 +20,6 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-04-01T23:35:00Z"));
   vi.stubGlobal("indexedDB", new IDBFactory());
 });
-afterEach(() => {
-  cleanup();
-  localStorage.removeItem("vane.market-spy.v1");
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
-
 it("waits for a matching summary before using stored SPY history on a 1D visit", async () => {
   const spy = {...series, id: "spy"};
   await rememberHistory({snapshot, series: spy});

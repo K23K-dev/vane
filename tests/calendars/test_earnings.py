@@ -8,7 +8,6 @@ import pytest
 from backend.cache import DiskCache
 from backend.calendars import earnings
 
-
 NOW = datetime(2026, 12, 10, 7, tzinfo=UTC)
 START = NOW.date()
 END = START + timedelta(days=29)

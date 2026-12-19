@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from threading import Lock
 from typing import NamedTuple
 
@@ -13,10 +12,12 @@ import httpx
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.indicators import MarketIndicator, Observation
+from backend.market.indicators import MarketIndicator, Observation, valid_ohlc
 
 KRAKEN = "https://api.kraken.com/0/public/OHLC"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/BTC-USD"
+BTC_START = date(2014, 9, 17)
+NO_QUOTE_NOTE = "Bitcoin quote unavailable. Only completed daily prices are shown."
 DAY = 86_400
 STEP = 300
 _lock = Lock()
@@ -64,8 +65,7 @@ def _bars(rows, step: int, end: int) -> dict[int, _Bar]:
             bar = _Bar(*map(float, row[1:5]))
         except (ValueError, OverflowError):
             continue
-        if (0 < bar.low <= bar.open <= bar.high and bar.low <= bar.close <= bar.high
-                and math.isfinite(bar.high)):
+        if valid_ohlc(*bar):
             bars[stamp] = bar
     return bars
 
@@ -146,6 +146,5 @@ def bitcoin(cache: DiskCache, *, now: datetime | None = None) -> MarketIndicator
         as_of=history[-1].date if history else None,
         change=change, change_pct=change_pct,
         history=history, source=source, source_url=source_url,
-        note="Daily candles use UTC. Today's candle is provisional." if price is not None
-        else "Bitcoin quote unavailable. Only completed daily prices are shown.",
+        note="Daily candles use UTC. Today's candle is provisional." if price is not None else NO_QUOTE_NOTE,
     )

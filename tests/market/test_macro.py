@@ -92,9 +92,9 @@ def test_actions_keeps_last_complete_macro_readings_and_original_timestamp():
 
 
 def test_actions_fails_before_publish_if_macro_is_unavailable():
-    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(503))) as client:
-        with pytest.raises(RuntimeError, match="No validated macro history"):
-            build_pages.build_macro(client, NOW)
+    offline = httpx.MockTransport(lambda _: httpx.Response(503))
+    with httpx.Client(transport=offline) as client, pytest.raises(RuntimeError, match="No validated macro history"):
+        build_pages.build_macro(client, NOW)
 
 
 def test_vercel_reads_only_pages_and_honors_original_macro_expiry(tmp_path, monkeypatch):

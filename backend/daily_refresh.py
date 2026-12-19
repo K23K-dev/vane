@@ -13,9 +13,10 @@ from pathlib import Path
 
 from backend.cache import atomic_write
 from backend.calendars.earnings import earnings_calendar
-from backend.calendars.economic import EASTERN, economic_calendar
+from backend.calendars.economic import economic_calendar
 from backend.market.api import market_service
 from backend.market.indicators import OPTIONAL_INDICATORS, OPTIONAL_WARNINGS
+from backend.market.sessions import EASTERN
 from backend.options.api import get_puts
 from backend.settings import Settings
 

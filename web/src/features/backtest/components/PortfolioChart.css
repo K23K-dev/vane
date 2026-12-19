@@ -72,6 +72,12 @@
   .pc-annual th:first-child { width: 76px; }
   .pc-annual thead i { margin-right: 4px; width: 6px; height: 6px; }
   .pc-annual small { font-size: 10px; margin-left: 4px; }
+  .pc-legend dt span { white-space: normal; overflow-wrap: anywhere; }
+  .pc-legend { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+  .pc-legend > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pc-legend > div + div { padding: 0; border: 0; }
+  .pc-legend dt { font-size: 13px; gap: 8px; min-width: 0; }
+  .pc-legend dd, .pc-legend[data-count="3"] dd { font-size: 16px; margin: 0; flex: none; }
 }
 @container portfolio-plot (max-width: 345px) {
   .pc-annual th:first-child { width: 46px; }
@@ -79,10 +85,6 @@
   .pc-annual thead th, .pc-annual td { font-size: 11px; }
 }
 @container portfolio-plot (max-width: 310px) {
-  .pc-legend[data-count="3"] { display: block; }
-  .pc-legend[data-count="3"] > div { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; gap: 8px; border: 0; }
-  .pc-legend[data-count="3"] dd { margin: 0; }
-  .pc-legend[data-count="3"] dt { min-width: 0; }
   .pc-head .market-segment button { padding-inline: 2px; font-size: 11px; }
 }
 @container bt-results (max-width: 560px) {

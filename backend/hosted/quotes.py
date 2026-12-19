@@ -1,10 +1,13 @@
 """Small, optional Vercel cache for the private Yahoo feed."""
 
+import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import UTC, datetime
 from functools import lru_cache
+
+log = logging.getLogger(__name__)
 
 
 @lru_cache(maxsize=1)
@@ -33,7 +36,8 @@ class QuoteCache:
         except TimeoutError:
             job.cancel()
             return None
-        except Exception:
+        except Exception as exc:
+            log.debug("Optional quote cache %s failed (%s)", operation, type(exc).__name__)
             return None
 
     def get(self, slot: datetime) -> str | None:

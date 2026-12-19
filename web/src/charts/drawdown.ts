@@ -4,6 +4,10 @@ import type { Indicator, Observation } from "../lib/market";
 export type DrawdownPoint = Observation & { peak: number; peakDate: string; close: number };
 export type Drawdown = Omit<Indicator, "unit" | "history"> & { unit: "drawdown"; history: DrawdownPoint[] };
 
+export function drawdownPct(close: number, peak: number) {
+  return 100 * (close - peak) / peak;
+}
+
 export function drawdownSeries(series?: Indicator, priorHigh?: Observation): Drawdown | undefined {
   if (!series || (series.unit !== "usd" && series.id !== "spx") || series.value === null) return;
   const history = drawdownHistory(series.history, { bitcoin: series.id === "btc", priorHigh });
@@ -43,7 +47,7 @@ export function drawdownHistory(history: Observation[], { bitcoin = false, prior
       peak = candidate;
       peakDate = date;
     }
-    result.push({ date, close, peak, peakDate, value: (close - peak) / peak * 100 });
+    result.push({ date, close, peak, peakDate, value: drawdownPct(close, peak) });
   }
   return result;
 }

@@ -7,6 +7,7 @@ from dateutil.easter import easter
 
 EASTERN = ZoneInfo("America/New_York")
 DAY = timedelta(days=1)
+CLOSE_GRACE = timedelta(minutes=15)
 
 
 def regular_close(day: date) -> datetime:
@@ -55,6 +56,11 @@ def latest_close(now: datetime) -> datetime:
     """The most recent regular close at or before now."""
     opening, closing = session(now)
     return closing if closing <= now else session(opening - DAY)[1]
+
+
+def latest_close_check(now: datetime) -> datetime:
+    """Most recent regular or early close after allowing daily bars to settle."""
+    return latest_close(now - CLOSE_GRACE) + CLOSE_GRACE
 
 
 def next_close(now: datetime) -> datetime:

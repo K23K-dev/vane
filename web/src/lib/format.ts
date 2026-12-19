@@ -5,13 +5,26 @@ const easternDay = new Intl.DateTimeFormat("en-CA", {
 const easternClock = new Intl.DateTimeFormat("en-GB", {
   hour: "2-digit", minute: "2-digit", timeZone: eastern,
 });
-const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+export const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+export const shortMonth = new Intl.DateTimeFormat("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+export const yearOnly = new Intl.DateTimeFormat("en-US", { year: "numeric", timeZone: "UTC" });
 const fullDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
+const dateTime = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short",
+});
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const wholeDollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+export const compactDollars = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2,
+});
 
 export const todayEastern = (now = new Date()) => easternDay.format(now);
 export const timeEastern = (now: Date) => easternClock.format(now);
+
+// Use consecutive, zero-based months so gaps and year boundaries stay explicit.
+export function monthIndex(date: string) {
+  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
+}
 
 export function validDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
@@ -45,12 +58,5 @@ export function formatDateTime(value: string | undefined): string {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.valueOf()) || !/[T ]/.test(value)) return formatDate(value);
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZoneName: "short",
-  }).format(date);
+  return dateTime.format(date);
 }

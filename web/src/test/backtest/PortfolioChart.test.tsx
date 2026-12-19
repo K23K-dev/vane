@@ -1,5 +1,5 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import type { Result, Series } from "../../features/backtest/simulate";
 import PortfolioChart, { seriesColor } from "../../features/backtest/components/PortfolioChart";
 
@@ -19,8 +19,6 @@ const result: Result = {
   ],
   invested: 1000, warnings: [],
 };
-
-afterEach(cleanup);
 
 it("shows idle cash by session and returns to balances after a fully invested run", () => {
   const data = {...result, series: [

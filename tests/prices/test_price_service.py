@@ -4,8 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.errors import SecurityNotFoundError, UpstreamDataError
-from backend.prices.base import PriceHistoryResult
-from backend.prices.models import PriceBar
+from backend.prices.models import PriceBar, PriceHistoryResult
 from backend.prices.service import ChartService, chart_schedule
 
 

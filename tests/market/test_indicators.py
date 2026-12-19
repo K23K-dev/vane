@@ -1,4 +1,6 @@
+import os
 from datetime import UTC, date, datetime, timedelta
+from time import time
 
 import httpx
 import pytest
@@ -7,29 +9,28 @@ from backend.cache import DiskCache
 from backend.market.indicators import (
     CBOE_VIX_CSV,
     CBOE_VXN_CSV,
-    Candle,
-    EASTERN,
     FEAR_GREED,
     FEAR_GREED_CSV,
     FORWARD_PE,
     FORWARD_PE_JSON,
     INDICATORS,
-    MarketService,
+    MARGIN_DEBT,
     NYFED_EFFR_CSV,
     SECTORS,
     SPX,
+    Candle,
+    MarketService,
     _equity,
     _fear_greed,
     _forward_pe,
     _indicator,
-    _latest_close_check,
-    _read_csv,
     _sector,
     _sector_breadth,
     _volatility_closes,
-    _yahoo_closes,
-    is_current_sentiment,
+    read_history_csv,
+    yahoo_closes,
 )
+from backend.market.sessions import EASTERN, latest_close_check
 
 
 def _forward_payload(*points):
@@ -113,9 +114,6 @@ def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rat
 
 
 def test_cnn_cache_keeps_latest_score_and_history_through_bad_or_partial_downloads(tmp_path):
-    import os
-    import time
-
     now = datetime(2026, 12, 11, 19, tzinfo=EASTERN)
     cache = DiskCache(tmp_path)
     header = "Date,Fear Greed,Rating\n"
@@ -135,7 +133,7 @@ def test_cnn_cache_keeps_latest_score_and_history_through_bad_or_partial_downloa
         assert warning is None and initial[-1] == (date(2026, 12, 10), 26.85, "fear")
         assert fetch() == (initial, None) and len(requests) == 1
         saved = next((tmp_path / "market").glob("*.cache"))
-        aged = time.time() - 3600
+        aged = time() - 3600
         os.utime(saved, (aged, aged))
         original = saved.read_bytes()
         for invalid in ("<html>", header + "2026-12-11,nan,fear\n", header + "2026-12-09,54,neutral\n"):
@@ -150,13 +148,19 @@ def test_cnn_cache_keeps_latest_score_and_history_through_bad_or_partial_downloa
         assert history == [] and "unavailable" in warning
 
 
+@pytest.mark.parametrize("info,limit", [(FEAR_GREED, 7), (FORWARD_PE, 7), (SPX, 7), (MARGIN_DEBT, 70)])
+def test_optional_reading_age_limits(info, limit):
+    today = date(2026, 12, 11)
+    assert info.is_current(today - timedelta(days=limit), today)
+    assert not info.is_current(today - timedelta(days=limit + 1), today)
+    assert not info.is_current(today + timedelta(days=1), today)
+    assert not info.is_current(None, today)
+
+
 @pytest.mark.parametrize("age,visible", [(1, True), (7, True), (8, False)])
 def test_lagging_sentiment_is_dated_or_omitted_without_blocking_equities(tmp_path, monkeypatch, age, visible):
     now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
     day = now.date() - timedelta(days=age)
-    assert is_current_sentiment(day, now.date()) == visible
-    assert not is_current_sentiment(now.date() + timedelta(days=1), now.date())
-    assert not is_current_sentiment(None, now.date())
 
     def download(info, *_):
         if info == FEAR_GREED:
@@ -295,12 +299,12 @@ def test_series_dates_missing_values_and_cape_history():
         "Date,PE10\n1871-01-01,\n2026-10-01,NaN\n2026-11-01,38.37\n"
         "2026-12-01,38.33\n2027-01-01,40\n"
     )
-    assert _read_csv(csv, "Date", "PE10", date(2026, 12, 9)) == [
+    assert read_history_csv(csv, "Date", "PE10", date(2026, 12, 9)) == [
         (date(2026, 11, 1), 38.37),
         (date(2026, 12, 1), 38.33),
     ]
     csv = "observation_date,T10Y2Y\n2026-12-01,-0.4\n2026-12-02,.\n2026-12-03,0\n"
-    assert _read_csv(csv, "observation_date", "T10Y2Y", date(2026, 12, 3)) == [
+    assert read_history_csv(csv, "observation_date", "T10Y2Y", date(2026, 12, 3)) == [
         (date(2026, 12, 1), -0.4),
         (date(2026, 12, 3), 0),
     ]
@@ -398,7 +402,7 @@ def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp
     now = datetime(2026, 12, 11, 18, tzinfo=EASTERN)
     cache = DiskCache(tmp_path)
     cache.put_json("market", f"v2:yahoo:{info.symbol}", {
-        "close_check": _latest_close_check(now).isoformat(), "rows": [[now.date().isoformat(), 100.0]]
+        "close_check": latest_close_check(now).isoformat(), "rows": [[now.date().isoformat(), 100.0]]
     })
     service = MarketService(cache)
 
@@ -409,10 +413,10 @@ def test_candle_upgrade_bypasses_close_only_cache_but_keeps_offline_fallback(tmp
     with httpx.Client(transport=httpx.MockTransport(offline)) as client:
         rows, warning = service._series(info, client, now)
         assert rows == [(now.date(), 100)] and "saved" in warning
-        history = _yahoo_closes({"chart": {"result": [{
+        history = yahoo_closes({
             "meta": {"symbol": info.symbol}, "timestamp": [now.timestamp()],
             "indicators": {"quote": [{"close": [100], "open": [98], "high": [101], "low": [97]}]},
-        }]}}, now)
+        }, now)
         monkeypatch.setattr(service, "_download", lambda *_: history)
         assert service._series(info, client, now) == ([(now.date(), 100, 98, 101, 97)], None)
         assert MarketService(cache)._series(info, client, now) == (history, None)
@@ -436,7 +440,7 @@ def test_backfill_preserves_newer_saved_close_and_requires_matching_price(tmp_pa
     info = _equity("SPY", "S&P 500")
     saved = [(date(2024, 12, 12), 100), (now.date(), 105)]
     service.cache.put_json("market", "v1:yahoo:SPY", {
-        "close_check": _latest_close_check(now).isoformat(),
+        "close_check": latest_close_check(now).isoformat(),
         "rows": [(day.isoformat(), value) for day, value in saved],
     })
     earlier = (date(1993, 1, 29), 44)
@@ -453,27 +457,24 @@ def test_in_progress_candle_is_excluded_until_exchange_close_on_short_session():
     timestamps = [
         datetime(2026, 11, day, 9, 30, tzinfo=EASTERN).timestamp() for day in (25, 27)
     ]
-    payload = {
-        "chart": {
-            "result": [
-                {
-                    "meta": {
-                        "symbol": "QQQ",
-                        "currentTradingPeriod": {
-                            "regular": {"end": early_close.timestamp()}
-                        }
-                    },
-                    "timestamp": timestamps,
-                    "indicators": {"quote": [{"close": [10, 11], "open": [None, 10], "high": [11, 12], "low": [9, 9]}]},
-                }
-            ]
-        }
+    result = {
+        "meta": {"symbol": "QQQ", "currentTradingPeriod": {"regular": {"end": early_close.timestamp()}}},
+        "timestamp": timestamps,
+        "indicators": {
+            "quote": [{"close": [10, 11], "open": [None, 10], "high": [11, 12], "low": [9, 9]}],
+            "adjclose": [{"adjclose": [9.8, 10.8]}],
+        },
     }
     prior = [(date(2026, 11, 25), 10.0)]
-    assert _yahoo_closes(payload, early_close - timedelta(hours=1)) == prior
-    assert _yahoo_closes(payload, early_close + timedelta(minutes=16)) == [
+    assert yahoo_closes(result, early_close - timedelta(hours=1)) == prior
+    assert yahoo_closes(result, early_close + timedelta(minutes=16)) == [
         *prior,
         (date(2026, 11, 27), 11.0, 10, 12, 9),
+    ]
+    # Backtests share the cutoff, but adjusted prices must never inherit raw candles.
+    assert yahoo_closes(result, early_close, adjusted=True) == [(date(2026, 11, 25), 9.8)]
+    assert yahoo_closes(result, early_close + timedelta(minutes=16), adjusted=True) == [
+        (date(2026, 11, 25), 9.8), (date(2026, 11, 27), 10.8),
     ]
 
 
@@ -540,7 +541,7 @@ def test_market_cache_supplies_breadth_without_refetching_sector_prices(tmp_path
     rows = [(day.isoformat(), 100.0) for day in days if day.weekday() < 5]
     for symbol in SECTORS:
         cache.put_json("market", f"v2:yahoo:{symbol}", {
-            "close_check": _latest_close_check(now).isoformat(),
+            "close_check": latest_close_check(now).isoformat(),
             "rows": rows[:-1] if symbol == "XLK" else rows,
         })
 
@@ -588,9 +589,6 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
 
 
 def test_bounded_stale_fallback_after_source_error(tmp_path, monkeypatch):
-    import os
-    from time import time
-
     store = DiskCache(tmp_path)
     service = MarketService(store)
     now = datetime.now(UTC)
@@ -636,8 +634,6 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
     ]
 
     # Give the real file cache the same time source as the simulated feed.
-    import os
-
     monkeypatch.setattr("backend.cache.time.time", lambda: clock.timestamp())
     put = store.put_json
 
@@ -666,23 +662,14 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
             if now >= close + timedelta(minutes=20)
             else close - timedelta(hours=1)
         )
-        payload = {
-            "chart": {
-                "result": [
-                    {
-                        "meta": {
-                            "regularMarketTime": quote_time.timestamp(),
-                            "currentTradingPeriod": {
-                                "regular": {"end": close.timestamp()}
-                            },
-                        },
-                        "timestamp": marks,
-                        "indicators": {"quote": [{"close": [100.0, 103.0]}]},
-                    }
-                ]
-            }
-        }
-        return _yahoo_closes(payload, now)
+        return yahoo_closes({
+            "meta": {
+                "regularMarketTime": quote_time.timestamp(),
+                "currentTradingPeriod": {"regular": {"end": close.timestamp()}},
+            },
+            "timestamp": marks,
+            "indicators": {"quote": [{"close": [100.0, 103.0]}]},
+        }, now)
 
     monkeypatch.setattr(MarketService, "_download", staticmethod(download))
 
@@ -711,9 +698,6 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
 def test_equity_feed_cannot_replace_newer_verified_close_with_older_day(
     tmp_path, monkeypatch
 ):
-    import os
-    from time import time
-
     now = datetime.now(UTC)
     service = MarketService(DiskCache(tmp_path))
     info = _equity("XLE", "Energy")

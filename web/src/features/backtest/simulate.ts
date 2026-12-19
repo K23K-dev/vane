@@ -1,4 +1,4 @@
-import { validDate } from "../../lib/format";
+import { monthIndex, validDate } from "../../lib/format";
 import { cagrPct } from "../../lib/returns";
 import { isPriceTicker } from "../../lib/ticker";
 import { entryOrders, validateEntry, type EntryPlan, type EntrySummary } from "./entry";
@@ -28,7 +28,13 @@ export type Series = {
   dailyReturns: number[];
   annual: { year: number; value: number; partial: boolean }[];
 };
-export type Result = { dates: string[]; invested: number; series: Series[]; warnings: string[] };
+export type Result = {
+  dates: string[];
+  invested: number;
+  series: Series[];
+  warnings: string[];
+  sharpe?: (number | null)[];
+};
 
 export const earliest = "1900-01-01";
 const frequency = { never: Infinity, monthly: 1, quarterly: 3, annually: 12 };
@@ -123,10 +129,6 @@ function commonSessions(config: Config, histories: Record<string, Price[]>) {
   return { dates, warnings, closes };
 }
 
-function monthIndex(date: string) {
-  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1;
-}
-
 // The yield is an annual percentage. Accrue it over actual calendar days,
 // using the last rate available at the start of each close-to-close interval.
 function treasuryReturns(dates: string[], rates: Price[]) {
@@ -152,7 +154,10 @@ function treasuryReturns(dates: string[], rates: Price[]) {
 }
 
 export function sharpeRatios({dates, series}: Result, rates: Price[]) {
-  const cash = treasuryReturns(dates, rates);
+  return excessReturnRatios(series, treasuryReturns(dates, rates));
+}
+
+function excessReturnRatios(series: Series[], cash: (number | null)[]) {
   return series.map(({dailyReturns}) => {
     const n = dailyReturns.length;
     if (n < 2 || n !== cash.length) return null;
@@ -250,8 +255,8 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
       asset.value = rebalance ? (balance - cash) * asset.target : asset.value + purchase * asset.target;
     }
 
-    const year = Number(dates[i].slice(0, 4));
-    if (i === dates.length - 1 || !dates[i + 1].startsWith(String(year))) {
+    const year = Math.floor(months[i] / 12);
+    if (i === dates.length - 1 || Math.floor(months[i + 1] / 12) !== year) {
       const yearEnd = new Date(year + "-12-31");
       while (yearEnd.getUTCDay() === 0 || yearEnd.getUTCDay() === 6) yearEnd.setUTCDate(yearEnd.getUTCDate() - 1);
       const partial = config.start > year + "-01-01" || dates[0] > year + "-01-04"
@@ -282,5 +287,6 @@ export function backtest(config: Config, histories: Record<string, Price[]>, rat
   if (cashReturns.some((rate, i) => rate == null && series.some(s => s.cashBalances[i] > 0))) {
     warnings.push("Missing Treasury rates. Cash earned no interest for uncovered periods.");
   }
-  return { dates, invested, series, warnings };
+  const sharpe = cashReturns.length ? excessReturnRatios(series, cashReturns) : undefined;
+  return { dates, invested, series, warnings, sharpe };
 }

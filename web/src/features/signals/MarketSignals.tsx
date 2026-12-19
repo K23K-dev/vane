@@ -22,10 +22,6 @@ const fields = {
     label:"VIX", unit:"pts", category:"Volatility", description:"Expected S&P 500 volatility over the next 30 days.",
     low:"Calm", high:"Turbulent",
   },
-  cape: {
-    label:"Shiller P/E", unit:"×", category:"Valuation", description:"The S&P 500 price divided by ten years of average inflation-adjusted earnings.",
-    low:"Cheaper", high:"Pricier",
-  },
 };
 type Direction = {value: Rule["op"]; label:string};
 const operators: Direction[] = [{value:"above", label:"Above"}, {value:"below", label:"Below"}];
@@ -38,8 +34,7 @@ function filterSummary(rules:Rule[]) {
   return rules.map(({metric,op,value}) => {
     const above = op === "above";
     if (metric === "drawdown") return "SPX down " + (above ? "< " : "> ") + Math.abs(value) + "%";
-    const unit = metric === "cape" ? fields[metric].unit : "";
-    return fields[metric].label + (above ? " > " : " < ") + value + unit;
+    return fields[metric].label + (above ? " > " : " < ") + value;
   }).join(" · ");
 }
 
@@ -64,7 +59,7 @@ function problem(filter: Filter) {
   const n = Number(filter.value);
   if (!filter.value || !Number.isFinite(n)) return "Enter a threshold.";
   if (filter.metric === "drawdown" && (n < 0 || n > 100)) return "Enter the size of the decline from 0% to 100%.";
-  if ((filter.metric === "vix" || filter.metric === "cape") && n < 0) return "Use zero or a positive value.";
+  if (filter.metric === "vix" && n < 0) return "Use zero or a positive value.";
 }
 
 function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Filter) => void; context?:RuleContext}) {
@@ -102,14 +97,14 @@ function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Fil
 
 type Props = Pick<MarketPageProps, "data" | "revision">;
 
-function useObservations(id: "spx" | Exclude<Metric,"drawdown">, active: boolean, {data,revision}: Props) {
+function useObservations(id: "spx" | "vix", active: boolean, {data,revision}: Props) {
   const partial = active && data?.partial_history?.includes(id);
   const preview = data?.indicators.find(s => s.id === id);
   const {entry, failed} = useHistory(partial ? id : undefined, data?.as_of ?? "", revision, preview);
   if (!active) return {};
   if (!data || (partial && !failed && entry?.snapshot !== data.as_of)) return {loading:true};
   const series = partial ? !failed && entry?.series : preview;
-  return series && series.history.length ? {points:series.history} : {error: id === "spx" ? "SPX" : fields[id].label};
+  return series && series.history.length ? {points:series.history} : {failed:true};
 }
 
 export default function MarketSignals({data, revision, ...status}: MarketPageProps) {
@@ -132,12 +127,10 @@ function HistoricalConditions(props: Props) {
     if (!preset) setLastCustom(filters);
     setFilters(next);
   }
-  const checked = (metric:Metric) => filters.some(f => f.enabled && f.metric === metric);
   const rules = useMemo(() => filters.filter(f => f.enabled)
     .map(({metric, op, value}) => ({metric, op, value:metric === "drawdown" ? -Number(value) : Number(value)})), [filters]);
   const spx = useObservations("spx", true, props);
-  const cape = useObservations("cape", checked("cape"), props);
-  const volatility = checked("vix");
+  const volatility = rules.some(rule => rule.metric === "vix");
   const vix = useObservations("vix", volatility, props);
   // VXO only extends coverage to 1986–89. Show modern matches while it loads.
   const archive = useHistory(props.data && volatility ? "vxo" : undefined, "1986-1989", props.revision);
@@ -146,16 +139,15 @@ function HistoricalConditions(props: Props) {
   const loadingArchive = volatility && !vxo && !archive.failed;
   const archiveNotice = loadingArchive ? "VIX only · Loading 1986–89…"
     : archiveFailed ? "VXO unavailable · VIX only" : undefined;
-  const histories = [spx, cape, vix];
-  const loading = histories.some(s => s.loading);
-  const unavailable = histories.map(s => s.error).filter(Boolean);
+  const loading = spx.loading || vix.loading;
+  const unavailable = spx.failed || vix.failed;
   const invalid = filters.some(f => f.enabled && problem(f));
-  const ready = !invalid && !unavailable.length && !loading && !!rules.length;
+  const ready = !invalid && !unavailable && !loading && !!rules.length;
   // Skip partial runs as required feeds arrive, but keep reference ranges while editing.
   const computed = useMemo(() => !loading && spx.points && rules.length ? analyzeConditions({
-    spx: spx.points, cape:cape.points, vix:vix.points, vxo,
-  }, rules, skipOverlaps) : null, [loading, spx.points, cape.points, vix.points, vxo, rules, skipOverlaps]);
-  // Never combine fresh SPX data with a previous VIX or CAPE snapshot.
+    spx: spx.points, vix:vix.points, vxo,
+  }, rules, skipOverlaps) : null, [loading, spx.points, vix.points, vxo, rules, skipOverlaps]);
+  // Never combine fresh SPX data with a previous VIX snapshot.
   const previous = useRef<{rules: Rule[]; skipOverlaps: boolean; result: ReturnType<typeof analyzeConditions>} | null>(null);
   useEffect(() => {
     if (ready && computed) previous.current = {rules, skipOverlaps, result: computed};
@@ -167,12 +159,12 @@ function HistoricalConditions(props: Props) {
   const missing = props.data?.indicators.filter(s => (s.id === "spx" || (volatility && s.id === "vix"))
     && s.as_of && props.data?.expected_session && s.as_of < props.data.expected_session);
   const lag = missing?.map(s => s.id.toUpperCase() + " through " + formatDate(s.as_of)).join(" · ");
-  const notice = fallback ? (unavailable.length ? "Refresh failed. Showing previous results." : "Updating history…")
+  const notice = fallback ? (unavailable ? "Refresh failed. Showing previous results." : "Updating history…")
     : lag || archiveNotice;
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
-      : spx.error ? "SPX history is unavailable. Refresh to try again."
-      : unavailable.length ? "History unavailable for " + unavailable.join(", ") + ". Refresh or remove the condition."
+      : spx.failed ? "SPX history is unavailable. Refresh to try again."
+      : vix.failed ? "History unavailable for VIX. Refresh or remove the condition."
       : !ready || !result || loadingArchive ? null
       : !result.sessions ? "No shared history for these conditions."
       : "No matches in " + result.sessions.toLocaleString("en-US") + " sessions. Try a wider threshold.";

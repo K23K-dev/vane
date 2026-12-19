@@ -18,8 +18,10 @@ def moment(stamp):
 
 def chart(symbol="BRK-B", **meta):
     return {"result": [{
-        "meta": dict(symbol=symbol, currency="USD", instrumentType="EQUITY", exchangeName="NYQ",
-                     dataGranularity="1d") | meta,
+        "meta": {
+            "symbol": symbol, "currency": "USD", "instrumentType": "EQUITY",
+            "exchangeName": "NYQ", "dataGranularity": "1d", **meta,
+        },
         "timestamp": [int(moment(f"2024-07-{day:02d}T09:30").timestamp()) for day in (1, 2, 3, 5, 6, 8)],
         "indicators": {"quote": [{"close": [100] * 6}], "adjclose": [{"adjclose": [10, 11, 12, 13, 14, 15]}]},
     }]}

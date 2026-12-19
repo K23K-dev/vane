@@ -8,10 +8,20 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.cache import DiskCache
-from backend.hosted import api as hosted_api, snapshots as cloud_snapshots
+from backend.hosted import api as hosted_api
+from backend.hosted import snapshots as cloud_snapshots
 from backend.hosted.api import create_hosted_app
 from backend.market import api as market_api
-from backend.market.indicators import Candle, FEAR_GREED, INDICATORS, MARGIN_DEBT, SPX, MarketSnapshot, _equity, _indicator
+from backend.market.indicators import (
+    FEAR_GREED,
+    INDICATORS,
+    MARGIN_DEBT,
+    SPX,
+    Candle,
+    MarketSnapshot,
+    _equity,
+    _indicator,
+)
 
 
 @pytest.fixture
@@ -111,7 +121,7 @@ def test_hosted_spx_recovers_candles_from_a_close_only_blob_on_demand(monkeypatc
     raw = gzip.compress(saved.model_dump_json().encode())
     monkeypatch.setattr(cloud_snapshots, "_configured", lambda: True)
     # This fixture already has the latest close. Only historical OHLC is missing.
-    monkeypatch.setattr(cloud_snapshots, "_latest_close_check",
+    monkeypatch.setattr(cloud_snapshots, "latest_close_check",
                         lambda _: datetime.combine(dates[-1], datetime.min.time(), UTC))
     monkeypatch.setattr(cloud_snapshots, "_memory", {})
     monkeypatch.setattr(cloud_snapshots._blobs, "get", lambda path: raw)
@@ -178,7 +188,7 @@ def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch)
     ).model_dump(mode="json")
     saved["indicators"][0]["note"] = "Previous publisher notice"
     # On June 2, June 1 is the latest published EFFR. Never fetch a live rate here.
-    monkeypatch.setattr(cloud_snapshots, "_latest_close_check", lambda _: datetime(2026, 6, 2, 21, tzinfo=UTC))
+    monkeypatch.setattr(cloud_snapshots, "latest_close_check", lambda _: datetime(2026, 6, 2, 21, tzinfo=UTC))
     raw = gzip.compress(json.dumps(saved).encode())
     monkeypatch.setattr(cloud_snapshots, "_configured", lambda: True)
     monkeypatch.setattr(cloud_snapshots, "_memory", {})

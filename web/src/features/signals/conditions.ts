@@ -1,4 +1,4 @@
-import { drawdownHistory } from "../../charts/drawdown";
+import { drawdownPct } from "../../charts/drawdown";
 import { hasSessionCoverage, hasSessionGap } from "../../charts/equitySessions";
 import { validDate } from "../../lib/format";
 import type { Observation } from "../../lib/market";
@@ -6,9 +6,9 @@ import { anniversary, cagrPct } from "../../lib/returns";
 
 export const horizons = [1, 3, 5, 10] as const;
 type Horizon = typeof horizons[number];
-export type Metric = "cape" | "drawdown" | "vix";
+export type Metric = "drawdown" | "vix";
 export type Rule = { metric: Metric; op: "above" | "below"; value: number };
-type Histories = { spx: Observation[]; cape?: Observation[]; vix?: Observation[]; vxo?: Observation[] };
+type Histories = { spx: Observation[]; vix?: Observation[]; vxo?: Observation[] };
 export type Outcome = { date: string; returnPct: number; cagr: number; drawdown: number; excluded?: boolean };
 export type Episode = {
   date: string;
@@ -44,29 +44,12 @@ function validHistory(history: Observation[] = []) {
   });
 }
 
-function month(date: string) {
-  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
-}
-
-function reader(metric: Metric, histories: Histories, spx: Observation[]) {
-  if (metric === "vix") {
-    // Keep the two methodologies separate. Never fill a missing modern VIX close with VXO.
-    const vxo = new Map(validHistory(histories.vxo).map(p => [p.date, p.value]));
-    const vix = new Map(validHistory(histories.vix).map(p => [p.date, p.value]));
-    return (i: number) => {
-      const {date} = spx[i];
-      return (date < "1990-01-01" ? vxo : vix).get(date);
-    };
-  }
-  if (metric === "drawdown") {
-    // Validated SPX closes and their drawdowns already share the same indices.
-    const values = drawdownHistory(spx);
-    return (i: number) => values[i].value;
-  }
-  // Apply a three-month release lag to CAPE and skip missing months.
-  const monthly = validHistory(histories.cape);
-  const values = new Map(monthly.map(p => [month(p.date), p.value]));
-  return (i: number) => values.get(month(spx[i].date) - 3);
+function volatilityByDate({vxo, vix}: Histories) {
+  // Never fill a missing modern VIX close with VXO.
+  const values = new Map<string, number>();
+  for (const p of validHistory(vxo)) if (p.date < "1990-01-01") values.set(p.date, p.value);
+  for (const p of validHistory(vix)) if (p.date >= "1990-01-01") values.set(p.date, p.value);
+  return values;
 }
 
 function outcomes(spx: Observation[], times: number[], start: number) {
@@ -80,7 +63,7 @@ function outcomes(spx: Observation[], times: number[], start: number) {
       i++;
       if (i >= times.length || hasSessionGap(times[i - 1], times[i])) return forward;
       peak = Math.max(peak, spx[i].value);
-      drawdown = Math.min(drawdown, 100 * (spx[i].value - peak) / peak);
+      drawdown = Math.min(drawdown, drawdownPct(spx[i].value, peak));
     }
     // Reject sparse samples even if no individual gap exceeds a week.
     if (!hasSessionCoverage(i - start, 240 * years - 5, times[start], times[i])) continue;
@@ -139,16 +122,16 @@ export function matchesThreshold(value: number, rule: Rule) {
 export function analyzeConditions(histories: Histories, rules: Rule[], nonOverlapping = false): ConditionsResult {
   const spx = rules.length ? validHistory(histories.spx) : [];
   const times = spx.map(p => Date.parse(p.date));
-  const checks = rules.map(rule => ({
-    ...rule, read: reader(rule.metric, histories, spx),
-    values: [] as number[], hits:0,
-  }));
+  const volatility = rules.some(rule => rule.metric === "vix") ? volatilityByDate(histories) : undefined;
+  const checks = rules.map(rule => ({...rule, values: [] as number[], hits: 0}));
   const episodes: Episode[] = [];
-  let firstSession = 0, sessions = 0, previousMatch = false;
+  let peak = 0, firstSession = 0, sessions = 0, previousMatch = false;
   for (let i = 0; i < spx.length; i++) {
+    const {date, value: close} = spx[i];
+    peak = Math.max(peak, close);
     let passes = true, available = true;
     for (const check of checks) {
-      const value = check.read(i);
+      const value = check.metric === "drawdown" ? drawdownPct(close, peak) : volatility?.get(date);
       if (value == null) {
         available = false;
         passes = false;
@@ -165,7 +148,7 @@ export function analyzeConditions(histories: Histories, rules: Rule[], nonOverla
       sessions++;
     }
     if (passes && (!previousMatch || hasSessionGap(times[i - 1], times[i]))) {
-      episodes.push({date: spx[i].date, forward: outcomes(spx, times, i)});
+      episodes.push({date, forward: outcomes(spx, times, i)});
     }
     previousMatch = passes;
   }

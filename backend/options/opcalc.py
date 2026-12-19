@@ -6,23 +6,29 @@ import hashlib
 import math
 import threading
 import time
-from collections import Counter, deque
-from datetime import UTC, date, datetime
+from collections import deque
+from datetime import UTC, date, datetime, timedelta
 from typing import TypeVar
 
 import httpx
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
+from backend.market.sessions import EASTERN, next_close, session
 from backend.options.chain import (
-    EASTERN,
     CallRow,
     CallSnapshot,
+    ChainAnalytics,
+    OptionRow,
     PutRow,
     PutSnapshot,
+    Side,
+    StraddleMove,
+    StrikeMetrics,
     default_expiry,
     in_strike_range,
-    occ_root,
+    occ_prefix,
+    occ_symbol,
     options_close,
     quote_count,
     quote_number,
@@ -53,7 +59,7 @@ def _request(cache: DiskCache, token: str, key: str, endpoint: str, params: dict
     if daily >= 33 or monthly >= 1000:
         raise OpCalcError("The local Options Profit Calculator free request allowance is used up.")
     current = time.monotonic()
-    if len(_recent_requests) == 10 and current - _recent_requests[0] < 60:
+    if len(_recent_requests) == _recent_requests.maxlen and current - _recent_requests[0] < 60:
         raise OpCalcError("Options Profit Calculator reached its per-minute request limit. Try again in a minute.")
     if _recent_requests:
         time.sleep(max(0, 1.05 - (current - _recent_requests[-1])))
@@ -64,7 +70,7 @@ def _request(cache: DiskCache, token: str, key: str, endpoint: str, params: dict
     try:
         response = httpx.get(f"{BASE}/{endpoint}", params=params, headers=headers, timeout=3.5,
                              follow_redirects=False)
-    except (httpx.HTTPError, ValueError, UnicodeError):
+    except (httpx.HTTPError, ValueError):
         raise OpCalcError("The Options Profit Calculator service could not be reached.") from None
     if response.status_code in (401, 403):
         raise OpCalcError("Options Profit Calculator rejected this request. Check the key and its API restrictions.")
@@ -104,6 +110,85 @@ def _matches_chain(data: object, ticker: str, expiry: date) -> bool:
             and any(isinstance(data.get(key), list) for key in ("puts", "calls")))
 
 
+def _contracts(
+    records: object, expiry: date, ticker: str, side: Side, spot: float | None,
+) -> dict[float, OptionRow | None]:
+    if not isinstance(records, list):
+        return {}
+    prefix = occ_prefix(ticker, expiry, side)
+    expiry_date = expiry.isoformat()
+    row_type = CallRow if side == "call" else PutRow
+    rows: dict[float, OptionRow | None] = {}
+    for raw in records:
+        if not isinstance(raw, dict):
+            continue
+        strike = quote_number(raw.get("strike"), positive=True)
+        if strike is None:
+            continue
+        symbol = occ_symbol(prefix, strike)
+        if symbol is None:
+            continue
+        strike = round(strike, 3)
+        # Keep the union of both table ranges before any table downsampling.
+        if not (in_strike_range(strike, spot, "put") or in_strike_range(strike, spot, "call")):
+            continue
+        # The API identifies the side by array and generally omits contract metadata.
+        if (raw.get("contractSymbol", symbol) != symbol or raw.get("multiplier", 100) != 100
+                or raw.get("expiry", expiry_date) != expiry_date
+                or raw.get("underlyingSymbol", ticker) != ticker
+                or raw.get("currency", "USD") != "USD" or raw.get("contractSize", "REGULAR") != "REGULAR"
+                or any(str(raw[k]).lower() not in (side, side[0]) for k in ("type", "optionType") if k in raw)):
+            continue
+        bid = quote_number(raw.get("bid"))
+        ask = quote_number(raw.get("ask"), positive=True)
+        if strike in rows or (bid is not None and ask is not None and bid > ask):
+            # Preserve the listed strike so a bad ATM market cannot shift the straddle.
+            rows[strike] = None
+            continue
+        iv_pct = quote_number(raw.get("iv"), positive=True) if bid and ask else None
+        rows[strike] = row_type(
+            symbol=symbol, strike=strike, bid=bid, ask=ask, iv=iv_pct / 100 if iv_pct is not None else None,
+            last_price=quote_number(raw.get("last"), positive=True),
+            volume=quote_count(raw.get("volume")), open_interest=quote_count(raw.get("openInterest")),
+        )
+    return rows
+
+
+def _analytics(
+    spot: float, calls: dict[float, OptionRow | None], puts: dict[float, OptionRow | None],
+) -> ChainAnalytics:
+    strikes = sorted(calls.keys() | puts.keys())
+    nearest = min(abs(strike - spot) for strike in strikes)
+    move = None
+    metrics = []
+    for strike in strikes:
+        call, put = calls.get(strike), puts.get(strike)
+        if not call and not put:
+            continue
+        metrics.append(StrikeMetrics(
+            strike=strike, call_iv=call.iv if call else None, put_iv=put.iv if put else None,
+            call_volume=call.volume if call else None, put_volume=put.volume if put else None,
+            call_oi=call.open_interest if call else None, put_oi=put.open_interest if put else None,
+        ))
+        # Only the nearest listed strike (including ties) can stand in for ATM.
+        if (move is None and nearest <= 0.05 * spot and math.isclose(abs(strike - spot), nearest)
+                and call and call.bid and call.ask and put and put.bid and put.ask):
+            premium = round((call.bid + call.ask + put.bid + put.ask) / 2, 6)
+            if 0 < premium < strike:
+                move = StraddleMove(strike=strike, premium=premium,
+                                    lower=round(strike - premium, 6), upper=round(strike + premium, 6))
+    return ChainAnalytics(move=move, strikes=metrics)
+
+
+def _refresh_after(fetched: datetime, expiry: date, ticker: str) -> datetime:
+    # Wait for a final delayed quote after the close, then sleep until the next session.
+    interval = timedelta(seconds=CHAIN_TTL)
+    opening, _ = session(fetched)
+    if fetched >= options_close(opening.date(), ticker) + interval:
+        return next_close(fetched).replace(hour=9, minute=30)
+    return min(fetched + interval, options_close(expiry, ticker))
+
+
 def _parse_chain(
     data: dict, expiry: date, now: datetime, dates: list[date], ticker: str = "QQQ",
     snapshot_type: type[SnapshotT] = PutSnapshot,
@@ -113,48 +198,22 @@ def _parse_chain(
     if not _matches_chain(data, ticker, expiry) or not isinstance(data.get(field), list):
         raise OpCalcError(f"Options Profit Calculator returned a mismatched {ticker} {side} chain.")
     spot = quote_number(data.get("underlyingPrice"), positive=True)
-    prefix = f"{occ_root(ticker)}{expiry:%y%m%d}{side[0].upper()}"
-    row_type = CallRow if side == "call" else PutRow
-    rows = []
-    strikes: Counter[float] = Counter()
-    for raw in data[field]:
-        if not isinstance(raw, dict):
-            continue
-        strike = quote_number(raw.get("strike"), positive=True)
-        if strike is None or strike >= 100000 or not in_strike_range(strike, spot, side):
-            continue
-        scaled = strike * 1000
-        if not math.isclose(scaled, round(scaled), abs_tol=0.000001, rel_tol=0):
-            continue
-        # The API identifies the side by array and generally omits contract metadata.
-        symbol = f"{prefix}{round(scaled):08d}"
-        if (raw.get("contractSymbol", symbol) != symbol or raw.get("multiplier", 100) != 100
-                or raw.get("currency", "USD") != "USD" or raw.get("contractSize", "REGULAR") != "REGULAR"
-                or any(str(raw[k]).lower() not in (side, side[0]) for k in ("type", "optionType") if k in raw)):
-            continue
-        strikes[strike] += 1
-        bid = quote_number(raw.get("bid"))
-        ask = quote_number(raw.get("ask"), positive=True)
-        if bid is not None and ask is not None and bid > ask:
-            continue
-        if bid is None and ask is None:
-            continue
-        iv_pct = quote_number(raw.get("iv"), positive=True)
-        rows.append(row_type(
-            symbol=symbol, strike=strike, bid=bid, ask=ask, iv=iv_pct / 100 if iv_pct is not None else None,
-            last_price=quote_number(raw.get("last"), positive=True),
-            volume=quote_count(raw.get("volume")), open_interest=quote_count(raw.get("openInterest")),
-        ))
-    unique = [row for row in rows if strikes[row.strike] == 1]
-    if not any(row.bid and row.ask for row in unique):
+    calls = _contracts(data.get("calls"), expiry, ticker, "call", spot)
+    puts = _contracts(data.get("puts"), expiry, ticker, "put", spot)
+    contracts = calls if side == "call" else puts
+    rows = [row for row in contracts.values() if row and in_strike_range(row.strike, spot, side)
+            and (row.bid is not None or row.ask is not None)]
+    if not any(row.bid and row.ask for row in rows):
         raise OpCalcError(
             f"Options Profit Calculator returned no two-sided {ticker} {side} quotes in the selected strike range."
         )
     # The feed supplies a delayed same-chain spot and mid-derived IV, but no market timestamp.
     return snapshot_type(
         ticker=ticker, source=SOURCE, fetched_at=now, quote_kind="delayed", spot=spot,
+        refresh_after=_refresh_after(now, expiry, ticker),
         expirations=dates, expiry=expiry, dte=(expiry - now.astimezone(EASTERN).date()).days,
-        **{field: sorted_strikes(unique)},
+        analytics=_analytics(spot, calls, puts) if spot else None,
+        **{field: sorted_strikes(rows)},
     )
 
 
@@ -207,7 +266,7 @@ def _load_chain(
             except (TypeError, ValueError, KeyError):
                 pass
             else:
-                if fetched.tzinfo and 0 <= (now - fetched).total_seconds() <= CHAIN_TTL:
+                if fetched.tzinfo and fetched <= now < _refresh_after(fetched, expiry, ticker):
                     result = _parse_chain(cached["data"], expiry, fetched, dates, ticker, snapshot_type)
                     result.dte = (expiry - today).days
                     return result

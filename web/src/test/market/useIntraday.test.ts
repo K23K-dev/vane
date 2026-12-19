@@ -1,12 +1,6 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import { useIntraday } from "../../features/market/useIntraday";
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  vi.useRealTimers();
-});
 
 const bar = {date: "2026-12-16T14:30:00Z", open: 100, low: 99, high: 106, value: 105};
 function event(frame: object) {
@@ -41,6 +35,19 @@ it("merges fragmented and batched events while isolating malformed bars", async 
   expect(result.current.warning).toBeTruthy();
   expect(load).toHaveBeenCalledTimes(1);
   expect(feed.cancel).toHaveBeenCalledTimes(1);
+});
+
+it("discards invalid previous closes and off-session sectors without losing valid bars", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    configured: true, session: "2026-12-16", bars: {spy: [bar], qqq: [bar]},
+    previous_closes: {spy: -1, qqq: "100"}, sectors: {XLK: 1}, sector_as_of: "2026-12-15T21:00:00Z",
+  })));
+  const {result} = renderHook(() => useIntraday(true));
+  await act(async () => {});
+  expect(result.current.feed?.bars).toEqual({spy: [bar], qqq: [bar]});
+  expect(result.current.feed?.previous_closes).toEqual({});
+  expect(result.current.feed?.sectors).toEqual({});
+  expect(result.current.feed?.sector_as_of).toBeNull();
 });
 
 it.each(["timeout", "truncated", "invalid JSON"])("retains verified prices on %s without a retry", async failure => {

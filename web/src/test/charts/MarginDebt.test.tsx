@@ -1,10 +1,8 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import type { Indicator } from "../../lib/market";
 import { marginSeries } from "../../charts/MarginDebt";
 import MarketHistory from "../../charts/MarketHistory";
-
-afterEach(cleanup);
 
 const history = Array.from({length: 134}, (_, i) => ({
   date: new Date(Date.UTC(2015, i + 1, 0)).toISOString().slice(0, 10),

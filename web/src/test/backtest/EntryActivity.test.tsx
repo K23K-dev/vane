@@ -1,10 +1,8 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { backtest, type EntryPlan } from "../../features/backtest/simulate";
 import type { Draft } from "../../features/backtest/useBacktest";
 import EntryActivity from "../../features/backtest/components/EntryActivity";
-
-afterEach(cleanup);
 
 function run(plan?: EntryPlan) {
   const settings = {start:"2024-01-30", end:"2024-02-01", rebalance:"never" as const};

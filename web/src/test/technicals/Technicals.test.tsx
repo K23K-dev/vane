@@ -1,14 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import TechnicalChart from "../features/technicals/TechnicalChart";
-import Technicals from "../features/technicals/Technicals";
-import type { Bar } from "../features/technicals/types";
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-});
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import TechnicalChart from "../../features/technicals/TechnicalChart";
+import Technicals from "../../features/technicals/Technicals";
+import type { Bar } from "../../features/technicals/types";
 
 function chart(ticker: string, prices: Bar[], completed_session = prices.at(-1)?.date, refresh_at = "2099-01-01T21:15:00Z") {
   return Response.json({ticker, company_name: "Fund", prices, completed_session, refresh_at});
@@ -20,7 +14,7 @@ function history() {
   for (let day = Date.parse("2020-01-15"); day <= Date.parse("2025-01-14"); day += 86_400_000) {
     const date = new Date(day);
     if (date.getUTCDay() % 6 === 0) continue;
-    bars.push({date: date.toISOString().slice(0, 10), open: 100, high: 101, low: 99, close: 100, volume: 1000});
+    bars.push({date: date.toISOString().slice(0, 10), open: 100, high: 101, low: 99, close: 100});
   }
   return bars;
 }
@@ -110,6 +104,15 @@ it("opens the full history from a developing setup and weekly candles from an ol
   const ranges = within(await screen.findByRole("group", {name: "Chart range"}));
   expect(screen.getByRole("img", {name: /daily candlesticks with Bull flag/})).toBeVisible();
   expect(ranges.queryByRole("button", {pressed: true})).toBeNull();
+  const filter = screen.getByRole("combobox", {name: "Filter patterns"});
+  fireEvent.click(filter);
+  fireEvent.click(screen.getByRole("option", {name: "Double top"}));
+  expect(screen.getByText("No matching setups in this history.")).toBeVisible();
+  fireEvent.click(filter);
+  const flags = screen.getByRole("option", {name: "Bull flag"});
+  expect(flags).toHaveAccessibleDescription("2");
+  fireEvent.click(flags);
+  expect(screen.getByRole("button", {name: /Bull flag Forming/, pressed: true})).toBeVisible();
   fireEvent.click(ranges.getByText("5Y"));
   expect(ranges.getByText("5Y")).toHaveAttribute("aria-pressed", "true");
   const monthly = screen.getByRole("img", {name: /monthly candlesticks with trendlines/});

@@ -1,13 +1,6 @@
 import { expect, it } from "vitest";
-import { developing, flagPole, scanPatterns } from "../features/technicals/patterns";
-import type { Bar } from "../features/technicals/types";
-
-function bars(closes: number[]): Bar[] {
-  return closes.map((close, i) => ({
-    date: new Date(Date.UTC(2024, 0, i + 1)).toISOString().slice(0, 10),
-    open: close, high: close + 1, low: close - 1, close, volume: 1000,
-  }));
-}
+import { developing, flagPole, scanPatterns } from "../../features/technicals/patterns";
+import { bars } from "./bars";
 
 const bull = [100, 104, 108, 112, 116, 120, 118, 117, 115, 116];
 const bear = bull.map(price => 220 - price);

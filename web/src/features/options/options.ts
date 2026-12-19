@@ -1,7 +1,24 @@
 import { fetchJson } from "../../lib/api";
-import { todayEastern } from "../../lib/format";
+import { money, todayEastern } from "../../lib/format";
 
 export type OptionSide = "put" | "call";
+
+export interface StrikeMetrics {
+  strike: number;
+  call_iv: number | null;
+  put_iv: number | null;
+  call_volume: number | null;
+  put_volume: number | null;
+  call_oi: number | null;
+  put_oi: number | null;
+}
+
+export interface ChainAnalytics {
+  move: { strike: number; premium: number; lower: number; upper: number } | null;
+  strikes: StrikeMetrics[];
+}
+
+export const strikePrice = (strike: number) => money(strike, Number.isInteger(strike) ? 0 : 2);
 
 export interface OptionQuote {
   symbol: string;
@@ -23,6 +40,8 @@ interface ChainInfo {
   quote_date?: string | null;
   quote_issue?: string | null;
   quote_cached?: boolean;
+  refresh_after?: string;
+  analytics?: ChainAnalytics | null;
   expirations: string[];
   expiry: string | null;
   dte: number | null;

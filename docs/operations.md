@@ -23,6 +23,8 @@ In another terminal, run `npm --prefix web run dev` and open the URL Vite prints
 
 Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional delayed options quotes, put `OPC_API_KEY=your_key` in `.env` at the repository root and select **Refresh** in Options. Check [registration](https://www.optionsprofitcalculator.com/api-signup.html) and [plan limits](https://docs.optionsprofitcalculator.com/pricing) before signing up. Vane shares the local allowance across tickers.
 
+For hosted Options, set `OPC_API_KEY` as a server-side production secret. The implied move, volume, open interest and IV skew reuse the same single-expiration chain. Vane waits 30 minutes between automatic checks and pauses after the final delayed quote until the next market open. All visitors share the provider quota, while each server instance keeps its own cache and usage counters.
+
 ## Local intraday prices
 
 Save `TIINGO_API_KEY=your_key` in the repository's private `.env` file, then refresh **Market → Stocks**. The server reads the key on demand. Keep the key out of browser code, version control and public deployments. The [Tiingo Starter plan](https://www.tiingo.com/pricing) is for personal use. Vane enables the feed only on the local machine.
@@ -51,7 +53,7 @@ Set **Settings → Pages** to **GitHub Actions**. To refresh manually, select **
 
 If BLS is unreachable or its tables are incomplete, the job keeps the newest verified schedule from Pages or the bundle with its original timestamp. To rebuild the bundle, run `uv run --locked python -m scripts.build_bls_calendar --output data/bls-calendar.json` and check its dates before publishing.
 
-To rebuild the [historical price archive](research.md#backtest), run `uv run --locked python -m scripts.build_price_archive path/to/archive.zip`.
+To rebuild the [historical price archive](research.md), run `uv run --locked python -m scripts.build_price_archive path/to/archive.zip`.
 
 ## Vercel deployment
 
@@ -76,24 +78,13 @@ Vercel serves `/` from the static `/index.html` and caches files with hashed nam
 
 The browser keeps the opening preview in local storage and other eligible chart histories in IndexedDB. Blocked storage falls back to the network. Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
 
-## Private Docker deployment
+## Optional background refresh
 
-```sh
-docker build -t vane:local .
-docker run -d --name vane --restart unless-stopped -p 127.0.0.1:8766:8765 --mount source=vane-data,target=/data -e OPC_API_KEY vane:local
-```
+On Windows, run `scripts\install-daily-refresh.ps1` in PowerShell to register **Vane Daily Refresh**. It runs while you are signed in, even with Vane closed, and catches up on missed runs.
 
-Open [localhost:8766](http://127.0.0.1:8766). The local app has no login. For remote access, protect the entire site, including `/api`, with a VPN or authenticated HTTPS gateway. Review provider display rights before sharing any prices.
+On weekdays the task checks QQQ puts at 9:35 a.m. and 3:55 p.m. and refreshes market data, both calendar feeds and QQQ puts at 6:30 p.m. It uses the PC's local time. Covered calls load on demand.
 
-Keep the [data volume](https://docs.docker.com/engine/storage/volumes/) across releases. Older installs can reuse `disclosed-data`. A bind mount must allow UID/GID 10001 to write to `/data/cache`. The container uses `PORT`, then `VANE_PORT`, then 8765.
-
-## Background refresh
-
-The Docker image enables `VANE_HOSTED=1`. Keep the process running. For a regular Windows installation, run `scripts\install-daily-refresh.ps1` in PowerShell to register **Vane Daily Refresh** for the current user. The task runs while you are signed in, even with Vane closed. It reuses an existing Disclosed task name.
-
-On weekdays the scheduler checks QQQ puts at 9:35 a.m. and 3:55 p.m. and refreshes market data, both calendar feeds and QQQ puts at 6:30 p.m. Docker uses Eastern time. The Windows task uses the PC's local time. Both catch up on missed runs. Covered calls load on demand.
-
-Check `daily-refresh.json` and `options-refresh.json` under `data/cache/` locally or `/data/cache/` inside Docker.
+A long-running FastAPI server can run the same schedule in Eastern time with `VANE_HOSTED=1`. Check `daily-refresh.json` and `options-refresh.json` in the cache directory, which defaults to `data/cache/`.
 
 ## Troubleshooting
 

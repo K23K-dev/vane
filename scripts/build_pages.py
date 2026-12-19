@@ -4,6 +4,7 @@ import argparse
 import csv
 import logging
 from datetime import UTC, date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from time import sleep
 
@@ -53,6 +54,8 @@ def build_backtest(client: httpx.Client, now: datetime, output: Path, tsp: Path 
                 candidate = tsp.read_text(encoding="utf-8-sig")
             else:
                 candidate = client.get(backtest._SOURCE, timeout=12).raise_for_status().text
+            if candidate == text:
+                continue
             current = backtest.checked_funds(candidate, today)
             for symbol, prices in funds.items():
                 if not {p["date"] for p in prices} <= {p["date"] for p in current[symbol]}:
@@ -74,7 +77,7 @@ def build_backtest(client: httpx.Client, now: datetime, output: Path, tsp: Path 
             updates = {day: rate for day, rate in series.items() if day >= date(2026, 1, 1)}
             dates = sorted(updates)
             if (not dates or dates[0] > date(2026, 1, 7) or not rates.keys() <= updates.keys()
-                    or any((b - a).days > 7 for a, b in zip(dates, dates[1:]))):
+                    or any((b - a).days > 7 for a, b in pairwise(dates))):
                 raise ValueError("Incomplete Treasury observations")
             rates = updates
         except (httpx.HTTPError, ValueError, csv.Error) as exc:

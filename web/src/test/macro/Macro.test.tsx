@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
-import App from "../App";
+import { expect, it, vi } from "vitest";
+import App from "../../App";
 
 const monthly = [["2024-11-01", 1], ["2025-09-01", 2], ["2025-10-01", 3], ["2025-11-01", 4]];
 const snapshot = {
@@ -24,12 +24,6 @@ function openMacro() {
   render(<App/>);
   return fetchMock;
 }
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  window.history.replaceState({}, "", "/");
-});
 
 it("keeps one focused chart and shares one request across indicators, ranges and tab changes", async () => {
   const user = userEvent.setup();

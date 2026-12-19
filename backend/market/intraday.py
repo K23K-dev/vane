@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.feed_http import market_client
 from backend.hosted.quotes import QuoteCache
-from backend.market.indicators import SECTORS
+from backend.market.indicators import SECTORS, valid_ohlc, valid_price
 from backend.market.sessions import EASTERN, regular_close, session
 
 INTERVAL = timedelta(minutes=5)
@@ -77,17 +77,13 @@ def _time(value: object) -> datetime | None:
     return None
 
 
-def _price(value: object) -> bool:
-    return type(value) in (int, float) and value > 0 and isfinite(value)
-
-
 def _completed_bars(rows, opening: datetime, until: datetime) -> list[Bar]:
     bars = {}
     for stamp, o, h, low, close in rows:
         if (not stamp or stamp < opening or stamp > until - INTERVAL
                 or (stamp - opening) % INTERVAL):
             continue
-        if all(map(_price, (o, h, low, close))) and low <= min(o, close) <= max(o, close) <= h:
+        if valid_ohlc(o, h, low, close):
             bars[stamp] = Bar(date=stamp, open=o, high=h, low=low, value=close)
     return [bars[stamp] for stamp in sorted(bars)]
 
@@ -112,7 +108,7 @@ def _sector_moves(quotes, opening: datetime, now: datetime, started: float) -> t
         earliest = closing - SECOND
         latest = min(received, closing + SECOND)
     for ticker, stamp, price, prior in quotes:
-        if (isinstance(ticker, str) and ticker.upper() in SECTORS and _price(price) and _price(prior)
+        if (isinstance(ticker, str) and ticker.upper() in SECTORS and valid_price(price) and valid_price(prior)
                 and stamp and earliest <= stamp <= latest):
             returns[ticker.upper()] = (price / prior - 1) * 100
             times.append(stamp)
@@ -179,7 +175,7 @@ def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[B
         # A regular closing auction can differ from the last 5-minute trade.
         # Yahoo sometimes stamps the official print one second past the bell.
         price = meta.get("regularMarketPrice")
-        if bars and until >= closing and abs(last - closing) <= SECOND and _price(price):
+        if bars and until >= closing and abs(last - closing) <= SECOND and valid_price(price):
             final = bars[-1]
             if final.date == closing - INTERVAL:
                 final.value = price
@@ -193,7 +189,7 @@ def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[B
         # The live chart can arrive before the daily summary, or the daily
         # provider may still be missing the previous session.
         prior = meta.get("chartPreviousClose")
-        return bars, prior if bars and _price(prior) else None
+        return bars, prior if bars and valid_price(prior) else None
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, OverflowError):
         return [], None
 
@@ -244,7 +240,7 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
         return False
     if data.bars.keys() != {*FUNDS, *VOLATILITY} or not data.previous_closes.keys() <= data.bars.keys():
         return False
-    if not all(map(_price, data.previous_closes.values())):
+    if not all(map(valid_price, data.previous_closes.values())):
         return False
     if data.sectors.keys() != SECTORS.keys() or not all(map(isfinite, data.sectors.values())) or not data.sector_as_of:
         return False
@@ -265,12 +261,11 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
             if bar.closing_print:
                 if (live or ticker not in VOLATILITY or bar is not bars[-1] or bar.date != until
                         or last < opening or last >= until - INTERVAL
-                        or not _price(bar.value) or not bar.open == bar.high == bar.low == bar.value):
+                        or not valid_price(bar.value) or not bar.open == bar.high == bar.low == bar.value):
                     return False
                 break
             if (not last < bar.date <= until - INTERVAL or (bar.date - opening) % INTERVAL
-                    or not all(map(_price, (bar.open, bar.high, bar.low, bar.value)))
-                    or not bar.low <= min(bar.open, bar.value) <= max(bar.open, bar.value) <= bar.high):
+                    or not valid_ohlc(bar.open, bar.high, bar.low, bar.value)):
                 return False
             last = bar.date
     return True

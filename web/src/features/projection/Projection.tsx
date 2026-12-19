@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { ChartSpline, Layers3, RotateCcw, SlidersHorizontal, Target } from "lucide-react";
 import BalancePlot, { type BalanceLine } from "../../charts/BalancePlot";
 import Dropdown from "../../components/Dropdown";
-import { formatDate, money, signedPct, todayEastern } from "../../lib/format";
+import { compactDollars, formatDate, money, shortMonth, signedPct, todayEastern } from "../../lib/format";
 import { useTabCache } from "../../lib/tabCache";
-import { issues, project, type Plan, type Point } from "./project";
+import { issues, MAX_YEARS, project, type Plan, type Point } from "./project";
 import "./Projection.css";
 
 const example: Plan = {
@@ -16,12 +16,10 @@ const cases = [
   {id: "base", name: "Base", color: "var(--accent)"},
   {id: "high", name: "Higher", color: "var(--purchase)"},
 ] as const;
-const monthLabel = new Intl.DateTimeFormat("en-US", {month: "short", year: "numeric", timeZone: "UTC"});
-const shortAmount = new Intl.NumberFormat("en-US", {style: "currency", currency: "USD", notation: "compact",
-  maximumFractionDigits: 2});
 
 function amount(n: number) {
-  return Math.abs(n) >= 1e6 ? shortAmount.format(n) : money(n, Math.abs(n) >= 1 || n === 0 ? 0 : 2);
+  if (Math.abs(n) >= 1e6) return compactDollars.format(n);
+  return money(n, n !== 0 && Math.abs(n) < 1 ? 2 : 0);
 }
 
 function datesFrom(today: string, years: number) {
@@ -30,7 +28,8 @@ function datesFrom(today: string, years: number) {
     i === 0 ? today : new Date(Date.UTC(year, month + i, 0)).toISOString().slice(0, 10));
 }
 
-function Goal({points, dates, goal, real}: {points: Point[]; dates: string[]; goal: number; real: boolean}) {
+const Goal = memo(function Goal({points, dates, goal, real}: {points: Point[]; dates: string[]; goal: number; real: boolean}) {
+  const targetCents = Math.round(goal * 100);
   return <section className="panel pj-goal" aria-label="Time to goal">
     <div className="pj-head">
       <h2 title={money(goal)}><Target aria-hidden="true"/>Time to {amount(goal)}</h2>
@@ -38,19 +37,19 @@ function Goal({points, dates, goal, real}: {points: Point[]; dates: string[]; go
     </div>
     <dl className="pj-columns">
       {cases.map(({id, color, name}) => {
-        const hit = points.find(p => Math.round(p[id] * 100) >= Math.round(goal * 100));
+        const hit = points.find(p => Math.round(p[id] * 100) >= targetCents);
         const years = Math.floor((hit?.month ?? 0) / 12), months = (hit?.month ?? 0) % 12;
         const shortfall = goal - points.at(-1)![id];
         return <div key={id}>
           <dt><i style={{background: color}}/>{name}</dt>
-          <dd>{!hit ? "Not reached" : !hit.month ? "Today" : monthLabel.format(Date.parse(dates[hit.month]))}</dd>
+          <dd>{!hit ? "Not reached" : !hit.month ? "Today" : shortMonth.format(Date.parse(dates[hit.month]))}</dd>
           <span>{!hit ? amount(shortfall) + " short" : !hit.month ? "Goal met" :
             [years && years + "y", months && months + "mo"].filter(Boolean).join(" ")}</span>
         </div>;
       })}
     </dl>
   </section>;
-}
+});
 
 function Growth({plan, real, onReal}: {plan: Plan; real: boolean; onReal: (next: boolean) => void}) {
   const [cursor, select] = useState<number | null>(null);
@@ -64,7 +63,7 @@ function Growth({plan, real, onReal}: {plan: Plan; real: boolean; onReal: (next:
   ], [points]);
   const current = points[Math.min(cursor ?? points.length - 1, points.length - 1)];
   const gain = current.base - current.contributed;
-  const date = current.month ? monthLabel.format(Date.parse(dates[current.month])) : "Today";
+  const date = current.month ? shortMonth.format(Date.parse(dates[current.month])) : "Today";
 
   return <div className="pj-results">
     <section className="panel pj-chart" aria-label="Portfolio growth">
@@ -129,6 +128,7 @@ export default function Projection() {
       <span className="pj-control">
         {unit === "$" && <span aria-hidden="true">$</span>}
         <input type="number" step={unit === "years" ? 1 : "any"} inputMode="decimal"
+          min={id === "years" ? 1 : undefined} max={id === "years" ? MAX_YEARS : undefined}
           aria-label={name} value={inputs[id]} aria-invalid={!!error}
           aria-describedby={error ? "pj-error-" + id : undefined} onChange={event => {
             if (id === "initial" || id === "monthly") setSource("");
@@ -179,7 +179,7 @@ export default function Projection() {
           </div>
           <div className="pj-years">
             {field("years", "Time horizon", "years")}
-            <input type="range" aria-label="Projection years" min={1} max={60} value={plan.years}
+            <input type="range" aria-label="Projection years" min={1} max={MAX_YEARS} value={plan.years}
               onChange={e => update({years: e.target.value})}/>
           </div>
         </div>
@@ -191,7 +191,6 @@ export default function Projection() {
           <h2><Target aria-hidden="true"/>Goal</h2>
           {field("goal", real ? "Target in today’s dollars" : "Target balance", "$")}
         </div>
-        <p className="pj-note">Hypothetical returns compound monthly. Deposits are added at month-end. Taxes and fees are excluded.</p>
       </section>
       {Object.keys(errors).length > 0 && <p className="pj-error" role="alert">Showing the last valid projection.</p>}
       <p className="pj-summary">

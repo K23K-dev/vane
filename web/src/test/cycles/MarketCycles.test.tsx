@@ -1,6 +1,6 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 import App from "../../App";
 
 const spx = {
@@ -28,13 +28,6 @@ function openCycles(history?: () => Promise<Response>, url = "/?view=cycles") {
   render(<App/>);
   return requests;
 }
-
-afterEach(() => {
-  cleanup();
-  localStorage.clear();
-  vi.unstubAllGlobals();
-  window.history.replaceState({}, "", "/");
-});
 
 it("opens old QQQ links on SPX without an asset switch and preserves the search settings", async () => {
   const requests = openCycles(undefined, "/?view=cycles&asset=qqq&period=6M&scope=any&match=2018-11-20");

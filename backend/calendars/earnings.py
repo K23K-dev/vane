@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 import sqlite3
@@ -20,10 +21,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
-from backend.calendars.economic import EASTERN
+from backend.market.sessions import EASTERN
 from backend.settings import Settings
 
-
+log = logging.getLogger(__name__)
 BASE = "https://earningsnxt.ai"
 ENDPOINT = f"{BASE}/api/v1/calendar"
 PAGE_LIMIT = 500
@@ -94,7 +95,7 @@ def _events(data: dict, start: date, end: date) -> list[EarningsEvent]:
     events = []
     for row in rows:
         if not isinstance(row, dict):
-            raise ValueError("Invalid earnings calendar row")
+            raise TypeError("Invalid earnings calendar row")
         if row.get("status") in {"reported", "completed", "cancelled", "canceled"}:
             continue
         symbol, company = row.get("symbol"), row.get("company")
@@ -127,23 +128,35 @@ def _download(client: httpx.Client, start: date, end: date) -> tuple[list[Earnin
     response.raise_for_status()
     data = response.json()
     if not isinstance(data, dict):
-        raise ValueError("Invalid earnings calendar envelope")
+        raise TypeError("Invalid earnings calendar envelope")
     events = _events(data, start, end)
     return events, data["count"] >= PAGE_LIMIT
 
 
-def _quotes(symbols: list[str]) -> dict[str, dict]:
+def _yahoo_results(path: str, section: str, *, timeout: float, **params: str) -> list:
+    """Optional metadata must never prevent the calendar from loading."""
     from backend.yahoo_client import YfData
 
-    # The same quote endpoint and session transport used by yfinance's Ticker.info.
     try:
-        data = YfData().get_raw_json("https://query1.finance.yahoo.com/v7/finance/quote",
-                                    params={"symbols": ",".join(symbols), "formatted": "false"}, timeout=3)
-        requested = set(symbols)
-        return {q["symbol"]: q for q in data["quoteResponse"]["result"]
-                if isinstance(q, dict) and q.get("symbol") in requested}
-    except Exception:
-        return {}
+        data = YfData().get_raw_json(
+            f"https://query1.finance.yahoo.com/{path}",
+            params={**params, "formatted": "false"}, timeout=timeout,
+        )
+    except Exception as exc:
+        log.debug("Yahoo %s request failed (%s)", section, type(exc).__name__)
+        return []
+    payload = data.get(section) if isinstance(data, dict) else None
+    rows = payload.get("result") if isinstance(payload, dict) else None
+    return rows if isinstance(rows, list) else []
+
+
+def _quotes(symbols: list[str]) -> dict[str, dict]:
+    rows = _yahoo_results("v7/finance/quote", "quoteResponse", symbols=",".join(symbols), timeout=3)
+    requested = set(symbols)
+    return {
+        row["symbol"]: row for row in rows
+        if isinstance(row, dict) and isinstance(row.get("symbol"), str) and row["symbol"] in requested
+    }
 
 
 def _eastern_stamp(value: object) -> datetime | None:
@@ -254,24 +267,21 @@ def _expected_eps(event: EarningsEvent, deadline: float) -> float | None:
     remaining = deadline - monotonic()
     if remaining < 0.2:
         return None
-    from backend.yahoo_client import YfData
-
+    rows = _yahoo_results(
+        f"v10/finance/quoteSummary/{event.symbol}", "quoteSummary",
+        modules="calendarEvents", timeout=min(2, remaining),
+    )
     try:
-        data = YfData().get_raw_json(
-            f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{event.symbol}",
-            params={"modules": "calendarEvents", "formatted": "false"}, timeout=min(2, remaining),
-        )
-        earnings = data["quoteSummary"]["result"][0]["calendarEvents"]["earnings"]
+        earnings = rows[0]["calendarEvents"]["earnings"]
         dates = earnings["earningsDate"]
-        if not isinstance(dates, list) or len(dates) != 1:
-            return None
-        report = _eastern_stamp(dates[0])
-        if report is None or report.date() != event.date:
-            return None
-        return _number(earnings.get("earningsAverage"))
-    except Exception:
-        # yfinance transport errors or missing estimates must not hide the report.
+    except (IndexError, KeyError, TypeError):
         return None
+    if not isinstance(dates, list) or len(dates) != 1:
+        return None
+    report = _eastern_stamp(dates[0])
+    if report is None or report.date() != event.date:
+        return None
+    return _number(earnings.get("earningsAverage"))
 
 
 def _enrich(client: httpx.Client, events: list[EarningsEvent]) -> None:

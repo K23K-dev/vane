@@ -1,15 +1,16 @@
 import { hasPrices } from "../../charts/candles";
+import { monthIndex } from "../../lib/format";
 import type { Observation } from "../../lib/market";
 import { anniversary } from "../../lib/returns";
 
 export type RateDirection = "rising" | "steady" | "falling";
-export type Match = { end: number; gap: number; rates?: RateDirection };
+type Match = { end: number; gap: number; rates?: RateDirection };
 
 // Macro uses zero-based calendar months. Only use the two completed months
 // six months apart, never the partial month containing a match.
 export function rateDirection(date: string, fedFunds?: ReadonlyMap<number, number>): RateDirection | undefined {
   if (!fedFunds) return;
-  const month = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 2;
+  const month = monthIndex(date) - 1;
   const recent = fedFunds.get(month);
   const earlier = fedFunds.get(month - 6);
   if (recent == null || earlier == null) return;

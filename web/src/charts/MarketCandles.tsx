@@ -1,7 +1,7 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChartArea, ChartCandlestick } from "lucide-react";
-import { groupCandles, hasPrices, type Candle } from "./candles";
-import { formatDate, timeEastern } from "../lib/format";
+import { groupCandles, hasPrices, intradayIntervalMs, type Candle } from "./candles";
+import { formatDate, shortDate, shortMonth, timeEastern, yearOnly } from "../lib/format";
 import { readLocal, saveLocal } from "../lib/storage";
 import type { Observation } from "../lib/market";
 
@@ -10,10 +10,7 @@ type Chart = { bars: Candle[]; slots: number; interval: string };
 
 function candleLabels(dates: (string | undefined)[], limit: number, points: Observation[]) {
   const days = (Date.parse(points.at(-1)!.date) - Date.parse(points[0].date)) / 86_400_000;
-  const format = new Intl.DateTimeFormat("en-US", {
-    timeZone: "UTC", month: days < 8 * 365 ? "short" : undefined,
-    day: days < 186 ? "numeric" : undefined, year: days < 186 ? undefined : "numeric",
-  });
+  const format = days < 186 ? shortDate : days < 8 * 365 ? shortMonth : yearOnly;
   // Leave about 96 pixels between labels, including space for the end labels.
   const last = dates.length - 1;
   const count = Math.min(last, days > 3 * 365 ? 5 : 6, Math.floor(limit / 16));
@@ -30,25 +27,26 @@ function candleLabels(dates: (string | undefined)[], limit: number, points: Obse
 function sessionChart(points: Observation[], width: number) {
   const start = Date.parse(points[0].date);
   const bars = points.filter(hasPrices).map(bar => ({
-    ...bar, startDate: bar.date, slot: (Date.parse(bar.date) - start) / 300_000,
+    ...bar, startDate: bar.date, slot: (Date.parse(bar.date) - start) / intradayIntervalMs,
   }));
   const slots = bars.at(-1)!.slot + 1;
   const count = Math.min(bars.length, Math.max(2, Math.min(7, Math.floor(width / 86))));
   const labels = Array.from({length: count}, (_, i) => {
     const slot = Math.round(i * (slots - 1) / Math.max(1, count - 1));
-    return {label: timeEastern(new Date(start + slot * 300_000)), left: 100 * (slot + .5) / slots};
+    return {label: timeEastern(new Date(start + slot * intradayIntervalMs)), left: 100 * (slot + .5) / slots};
   });
   return {bars, slots, interval: "5 min", labels, indexBySlot: new Map(bars.map((bar, i) => [bar.slot, i]))};
 }
 
-export function useCandles(points: Observation[], candlesOnly: boolean, intraday = false) {
+export function useCandles(points: Observation[], mode: "auto" | "candles" | "intraday") {
+  const intraday = mode === "intraday";
   const plot = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   // Reserve room for each body, wick and the gap between candles.
   const limit = Math.max(32, Math.floor(width / 6));
   const [enabled, setEnabled] = useState(() => readLocal(preferenceKey) !== "area");
   const hasPlot = points.length > 1 || (intraday && points.length === 1);
-  const hasPrices = hasPlot && points.at(-1)?.open != null;
+  const hasOhlc = hasPlot && points.at(-1)?.open != null;
   useLayoutEffect(() => {
     const el = plot.current;
     if (!el) return;
@@ -59,21 +57,21 @@ export function useCandles(points: Observation[], candlesOnly: boolean, intraday
     const observer = new ResizeObserver(resize);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasPlot, hasPrices]);
+  }, [hasPlot, hasOhlc]);
   const chart = useMemo(() => {
-    if (!hasPrices) return null;
+    if (!hasOhlc) return null;
     if (intraday) return sessionChart(points, width);
     const { bars, interval, slotDates } = groupCandles(points, limit);
     // A close-only last period must never make an older price look current.
     if (bars.length < 2 || bars.at(-1)?.date !== points.at(-1)?.date) return null;
     const indexBySlot = new Map(bars.map((bar, i) => [bar.slot, i]));
     return { bars, interval, slots: slotDates.length, indexBySlot, labels: candleLabels(slotDates, limit, points) };
-  }, [hasPrices, points, limit, intraday, width]);
+  }, [hasOhlc, points, limit, intraday, width]);
   function selectMode(candles: boolean) {
     setEnabled(candles);
     saveLocal(preferenceKey, candles ? "candles" : "area");
   }
-  return { plot, width, chart: candlesOnly || enabled ? chart : null, canSwitch: !candlesOnly && !!chart, selectMode };
+  return { plot, width, chart: mode !== "auto" || enabled ? chart : null, canSwitch: mode === "auto" && !!chart, selectMode };
 }
 
 export function ChartMode({ candles, onChange }: { candles: boolean; onChange: (candles: boolean) => void }) {

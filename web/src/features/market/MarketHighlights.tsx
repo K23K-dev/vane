@@ -14,7 +14,7 @@ type Props = {
   onFocusChange: (id: string) => void;
 };
 
-export function SentimentGauge({ score }: { score: number }) {
+function SentimentGauge({ score }: { score: number }) {
   const angle = Math.max(0, Math.min(100, score)) * 1.8;
   return <svg className="sentiment-gauge" viewBox="0 0 108 62" aria-hidden="true">
     {([["#ff778e", 0, 25], ["#ffa371", 25, 20], ["#edcb7c", 45, 10], ["#94d5ab", 55, 20], ["#51dbae", 75, 25]] as const).map(([color, start, width]) =>
@@ -28,25 +28,33 @@ export function SentimentGauge({ score }: { score: number }) {
   </svg>;
 }
 
-export default function MarketHighlights({ loading, sentiment, spy, qqq, marketDate, today, focus, onFocusChange }: Props) {
-  const score = sentiment?.value;
-  const day = sentiment?.as_of;
+export function SentimentCard({ source, series, loading, active, onSelect, today, marketDate = today }: {
+  series?: Indicator; loading: boolean; active: boolean; onSelect: () => void;
+  source: "CNN" | "Crypto"; today: string; marketDate?: string;
+}) {
+  const crypto = source === "Crypto";
+  const score = series?.value;
+  const display = crypto ? score : score?.toFixed(1);
+  const day = series?.as_of;
   const lagging = day && (day < marketDate || Date.parse(today) - Date.parse(day) > 4 * 86_400_000);
-  const rating = sentimentLabel(sentiment?.rating);
+  return <button type="button" className="market-highlight market-sentiment" title={crypto ? series?.source : undefined}
+    aria-pressed={active} aria-busy={loading} disabled={score == null} onClick={onSelect}>
+    <span className="highlight-label">{source} Fear &amp; Greed</span>
+    <span className="highlight-value">
+      <strong>{loading ? <span className="skeleton"/> : display ?? "—"}</strong>
+      {score != null && <span className="sentiment-rating" data-rating={series?.rating}>{sentimentLabel(series?.rating)}</span>}
+    </span>
+    {score != null && series && <>
+      <span className="highlight-meta">{lagging ? "As of " + formatDate(day, today) : changeLabel(series)}</span>
+      <SentimentGauge score={score}/>
+    </>}
+  </button>;
+}
+
+export default function MarketHighlights({ loading, sentiment, spy, qqq, marketDate, today, focus, onFocusChange }: Props) {
   return <section className="market-highlights" aria-label="Sentiment and drawdowns" aria-busy={loading}>
-    <button type="button" className="market-highlight market-sentiment"
-      aria-pressed={focus === "fear_greed"} disabled={score == null}
-      onClick={() => onFocusChange("fear_greed")}>
-      <span className="highlight-label">CNN Fear &amp; Greed</span>
-      <span className="highlight-value">
-        <strong>{loading ? <span className="skeleton"/> : score == null ? "—" : score.toFixed(1)}</strong>
-        {score != null && <span className="sentiment-rating" data-rating={sentiment?.rating}>{rating}</span>}
-      </span>
-      {score != null && sentiment && <>
-        <span className="highlight-meta">{lagging ? "As of " + formatDate(day, today) : changeLabel(sentiment)}</span>
-        <SentimentGauge score={score}/>
-      </>}
-    </button>
+    <SentimentCard source="CNN" series={sentiment} loading={loading} active={focus === "fear_greed"}
+      marketDate={marketDate} today={today} onSelect={() => onFocusChange("fear_greed")}/>
     {([["SPY", spy], ["QQQ", qqq]] as const).map(([ticker, series]) => {
       const current = series?.history.at(-1);
       return <button key={ticker} type="button" className="market-highlight market-drawdown"

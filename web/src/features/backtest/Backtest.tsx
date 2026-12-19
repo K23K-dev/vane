@@ -222,7 +222,7 @@ export default function Backtest() {
           {(dirty || busy) && <div className="bt-alert" role="status">{busy ? "Updating results…" : "Showing the previous run. Run backtest to update."}</div>}
           {run.result.warnings.map(text => <div className="bt-alert" key={text} role="status">{text}</div>)}
           <div className="panel"><PortfolioChart result={run.result}/></div>
-          <BacktestPerformance result={run.result} rates={run.rates}/>
+          <BacktestPerformance result={run.result}/>
           <EntryActivity result={run.result} draft={run.draft}/>
         </> : busy ? <div className="panel"><LoadingChart label="Loading adjusted prices…"/></div>
           : <div className="panel bt-empty" role="status">Check the settings and run your backtest.</div>}

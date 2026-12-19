@@ -37,7 +37,7 @@ The score describes a hypothetical trend follower. It cannot tell you how much m
 3. Compare the 20-session and 120-session simple moving averages. The crossover contributes +1 when the shorter average is higher, −1 when lower and zero on a tie.
 4. Give each of the four signals 25% weight and multiply the result by 100. When annualized volatility exceeds 15%, scale the score by 15% divided by that volatility. Annualization assumes 252 sessions.
 
-Each point uses the 253 SPX closes ending on that day. Changing the chart period only changes the visible dates.
+CTA history starts in January 2000. Each score uses the 253 SPX closes ending on that day, including 1999 closes where needed. Changing the chart period only changes the visible dates.
 
 ## Macro
 
@@ -47,7 +47,7 @@ Each point uses the 253 SPX closes ending on that day. Changing the chart period
 - Fed funds and Treasury yields are monthly averages. The yield curve shows the 10-year yield minus the 2-year yield in percentage points. Daily rates remain available through the market API, including the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr) under the [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse).
 - The [Sahm rule](https://fred.stlouisfed.org/series/SAHMCURRENT) compares the three-month average unemployment rate with its low over the previous year. The dashed line marks 0.50 percentage points. [Recession shading](https://fred.stlouisfed.org/series/USREC) uses dates identified after the fact.
 
-The server reuses each download for six hours. If a refresh fails, it can serve the last verified data for up to seven days with a warning.
+Vane caches macro data for 15 minutes on Vercel and six hours locally. If a refresh fails, it can serve the last verified data for up to seven days with a warning.
 
 ## Market cycles
 
@@ -89,9 +89,8 @@ Index filters use the [S&P 500](https://en.wikipedia.org/wiki/List_of_S%26P_500_
 
 - **Drawdown** uses the highest SPX close from the start of the archive through each session, even when other filters shorten the study. Thresholds are strict. A 10% drop does not meet an “over 10%” rule. The 5%, 10% and 15% presets correspond to Small, Regular and Larger adds. The Market overview shows the deepest active level.
 - **Volatility** uses [VXO](https://fred.stlouisfed.org/series/VXOCLS) as a proxy for 1986–89 and [VIX](https://www.cboe.com/tradable_products/vix/vix_historical_data) from 1990. VXO tracks S&P 100 options. If VXO is unavailable the chart flags the shorter study. Combined presets require matching sessions and VIX above 25 for a 10% dip or above 30 for a 15% dip.
-- **Shiller P/E** uses a three-month lag. April sessions use January readings. Revisions and release timing can still affect the result. Missing observations stay missing.
 
-Each filter reports the percentage of eligible days passing that rule alone. The reference percentiles (10th, 50th and 90th) use all eligible trading days. A monthly value counts once per eligible day.
+Each filter reports the percentage of eligible days passing that rule alone. The reference percentiles (10th, 50th and 90th) use all eligible trading days.
 
 The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each return starts at the first qualifying SPX close and ends at the first close on or after the anniversary. Returns exclude dividends. **Median CAGR** is the median of the compound annual growth rates calculated separately for each sample using the actual entry and exit dates. Maximum drawdown measures the worst peak-to-trough decline during that sample.
 
@@ -101,7 +100,7 @@ The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each
 
 ## Technicals
 
-Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane waits until 4:15 p.m. Eastern to include today's bar. The 3Y and 5Y views group long histories into weekly and monthly candles respectively. Select a pattern to see its daily candles. Changing the chart range recalculates trendlines on the displayed candles and leaves the daily scan intact.
+Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane includes today's bar 15 minutes after the market closes, including on short trading days. The 3Y and 5Y views group long histories into weekly and monthly candles respectively. Select a pattern to see its daily candles. Changing the chart range recalculates trendlines on the displayed candles and leaves the daily scan intact.
 
 - **Support and resistance** connect at least two swing lows or highs. A swing needs three candles on either side. Dots mark touches and dashes extend the line to the latest candle. The scanner skips stale or broken lines.
 - **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 sessions, followed by four quiet sessions retracing 8–40% of that move.

@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Activity, BriefcaseBusiness, Landmark, RefreshCw } from "lucide-react";
 import { LoadingChart, LoadingRows } from "../../components/Loading";
+import { revealChart } from "../../charts/interaction";
 import Dropdown from "../../components/Dropdown";
 import { formatDateTime } from "../../lib/format";
 import MacroChart from "./MacroChart";
@@ -17,8 +18,9 @@ const options = groups.flatMap(group => group.ids.map(id => ({value: id, label: 
 function Trend({data, id, month}: {data: MacroSnapshot; id: Metric; month: number}) {
   // Keep the 24-month timeline intact, even when an observation is missing.
   const history = data.series[id];
-  const count = id === "gdp" ? 8 : 24;
-  const values = Array.from({length: count}, (_, i) => history.get(month - (count - 1 - i) * (id === "gdp" ? 3 : 1)));
+  const step = id === "gdp" ? 3 : 1;
+  const count = 24 / step;
+  const values = Array.from({length: count}, (_, i) => history.get(month - (count - 1 - i) * step));
   const readings = values.filter(v => v !== undefined);
   if (readings.length < 2) return <span/>;
   const low = Math.min(...readings), high = Math.max(...readings);
@@ -64,10 +66,7 @@ export default function Macro() {
   function choose(metric: Metric) {
     select(null);
     setId(metric);
-    const view = panel.current;
-    if (view && view.getBoundingClientRect().top < parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) {
-      view.scrollIntoView({block: "start"});
-    }
+    revealChart(panel.current);
   }
 
   return <main className="market-shell macro">

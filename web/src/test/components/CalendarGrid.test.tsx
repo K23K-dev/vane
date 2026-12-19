@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
-import CalendarGrid from "../components/CalendarGrid";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import CalendarGrid from "../../components/CalendarGrid";
 
-afterEach(cleanup);
 const button = (name: string) => screen.getByRole("button", {name});
 const key = (key: string, shiftKey = false) => fireEvent.keyDown(document.activeElement!, {key, shiftKey});
 function open(value: string) {

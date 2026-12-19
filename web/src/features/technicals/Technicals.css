@@ -10,7 +10,7 @@
 .ta-study header { justify-content: space-between; gap: 12px; min-height: 38px; }
 .ta-study h2 { margin: 0; font: 585 18px/1.35 var(--display); letter-spacing: -.025em; }
 .ta-chart, .ta-loading { padding: 22px var(--pad, 24px) 0; min-width: 0; }
-.ta-chart { --axis-gap: 13px; container: history / inline-size; scroll-margin-top: 12px; }
+.ta-chart { --axis-gap: 13px; container: history / inline-size; }
 .ta-chart h2 { display: flex; align-items: baseline; gap: 12px; min-width: 0; margin-right: auto; font-size: 21px; }
 .ta-chart h2 span {
   color: var(--muted); font: 460 14px/1.4 var(--sans); letter-spacing: normal;
@@ -114,7 +114,6 @@
   .ta-study { grid-template-columns: minmax(0,1fr); }
   .ta-list { --inset: var(--pad); border-left: 0; border-top: 1px solid var(--line); padding-top: 16px; }
   .ta-past { height: auto; flex: initial; max-height: 365px; overscroll-behavior: auto; }
-  .ta-chart { scroll-margin-top: 70px; }
 }
 @container technicals (max-width: 530px) {
   .ta-page > header { gap: 10px; justify-content: space-between; }
@@ -122,19 +121,23 @@
   .ta-chart { padding-top: 15px; }
   .ta-chart h2 { font-size: 18px; }
   .ta-chart h2 span { display: none; }
-  .ta-list .dropdown-trigger { min-width: 134px; }
+  .ta-list .dropdown-trigger { min-width: 134px; min-height: 40px; }
+  .ta-list .dropdown-trigger > span:first-child { white-space: normal; }
+  .ta-return { min-height: 40px; }
 }
 @container history (max-width: 600px) {
   .ta-chart header { flex-wrap: wrap; }
   .ta-chart h2 { flex: 1 1 0; }
   .ta-chart .market-segment { flex-basis: 100%; }
-  .ta-chart .market-segment button { flex: 1; }
+  .ta-chart .market-segment button { flex: 1; min-height: 34px; }
   .ta-levels dd { font-size: 17px; }
   .ta-levels dd span { flex-basis: 100%; }
   .ta-chart .market-x-labels span:nth-child(even):not(:last-child) { display: none; }
   .ta-decision { grid-template-columns: repeat(2, minmax(0,1fr)); row-gap: 16px; }
   .ta-decision div:first-child { grid-column: 1 / -1; }
   .ta-decision div:nth-child(2) { border: 0; padding: 0; }
+  .ta-decision button { text-align: left; }
+  .ta-decision button svg { flex: none; }
   .ta-decision div:first-child dd span { flex-basis: auto; }
 }
 @container history (max-width: 340px) {

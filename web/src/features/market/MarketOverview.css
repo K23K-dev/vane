@@ -117,10 +117,9 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   container: history / inline-size;
 }
 .market-history[data-chart=drawdown] { --chart-color: var(--sale); }
-.market-history-top, .market-range { flex-wrap: wrap; }
 .market-history-heading { display: flex; align-items: center; gap: 14px; }
 .market-mode button { display: grid; place-items: center; padding: 4px; min-width: 30px; }
-.market-range { max-width: 100%; }
+.market-range { flex-wrap: wrap; max-width: 100%; }
 .market-range button { flex: 1 0 auto; }
 .market-history-top h2 { display: flex; align-items: center; gap: 10px; font-size: 19px; }
 .market-history-top h2 span { font: 500 12px/1.1 var(--mono); color: var(--subtle); letter-spacing: .02em; }
@@ -308,7 +307,9 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
 }
 @container history (max-width: 485px) {
   .market-history-heading:has(.market-mode) { flex-basis: 100%; }
-  .market-reading:has(+ .market-ohlc) > span:last-child { flex-basis: 100%; }
+  .market-history-top .market-range { width: 100%; flex-wrap: nowrap; gap: 2px; }
+  .market-history-top .market-range button { flex: 1 1 0; min-width: 0; min-height: 36px; padding-inline: 0; }
+  .market-reading:has(+ .market-ohlc) > .market-reading-date { flex-basis: 100%; }
   .market-ohlc { justify-content: space-between; font-size: 11px; gap: 5px; margin-top: 0; }
   .market-ohlc span { flex-direction: column; gap: 2px; }
   .market-ohlc span:first-child { padding-right: 9px; font-size: 11px; }
@@ -321,8 +322,8 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-history-top { gap: 8px; }
   .market-history-top h2 { font-size: 17px; }
   .market-history-top h2 span[aria-hidden] { display: none; }
-  .market-mode button { min-width: 32px; min-height: 32px; }
-  .market-range button { min-width: 29px; min-height: 32px; padding-inline: 5px; font-size: 11.5px; }
+  .market-mode button { min-width: 36px; min-height: 36px; }
+  .market-range button { font-size: 11.5px; }
   .market-reading { gap: 7px 9px; margin-block: 12px 10px; }
   .market-reading strong { font-size: 34px; }
   .market-reading > span { font-size: 11px; }
@@ -341,7 +342,7 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-history-heading:has(.market-mode) h2 { font-size: 15px; }
   .market-ohlc { font-size: 10px; }
   .market-ohlc span:first-child { padding-right: 5px; font-size: 10px; }
-  .market-range button { min-width: 0; padding-inline: 3px; }
+  .market-history-top .market-range { gap: 1px; }
   .market-history:not([data-chart=candles]) .market-x-labels span:not(:first-child, :last-child) { display: none; }
 }
 @container market (max-width: 1135px) {
@@ -397,7 +398,7 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
 }
 @container market (max-width: 656px) {
   .market-title-row { gap: 8px; }
-  .market-refresh { min-height: 36px; min-width: 36px; padding-inline: 9px; }
+  .market-refresh { min-height: 40px; min-width: 40px; padding-inline: 10px; }
   .market-refresh span { display: none; }
   .market-saved { order: 3; flex-basis: 100%; }
   .market-highlights > button { padding: 14px 15px; gap: 6px 8px; }

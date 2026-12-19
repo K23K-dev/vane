@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it } from "vitest";
 import { expirationPosition } from "../../features/options/options";
 import Payoff from "../../features/options/Payoff";
-
-afterEach(cleanup);
 
 function renderCall(basis: number) {
   const { pnlAt, breakeven } = expirationPosition(105, 2, basis);

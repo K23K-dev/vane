@@ -25,7 +25,7 @@ export type Basket = { name: string; holdings: Allocation[]; entry?: EntryDraft 
 export type Draft = Omit<Config, "initial" | "monthly" | "portfolios"> & {
   initial: string; monthly: string; portfolios: Basket[];
 };
-type Run = { draft: Draft; result: Result; rates?: Price[] };
+type Run = { draft: Draft; result: Result };
 export type BacktestSession = { draft: Draft; run?: Run };
 
 // Only resize the suggested purchases. Typed dollar amounts always stay fixed.
@@ -117,20 +117,19 @@ async function loadRates(cache: ReturnType<typeof useTabCache>, signal: AbortSig
 
 // Fully invested portfolios can render before Sharpe is ready. Cash strategies
 // use the exact same rate observations for their balances and Sharpe ratios.
-export function useSharpe(result: Result, appliedRates?: Price[]) {
+export function useSharpe(result: Result) {
   const cache = useTabCache();
   const [rates, setRates] = useState(() => cache.treasury?.rates);
   useEffect(() => {
-    if (appliedRates) return;
+    if (result.sharpe) return;
     const controller = new AbortController();
     const { signal } = controller;
     void loadRates(cache, signal).then(next => {
       if (!signal.aborted) setRates(next);
     });
     return () => controller.abort();
-  }, [cache, result, appliedRates]);
-  const observations = appliedRates ?? rates;
-  return useMemo(() => observations && sharpeRatios(result, observations), [result, observations]);
+  }, [cache, result]);
+  return useMemo(() => result.sharpe ?? (rates && sharpeRatios(result, rates)), [result, rates]);
 }
 
 // Reuse recent symbols across weight changes without downloading the universe.
@@ -196,8 +195,8 @@ export function useBacktest() {
         ]);
         if (signal.aborted) return;
         const result = backtest(config, histories, rates);
-        setRun({draft: next, result, rates});
-        if (!portfolioSymbols(config).some(symbol => imports.has(symbol))) {
+        setRun({draft: next, result});
+        if (!Object.keys(histories).some(symbol => imports.has(symbol))) {
           saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});
         }
       } catch (cause) {

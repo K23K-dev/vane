@@ -6,6 +6,7 @@ import { useHistory } from "../../lib/useHistory";
 import { tradingViewChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
 import { drawdownSeries } from "../../charts/drawdown";
+import { revealChart } from "../../charts/interaction";
 import { ctaPreviewCloses, ctaSeries } from "../../charts/cta";
 import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import MarketHighlights from "./MarketHighlights";
@@ -14,7 +15,7 @@ import MarketHistory, { Sparkline } from "../../charts/MarketHistory";
 import { debtAmount } from "../../charts/MarginDebt";
 import CryptoPanel from "./CryptoPanel";
 import { useCrypto } from "./useCrypto";
-import { intradaySeries, isVolatility, quoteTime, useIntraday, withSession, type Intraday } from "./useIntraday";
+import { intradaySeries, isIntradayId, isVolatility, quoteTime, useIntraday, withSession, type Intraday } from "./useIntraday";
 import MarketPage, { type MarketPageProps } from "./MarketPage";
 
 const metrics = [
@@ -31,7 +32,7 @@ const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as 
 // Only the hosted feed can arrive before the summary. These labels let its
 // bars stand alone without supplying any daily closes or historical peaks.
 const sessionLabels: Indicator[] = metrics.flatMap(([id, name, symbol]) => {
-  if (id !== "spy" && id !== "qqq" && !isVolatility(id)) return [];
+  if (!isIntradayId(id)) return [];
   return [{
     id, label: isVolatility(id) ? name : name + " · " + symbol, unit: isVolatility(id) ? "index" : "usd",
     value: null, as_of: null, change: null, change_pct: null, history: [], note: null,
@@ -44,8 +45,7 @@ function SectorPerformance({ sectors = [], loading, feed, expected }: {
 }) {
   const [period, setPeriod] = useState<typeof periods[number][0]>("day_pct");
   const day = feed?.session;
-  const intraday = period === "day_pct" && day && feed.sector_as_of?.startsWith(day) &&
-    Number.isFinite(Date.parse(feed.sector_as_of)) && sectors.length === 11 &&
+  const intraday = period === "day_pct" && day && feed.sector_as_of && sectors.length === 11 &&
     sectors.some(s => !s.as_of || s.as_of < day) &&
     sectors.every(s => (!s.as_of || s.as_of <= day) && Number.isFinite(feed.sectors[s.ticker])) ? feed : undefined;
   const lagging = expected && !intraday && sectors.some(s => s.as_of && s.as_of < expected);
@@ -98,42 +98,74 @@ function SectorPerformance({ sectors = [], loading, feed, expected }: {
   </section>;
 }
 
-type Props = MarketPageProps & {
+type OverviewProps = MarketPageProps & {
   onSignals?: () => void;
+};
+
+type Props = OverviewProps & {
   cryptoOpen?: boolean;
   onCryptoChange: (open: boolean) => void;
 };
 
-export default function MarketOverview({data, revision, onSignals, cryptoOpen = false, onCryptoChange, ...status}: Props) {
+export default function MarketOverview({cryptoOpen = false, onCryptoChange, ...stocks}: Props) {
+  const [focus, setFocus] = useState<string>(openingIndicator);
+  const bitcoin = useCrypto("btc", cryptoOpen, stocks.revision);
+  const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, stocks.revision);
+  const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
+    <button type="button" aria-pressed={!cryptoOpen} onClick={() => onCryptoChange(false)}>
+      <ChartCandlestick size={16} aria-hidden="true"/>Stocks
+    </button>
+    <button type="button" aria-pressed={cryptoOpen} onClick={() => onCryptoChange(true)}>
+      <Bitcoin size={16} aria-hidden="true"/>Crypto
+    </button>
+  </div>;
+  const page = cryptoOpen ? {loading: bitcoin.loading || sentiment.loading, onRefresh: stocks.onRefresh, error: ""}
+    : stocks;
+  return <MarketPage title="Market overview" selector={selector} {...page}>
+    {cryptoOpen ? <CryptoPanel bitcoin={bitcoin} sentiment={sentiment} revision={stocks.revision}/> :
+      <StockOverview {...stocks} focus={focus} setFocus={setFocus}/>}
+  </MarketPage>;
+}
+
+function drawdown(data: MarketPageProps["data"], series?: Indicator) {
+  if (!data || !series) return;
+  const priorHigh = data.prior_highs?.[series.id];
+  // Older cached summaries contain only recent closes, with no earlier peak.
+  if (data.partial_history?.includes(series.id) && !priorHigh) return;
+  return drawdownSeries(series, priorHigh);
+}
+
+function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: OverviewProps & {
+  focus: string; setFocus: (id: string) => void;
+}) {
   const initial = status.loading && !data;
   const dashboard = useRef<HTMLDivElement>(null);
-  const [focus, setFocus] = useState<string>(openingIndicator);
-  const bitcoin = useCrypto("btc", cryptoOpen, revision);
-  const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, revision);
   // Hosted stock pages always have a feed. Start it alongside the summary,
   // but never overlay new bars on an unverified, saved overview.
   const enabled = !status.saved && !!data?.intraday_enabled;
   const opening = import.meta.env.VITE_HOSTED_RESEARCH === "1" && (!data || (!!status.saved && !status.error));
-  const quotes = useIntraday(!cryptoOpen && (enabled || opening), revision);
+  const quotes = useIntraday(enabled || opening, revision);
   const {feed, warning} = enabled || !data ? quotes : {};
   const sessionDay = feed?.session;
   const sectorsCovered = warning === "Intraday sector prices unavailable." && sessionDay
     && data?.sectors.length === 11 && data.sectors.every(s => s.as_of && s.as_of >= sessionDay && s.day_pct != null);
   function selectMarket(id: string) {
     setFocus(id);
-    // On narrow screens the selector sits below the chart.
-    requestAnimationFrame(() => {
-      const chart = dashboard.current?.querySelector(".market-history");
-      if (!chart) return;
-      const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-      if (chart.getBoundingClientRect().top < top) chart.scrollIntoView({ block: "start" });
-    });
+    requestAnimationFrame(() => revealChart(dashboard.current?.querySelector(".market-history")));
   }
   const today = todayEastern();
+  // Intraday frames never change the daily SPX close or its running peak.
+  const { daily, spx, marketDate } = useMemo(() => {
+    const daily = new Map(data?.indicators.map(series => [series.id, series]));
+    const spx = drawdown(data, daily.get("spx"))?.history.at(-1);
+    const closes = ["spy", "qqq", "spx"].map(id => daily.get(id)?.as_of ?? "");
+    const marketDate = [...closes, data?.expected_session ?? ""].sort().at(-1)!;
+    return { daily, spx, marketDate };
+  }, [data]);
   // Older summaries can be too short for 12M momentum. Reuse the chart cache
   // for those responses only. A normal overview needs no SPX history request.
-  const spxPreview = data?.indicators.find(item => item.id === "spx");
-  const shortPreview = !cryptoOpen && !status.saved && data?.partial_history?.includes("spx")
+  const spxPreview = daily.get("spx");
+  const shortPreview = !status.saved && data?.partial_history?.includes("spx")
     && spxPreview && spxPreview.history.length < ctaPreviewCloses;
   const {entry: spxHistory, failed: spxFailed} = useHistory(shortPreview ? "spx" : undefined, data?.as_of, revision, spxPreview);
   const cta = useMemo(() => {
@@ -142,8 +174,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
     }
     return ctaSeries(spxPreview);
   }, [spxPreview, spxHistory, data?.as_of]);
-  const { daily, indicators, sessions, spy, qqq, spx, marketDate } = useMemo(() => {
-    const daily = new Map(data?.indicators.map(series => [series.id, series]));
+  const { indicators, sessions, spy, qqq } = useMemo(() => {
     const indicators = new Map(daily);
     if (cta) indicators.set("cta", cta);
     const sessions = new Map<string, Intraday>();
@@ -155,16 +186,6 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
         indicators.set(id, withSession(series, session));
       }
     }
-    function drawdown(id: string) {
-      if (!data) return;
-      const priorHigh = data.prior_highs?.[id];
-      // Older cached summaries contain only recent closes, with no earlier peak.
-      if (data.partial_history?.includes(id) && !priorHigh) return;
-      return drawdownSeries(indicators.get(id), priorHigh);
-    }
-    const spx = drawdown("spx")?.history.at(-1);
-    const closes = ["spy", "qqq", "spx"].map(id => daily.get(id)?.as_of ?? "");
-    const marketDate = [...closes, data?.expected_session ?? ""].sort().at(-1)!;
     // A hosted snapshot can outlive these feeds' seven-day fallback.
     for (const id of ["fear_greed", "forward_pe"]) {
       const day = indicators.get(id)?.as_of;
@@ -172,24 +193,13 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
         indicators.delete(id);
       }
     }
-    return { daily, indicators, sessions, spy: drawdown("spy"), qqq: drawdown("qqq"), spx, marketDate };
-  }, [data, today, feed, cta]);
+    return { indicators, sessions, spy: drawdown(data, indicators.get("spy")), qqq: drawdown(data, indicators.get("qqq")) };
+  }, [data, daily, today, feed, cta]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
   const sourceId = focus === "cta" ? "spx" : focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
   const intraday = sessions.get(sourceId);
-  const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
-    <button type="button" aria-pressed={!cryptoOpen} onClick={() => onCryptoChange(false)}>
-      <ChartCandlestick size={16} aria-hidden="true"/>Stocks
-    </button>
-    <button type="button" aria-pressed={cryptoOpen} onClick={() => onCryptoChange(true)}>
-      <Bitcoin size={16} aria-hidden="true"/>Crypto
-    </button>
-  </div>;
-  const page = cryptoOpen ? {loading: bitcoin.loading || sentiment.loading, onRefresh: status.onRefresh, error: ""}
-    : status;
-  return <MarketPage title="Market overview" selector={selector} {...page}>
+  return <>
     {warning && !sectorsCovered && <p className="chart-notice" role="status">{warning}</p>}
-    {cryptoOpen ? <CryptoPanel bitcoin={bitcoin} sentiment={sentiment} revision={revision}/> :
     <div className="market-columns" ref={dashboard}>
       <MarketHighlights sentiment={indicators.get("fear_greed")} spy={spy} qqq={qqq}
         marketDate={marketDate} today={today} loading={initial}
@@ -203,7 +213,7 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
           const session = sessions.get(id);
           const bars = session?.candle && session.bars;
           const stale = series?.as_of && data?.expected_session && series.as_of < data.expected_session
-            && (id === "spy" || id === "qqq" || isVolatility(id) || id === "sector_breadth" || id === "cta");
+            && (isIntradayId(id) || id === "sector_breadth" || id === "cta");
           const stamp = bars ? quoteTime(bars.at(-1)!.date)
             : stale ? "As of " + formatDate(series.as_of, today)
             : isVolatility(id) && series?.as_of ? formatDate(series.as_of, today) : undefined;
@@ -236,6 +246,6 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
       <SectorPerformance sectors={data?.sectors} loading={initial} feed={feed} expected={data?.expected_session}/>
       <DipSignals spx={spx} vix={daily.get("vix")} loading={initial}
         marketDate={marketDate} today={today} onOpen={onSignals}/>
-    </div>}
-  </MarketPage>;
+    </div>
+  </>;
 }

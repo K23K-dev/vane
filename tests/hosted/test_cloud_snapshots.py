@@ -9,10 +9,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from backend.cache import DiskCache
+from backend.hosted import api as hosted_api
 from backend.hosted import crypto
-from backend.hosted import api as hosted_api, snapshots as cloud
+from backend.hosted import snapshots as cloud
 from backend.market import api as market_api
-from backend.market.indicators import Candle, MarketService
+from backend.market.indicators import (
+    FORWARD_PE,
+    MARGIN_DEBT,
+    SPX,
+    Candle,
+    MarketService,
+)
 
 
 class PrivateStore:
@@ -111,7 +118,7 @@ def test_preclose_seed_and_postclose_publication_are_separate_and_idempotent(dep
 
 
 def test_overlay_advances_at_early_close_and_preserves_prices_during_outage(deployed, monkeypatch, tmp_path):
-    clock, store, data = deployed
+    clock, _, data = deployed
     clock.now = datetime(2026, 11, 25, 23, tzinfo=UTC)
     data.update(payloads(clock.now))
     assert cloud.refresh_snapshots()["status"] == "complete"
@@ -148,8 +155,6 @@ def test_overlay_advances_at_early_close_and_preserves_prices_during_outage(depl
 
 
 def test_overnight_job_updates_only_late_feeds_and_survives_cold_start(deployed, monkeypatch, tmp_path):
-    from backend.hosted import crypto
-
     clock, store, data = deployed
     clock.now = datetime(2026, 12, 18, 23, tzinfo=UTC)
     data.update(payloads(clock.now))
@@ -517,20 +522,26 @@ def test_daily_refresh_keeps_spx_ranges_only_on_identical_closes(deployed):
     assert snapshot_data("market")["indicators"][1]["history"] == [earlier, first, revised, latest]
 
 
-@pytest.mark.parametrize("info", [cloud.SPX, cloud.FORWARD_PE], ids=lambda info: info.id)
-def test_daily_indicator_outage_keeps_equities_fresh_and_expires_after_seven_days(deployed, info):
+@pytest.mark.parametrize(("info", "day", "value", "limit"), [
+    (SPX, "2026-12-09", 5500, 7),
+    (FORWARD_PE, "2026-12-09", 16.47, 7),
+    (MARGIN_DEBT, "2026-11-30", 1_360_714_000_000, 70),
+], ids=["spx", "forward_pe", "margin_debt"])
+def test_optional_feed_outage_keeps_equities_fresh_until_saved_reading_expires(deployed, info, day, value, limit):
     clock, _, data = deployed
     market = data["market"]
-    reading = {**market["indicators"][0], "id": info.id, "label": info.label, "unit": info.unit, "as_of": "2026-12-09"}
+    point = {"date": day, "value": value}
+    reading = {**market["indicators"][0], "id": info.id, "label": info.label, "unit": info.unit,
+               "as_of": day, "value": value, "history": [point]}
     market["indicators"].append(reading)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     market["warnings"] = [f"{info.label}: data unavailable from {info.source}."]
     market["indicators"][1] = {**reading, "as_of": None, "value": None, "history": []}
     market["indicators"][0]["value"] = 555
-    clock.now = datetime(2026, 12, 16, 23, tzinfo=UTC)
+    clock.now = datetime.fromisoformat(f"{day}T23:00:00Z") + timedelta(days=limit)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     spy, saved = snapshot_data("market")["indicators"]
-    assert spy["value"] == 555 and saved["as_of"] == "2026-12-09"
+    assert spy["value"] == 555 and saved["as_of"] == day and saved["history"] == [point]
     clock.now += timedelta(days=1)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     assert snapshot_data("market")["indicators"][1]["value"] is None
@@ -539,7 +550,7 @@ def test_daily_indicator_outage_keeps_equities_fresh_and_expires_after_seven_day
 def test_forward_pe_keeps_earlier_estimates_on_a_short_refresh(deployed):
     clock, _, data = deployed
     market = data["market"]
-    credit = {"_attribution": cloud.FORWARD_PE.source}
+    credit = {"_attribution": FORWARD_PE.source}
     first = {"date": "2026-12-10", "value": 16.47}
     latest = {"date": "2026-12-11", "value": 16.58}
     pe = {**market["indicators"][0], "id": "forward_pe", "label": "Forward P/E", "unit": "multiple",
@@ -552,26 +563,6 @@ def test_forward_pe_keeps_earlier_estimates_on_a_short_refresh(deployed):
     saved = snapshot_data("market")["indicators"][1]
     assert saved["history"] == [first, latest] and saved["change"] == .11
     assert saved["attribution"] == credit
-
-
-def test_finra_outage_keeps_equities_fresh_and_only_carries_recent_balances(deployed):
-    clock, _, data = deployed
-    market = data["market"]
-    point = {"date": "2026-11-30", "value": 1_360_714_000_000}
-    debt = {**market["indicators"][0], "id": "margin_debt", "label": "Margin debt",
-            "value": point["value"], "as_of": point["date"], "history": [point]}
-    market["indicators"].append(debt)
-    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
-    market["warnings"] = ["Margin debt: data unavailable from FINRA."]
-    market["indicators"][0]["value"] = 555
-    market["indicators"][1] = {**debt, "as_of": None, "value": None, "history": []}
-    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    spy, saved = snapshot_data("market")["indicators"]
-    assert spy["value"] == 555 and saved["history"] == [point]
-    clock.now = datetime(2027, 2, 9, 23, tzinfo=UTC)
-    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    assert snapshot_data("market")["indicators"][1]["value"] is None
 
 
 def test_optional_sentiment_never_weakens_market_health_checks(deployed):
@@ -713,8 +704,8 @@ def test_slow_workers_do_not_block_the_cron_response(deployed, monkeypatch):
 
 
 def test_official_blob_sdk_sends_scoped_oidc_and_immutable_private_upload(monkeypatch):
-    vercel_api = pytest.importorskip("vercel.api")
     import httpx2
+    from vercel import api as vercel_api
     from vercel import oidc
 
     path = cloud._key("market", date(2026, 12, 10))
@@ -774,7 +765,7 @@ def crypto_feeds(deployed, monkeypatch):
 
 
 def test_crypto_day_is_immutable_excludes_spot_and_retains_only_three_days(crypto_feeds):
-    clock, store, btc, score = crypto_feeds
+    clock, store, _, score = crypto_feeds
     for _ in range(4):
         assert crypto.refresh_crypto() == "saved"
         assert crypto.refresh_crypto() == "already_saved"
@@ -818,7 +809,7 @@ def test_hosted_crypto_reads_backup_only_to_repair_missing_or_lagging_feeds(cryp
 
 
 def test_crypto_does_not_publish_stale_or_invalid_data(crypto_feeds, monkeypatch):
-    clock, store, btc, score = crypto_feeds
+    clock, store, btc, _ = crypto_feeds
     monkeypatch.setattr(crypto, "bitcoin", lambda *args, **kwargs: btc)
     btc.history[0].high = 50
     assert crypto.refresh_crypto() == "incomplete"

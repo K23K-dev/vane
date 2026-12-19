@@ -6,7 +6,6 @@ import pytest
 from backend.cache import DiskCache
 from backend.calendars import earnings
 
-
 NOW = datetime(2026, 12, 11, 19, tzinfo=UTC)
 START = NOW.date()
 END = START + timedelta(days=29)
@@ -98,6 +97,17 @@ def test_wrong_or_ambiguous_report_dates_cannot_supply_eps(monkeypatch, dates):
     monkeypatch.setattr("backend.yahoo_client.YfData", Yahoo)
     [item] = earnings._events(calendar({}), START, END)
     assert earnings._expected_eps(item, earnings.monotonic() + 2) is None
+
+
+def test_bad_yahoo_symbol_does_not_discard_other_earnings_quotes(monkeypatch):
+    valid = {"symbol": "MU", "marketCap": 123}
+
+    class Yahoo:
+        def get_raw_json(self, url, **kwargs):
+            return {"quoteResponse": {"result": [None, {"symbol": []}, valid, {"symbol": "OTHER"}]}}
+
+    monkeypatch.setattr("backend.yahoo_client.YfData", Yahoo)
+    assert earnings._quotes(["MU"]) == {"MU": valid}
 
 
 def test_optional_eps_requests_are_bounded_and_fail_independently(monkeypatch):

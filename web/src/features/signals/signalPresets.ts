@@ -16,7 +16,6 @@ function dip(tier:DipTier, vix?:number) {
   const filters:Filter[] = [
     {metric:"drawdown", op:"below", value:String(drop), enabled:true},
     {metric:"vix", op:"above", value:String(vix ?? 25), enabled:vix != null},
-    {metric:"cape", op:"above", value:"35", enabled:false},
   ];
   const label = drop + "% dip" + (vix == null ? "" : " + VIX > " + vix);
   return {value:label, label, filters, drop, vix, tier};

@@ -108,8 +108,8 @@
   .hc-close svg { left: -30px; }
   .hc-performance { border: 0; padding: 0; }
   .hc-holding-line { width: calc(100% - 98px); right: 12px; }
-  .hc-step { position: absolute; top: 17px; right: var(--inset); }
-  .hc-step button { width: 29px; }
+  .hc-step { position: absolute; top: 12px; right: var(--inset); }
+  .hc-step button { width: 40px; height: 40px; padding: 0; }
   .hc-readout dt { font-size: 11px; }
   .hc-readout dd { font-size: 16px; margin-top: 2px; }
 }
@@ -123,12 +123,15 @@
 }
 @container study (max-width: 330px) {
   .hc-history { --inset: 10px; }
-  .hc-readout dl { grid-template-columns: 42% 1fr; }
-  .hc-readout dt { font-size: 10.5px; }
-  .hc-close svg { left: -20px; }
+  .hc-readout dl { grid-template-columns: 40% 1fr; }
   .hc-time-axis[data-months=true] span:not(:first-of-type,:last-of-type) { display: none; }
   .hc-legend { gap: 6px; }
   .hc-legend span { gap: 3px; }
-  .hc-step button { width: 24px; }
+  .hc-step button { width: 36px; }
   .hc-holding-line { width: calc(100% - 77px); }
+}
+@container study (max-width: 290px) {
+  .hc-readout { display: grid; }
+  .hc-step { position: static; }
+  .hc-step button { flex: 1; }
 }

@@ -1,4 +1,4 @@
-import { formatDate, signedPct } from "./format";
+import { formatDate, shortMonth, signedPct } from "./format";
 
 export type Observation = {
   date: string;
@@ -51,13 +51,11 @@ export function changeLabel(series: Indicator) {
   return sign + n.toFixed(2) + (series.unit === "multiple" ? "×" : " pts");
 }
 
-const monthLabel = new Intl.DateTimeFormat("en-US", { year: "numeric", month: "short", timeZone: "UTC" });
 const reading = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export function observationDate(date: string | null, monthly = false): string {
   if (!date) return "Date unavailable";
-  if (!monthly) return formatDate(date);
-  return monthLabel.format(Date.parse(date));
+  return monthly ? shortMonth.format(Date.parse(date)) : formatDate(date);
 }
 export function level(value: number | null, unit: Indicator["unit"]): string {
   if (value == null) return "—";

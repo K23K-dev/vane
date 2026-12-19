@@ -80,7 +80,6 @@
 .pj-rates .pj-field input, .pj-years .pj-field input { text-align: right; }
 .pj-rates .pj-field > span:first-child, .pj-years .pj-field > span:first-child { font-size: 13px; }
 .pj-target { gap: 12px; padding-bottom: 14px; }
-.pj-note { margin: 0; padding: 0 var(--inset) 17px; font-size: 12px; line-height: 1.55; color: var(--subtle); }
 .pj-error, .pj-field small { color: var(--sale); font-size: 12px; }
 .pj-field small { grid-column: 1 / -1; }
 .pj-error { grid-column: 2; margin: 0; }
@@ -109,6 +108,14 @@
   .pj-chart .market-segment button { padding-inline: 7px; }
   .pj-chart .pc-plot { height: 242px; }
 }
+@container projection (max-width: 430px) {
+  .pj > header h1 { font-size: 21px; }
+  .pj-edit { min-height: 38px; padding-inline: 9px; }
+}
+@container projection (max-width: 334px) {
+  .pj > header h1 { font-size: 19px; }
+  .pj-edit svg { display: none; }
+}
 @container projection-chart (max-width: 480px) {
   .pj-columns { margin-block: 20px; }
   .pj-columns dt { font-size: 11.5px; gap: 5px; }
@@ -122,17 +129,24 @@
   .pj-breakdown i { display: inline-block; margin-right: 5px; width: 12px; vertical-align: middle; }
   .pj-breakdown time { align-self: end; font-size: 11px; }
 }
-@container projection-chart (max-width: 365px) {
+@container projection-chart (max-width: 400px) {
   .pj-chart .market-segment { width: 100%; }
   .pj-chart .market-segment button { flex: 1; }
+  .pj-values { grid-template-columns: 1fr; gap: 9px; }
+  .pj-values > div { display: flex; gap: 8px; align-items: center; }
+  .pj-values > div + div { border: none; padding: 0; }
+  .pj-values dt { font-size: 13px; gap: 8px; }
+  .pj-values dd { margin: 0 0 0 auto; font-size: 17px; }
+}
+@container projection-chart (max-width: 365px) {
   .pj-goal .pj-head > span { display: none; }
 }
-@container projection-chart (max-width: 295px) {
-  .pj-columns { grid-template-columns: 1fr; gap: 8px; }
-  .pj-columns > div { display: flex; gap: 6px; align-items: center; }
-  .pj-columns > div + div { border: none; padding: 0; }
-  .pj-columns dd { margin: 0 0 0 auto; }
-  .pj-goal dd + span { margin: 0; }
+@container projection-chart (max-width: 315px) {
+  .pj-goal .pj-columns { grid-template-columns: 1fr; gap: 12px; }
+  .pj-goal .pj-columns > div { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  .pj-goal .pj-columns > div + div { border: none; padding: 0; }
+  .pj-goal dt { grid-row: span 2; font-size: 13px; gap: 8px; }
+  .pj-goal dd, .pj-goal dd + span { margin: 0; text-align: right; }
 }
 @container projection-plan (max-width: 344px) {
   .pj-group { padding-inline: 13px; }

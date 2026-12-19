@@ -42,13 +42,14 @@ it("discounts each individual payment and the entire balance to today's dollars"
 });
 
 it("accepts equal returns and inclusive boundaries without overflow", () => {
-  const max = {...plan, years: 60, initial: 1e9, monthly: 1e9, increase: 25, inflation: 25,
+  const max = {...plan, years: 50, initial: 1e9, monthly: 1e9, increase: 25, inflation: 25,
     goal: 1e12, low: -50, base: 50, high: 50};
   expect(issues(max)).toEqual({});
   const points = project(max, false);
-  expect(points).toHaveLength(721);
-  expect(Object.values(points[720]).every(Number.isFinite)).toBe(true);
-  expect(points[720].base).toBe(points[720].high);
+  expect(points).toHaveLength(601);
+  expect(Object.values(points[600]).every(Number.isFinite)).toBe(true);
+  expect(points[600].base).toBe(points[600].high);
+  expect(project({...plan, years: 51}, false)).toEqual([]);
   expect(issues({...plan, years: 1, initial: 0, monthly: 0, goal: 1, low: 0, high: 0})).toEqual({});
 });
 

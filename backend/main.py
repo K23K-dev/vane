@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -23,7 +23,7 @@ from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.feed_http import close_feed_clients
 from backend.market.api import router as market_router
 from backend.options.api import router as options_router
-from backend.prices.models import ChartResponse, SearchResponse
+from backend.prices.models import ChartRange, ChartResponse, SearchResponse
 from backend.prices.service import ChartService
 from backend.prices.yahoo import YahooPriceProvider
 from backend.settings import PROJECT_ROOT, Settings, is_hosted, is_serverless
@@ -117,19 +117,14 @@ def create_app(
 
     @application.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
-        return HealthResponse(version=__version__, time=datetime.now(timezone.utc))
+        return HealthResponse(version=__version__, time=datetime.now(UTC))
 
     @application.get("/api/search", response_model=SearchResponse)
-    def search(
-        q: str = Query(min_length=1, max_length=100),
-    ) -> SearchResponse:
+    def search(q: Annotated[str, Query(min_length=1, max_length=100)]) -> SearchResponse:
         return application.state.service.search(q)
 
     @application.get("/api/chart/{ticker}", response_model=ChartResponse)
-    def chart(
-        ticker: str,
-        range: Literal["1y", "3y", "5y", "max"] = Query(default="5y"),
-    ) -> ChartResponse:
+    def chart(ticker: str, range: ChartRange = "5y") -> ChartResponse:
         return application.state.service.chart(ticker, range)
 
     distribution = web_dist or PROJECT_ROOT / "web" / "dist"

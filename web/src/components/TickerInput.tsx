@@ -32,10 +32,6 @@ function companyTicker(value: string) {
   if (!names[yahooTicker(value)]) return byName.get(value.trim().toLowerCase());
 }
 
-export function submittedTicker(value: string) {
-  return companyTicker(value) ?? normalizeTicker(value);
-}
-
 export function TickerSearch({ ticker, onSelect, label, action }: {
   ticker: string; onSelect: (ticker: string) => void; label: string; action: string;
 }) {
@@ -49,7 +45,7 @@ export function TickerSearch({ ticker, onSelect, label, action }: {
   }
   return <form className="ticker-search" role="search" aria-label={label} onSubmit={event => {
     event.preventDefault();
-    const next = submittedTicker(draft);
+    const next = companyTicker(draft) ?? normalizeTicker(draft);
     if (!next) { setInvalid(true); return; }
     choose(next);
   }}>

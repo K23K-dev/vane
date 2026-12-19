@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { Table2 } from "lucide-react";
-import type { Price, Result, Series } from "../simulate";
-import { money, signedPct } from "../../../lib/format";
+import type { Result, Series } from "../simulate";
+import { compactDollars, money, signedPct } from "../../../lib/format";
 import { useSharpe } from "../useBacktest";
 import { seriesColor } from "./PortfolioChart";
 import "./BacktestPerformance.css";
@@ -11,7 +11,12 @@ function color(value: number) {
 }
 
 const metrics = [
-  {label: "End balance", render: (s: Series) => <strong>{money(s.balances.at(-1))}</strong>},
+  {label: "End balance", render: (s: Series, _sharpe?: number | null, compact = false) => {
+    const balance = s.balances.at(-1)!;
+    return compact && balance >= 1e8
+      ? <strong title={money(balance)}>{compactDollars.format(balance)}</strong>
+      : <strong>{money(balance)}</strong>;
+  }},
   {label: "Total return", render: (s: Series) => <span className={color(s.totalReturn)}>{signedPct(s.totalReturn)}</span>},
   {label: "CAGR", render: (s: Series) => signedPct(s.cagr)},
   {label: "Max drawdown", render: (s: Series) => <span className={color(s.maxDrawdown)}>{signedPct(s.maxDrawdown)}</span>},
@@ -20,9 +25,9 @@ const metrics = [
   {label: "Sharpe ratio", render: (_s: Series, sharpe?: number | null) => sharpe === undefined ? "…" : sharpe?.toFixed(2) ?? "—"},
 ];
 
-export default function BacktestPerformance({result, rates}: {result: Result; rates?: Price[]}) {
+export default function BacktestPerformance({result}: {result: Result}) {
   const {series} = result;
-  const ratios = useSharpe(result, rates);
+  const ratios = useSharpe(result);
   const panel = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(false);
   useLayoutEffect(() => {
@@ -41,12 +46,12 @@ export default function BacktestPerformance({result, rates}: {result: Result; ra
   return <section className="panel bt-stats" ref={panel} aria-label="Performance">
     <h2><Table2 size={17} aria-hidden="true"/>Performance</h2>
     <div className="bt-scroll">
-      <table aria-label="Portfolio comparison" className={compact ? "bt-transposed" : undefined}>
+      <table aria-label="Portfolio comparison" className={compact ? "bt-transposed" : undefined} data-count={series.length}>
         {compact ? <>
           <thead><tr><th scope="col">Metric</th>{seriesHeaders}</tr></thead>
           <tbody>{metrics.map(metric => <tr key={metric.label}>
             <th scope="row">{metric.label}</th>
-            {series.map((s, i) => <td key={i}>{metric.render(s, ratios?.[i])}</td>)}
+            {series.map((s, i) => <td key={i}>{metric.render(s, ratios?.[i], true)}</td>)}
           </tr>)}</tbody>
         </> : <>
           <thead><tr><th scope="col">Portfolio</th>{metrics.map(m => <th key={m.label} scope="col">{m.label}</th>)}</tr></thead>

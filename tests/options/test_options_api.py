@@ -11,8 +11,13 @@ from fastapi.testclient import TestClient
 from backend.options import api as put_api
 from backend.options import monitor as put_monitor
 from backend.options import opcalc
-from backend.options.chain import YAHOO_SOURCE, CallRow, CallSnapshot, PutRow, PutSnapshot
-
+from backend.options.chain import (
+    YAHOO_SOURCE,
+    CallRow,
+    CallSnapshot,
+    PutRow,
+    PutSnapshot,
+)
 
 URL = "/api/puts/QQQ"
 CALL_URL = "/api/calls/QQQ"
@@ -174,7 +179,8 @@ def test_saved_chain_filters_retired_dates_and_rejects_invalid_selected_contract
     valid = snapshot(YAHOO_SOURCE, JAN_15, now, two_sided=False).model_dump(mode="json")
     retired = snapshot(YAHOO_SOURCE, JAN_8, now, two_sided=False).model_dump(mode="json")
     for invalid in (retired, {**valid, "expirations": []}, {**valid, "ticker": "SPY"}, {**valid, "puts": []},
-                    {**valid, "source": opcalc.SOURCE}, {**valid, "fetched_at": "2027-01-08T21:15:00"}):
+                    {**valid, "source": opcalc.SOURCE}, {**valid, "fetched_at": "2027-01-08T21:15:00"},
+                    {**valid, "quote_as_of": "2027-01-08T21:15:00"}):
         api.monitor.cache.put_json(api.monitor.quote_namespace, key, invalid)
         assert api.client.get(URL + "/saved").status_code == 404
     api.monitor.cache.put_json(api.monitor.quote_namespace, key, valid)

@@ -6,7 +6,13 @@ import pytest
 from backend.calendars import backup as calendar_backup
 from backend.calendars.backup import supplement_bls
 from backend.calendars.economic import (
-    BLS_MIRROR, CLAIMS, FRED_RELEASES, RELEASE_PAGES, CalendarEvent, EconomicCalendar, Schedule,
+    BLS_MIRROR,
+    CLAIMS,
+    FRED_RELEASES,
+    RELEASE_PAGES,
+    CalendarEvent,
+    EconomicCalendar,
+    Schedule,
     validate_bls_schedule,
 )
 from backend.hosted import snapshots as cloud_snapshots
@@ -84,7 +90,7 @@ def test_stale_backup_discloses_age_and_filters_elapsed_eastern_releases():
     current = partial()
     current.events.clear()
     result = supplement_bls(current, now)
-    assert [e.date for e in result.events if e.title == JOBS][0] == date(2027, 2, 5)
+    assert next(e.date for e in result.events if e.title == JOBS) == date(2027, 2, 5)
     assert result.unavailable_sources == ["BLS"]
     assert set(result.unavailable_releases) == set(RELEASE_PAGES)
     assert result.release_fetched_at[CPI].date() == date(2026, 12, 16)

@@ -1,17 +1,10 @@
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot } from "../../lib/market";
 import { TabCacheProvider } from "../../lib/tabCache";
 import MarketOverview from "../../features/market/MarketOverview";
 import MarketHistory from "../../charts/MarketHistory";
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  localStorage.clear();
-});
 
 const utc = (day: number) => new Date(Date.UTC(2014, 8, 17 + day)).toISOString().slice(0, 10);
 const history = Array.from({length: 400}, (_, index) => ({
@@ -91,7 +84,7 @@ it("uses the same Bitcoin all-time high for the preview, chart and intraday upda
   const chart = within(await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"}));
   expect(chart.getByRole("img", {name: /candlesticks/})).toBeVisible();
   expect(chart.queryByRole("group", {name: "Chart type"})).toBeNull();
-  expect(chart.getByText(/In progress/)).toBeVisible();
+  expect(chart.queryByText(/In progress/)).toBeNull();
   expect(chart.getByText(/-10.00% 24h/)).toBeVisible();
   const drawdown = screen.getByRole("button", {name: /BTC drawdown/});
   expect(drawdown).toHaveTextContent("-40.00%");
@@ -173,6 +166,8 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
   fireEvent.keyDown(screen.getByRole("img"), {key: "ArrowLeft"});
   expect(long()).toHaveTextContent("$1,899.50");
+  expect(container.querySelector(".market-reading")).not.toHaveTextContent(/Apr 20|UTC/);
+  expect(container.querySelector(".market-cursor time")).toHaveAttribute("datetime", "2024-04-20");
   fireEvent.click(cycle());
   expect(button("All")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/Year 1 · 1 day since Apr 20, 2024/)).toBeVisible();

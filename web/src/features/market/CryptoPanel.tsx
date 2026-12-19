@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { drawdownLabel } from "../../charts/drawdown";
+import { drawdownLabel, drawdownPct } from "../../charts/drawdown";
 import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import { Sparkline } from "../../charts/MarketHistory";
-import { formatDate, money } from "../../lib/format";
-import { changeLabel, sentimentLabel } from "../../lib/market";
-import { SentimentGauge } from "./MarketHighlights";
+import { money } from "../../lib/format";
+import { changeLabel } from "../../lib/market";
+import { SentimentCard } from "./MarketHighlights";
 import type { useCrypto } from "./useCrypto";
 import "./CryptoPanel.css";
 
@@ -17,10 +17,8 @@ export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
   const price = btc?.value;
   const change = btc?.change_pct;
   const peak = bitcoin.preview?.high_all;
-  const drawdown = price != null && peak ? (price - peak) / peak * 100 : null;
+  const drawdown = price != null && peak ? drawdownPct(price, peak) : null;
   const fear = sentiment.preview?.series;
-  const score = fear?.value;
-  const day = fear?.as_of;
   const utcToday = new Date().toISOString().slice(0, 10);
   const showScore = focus === "crypto_fear_greed";
   const selected = showScore ? fear : btc;
@@ -33,20 +31,8 @@ export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
       Refresh failed. Showing previous {stale.join(" and ")} data.
     </p>}
     <section className="market-highlights" aria-label="Crypto indicators">
-      <button type="button" className="market-highlight market-sentiment" title={fear?.source}
-        aria-pressed={showScore} aria-busy={loadingScore} disabled={score == null} onClick={() => setFocus("crypto_fear_greed")}>
-        <span className="highlight-label">Crypto Fear &amp; Greed</span>
-        <span className="highlight-value">
-          <strong>{loadingScore ? <span className="skeleton"/> : score ?? "—"}</strong>
-          {score != null && <span className="sentiment-rating" data-rating={fear?.rating}>
-            {sentimentLabel(fear?.rating)}
-          </span>}
-        </span>
-        {score != null && fear && <>
-          <span className="highlight-meta">{day && day < utcToday ? "As of " + formatDate(day, utcToday) : changeLabel(fear)}</span>
-          <SentimentGauge score={score}/>
-        </>}
-      </button>
+      <SentimentCard source="Crypto" series={fear} loading={loadingScore} active={showScore}
+        today={utcToday} onSelect={() => setFocus("crypto_fear_greed")}/>
       <button type="button" className="market-highlight bitcoin-quote" aria-pressed={focus === "btc"}
         aria-busy={loadingPrice} disabled={!btc?.history.length} onClick={() => setFocus("btc")}>
         <span className="highlight-label">Bitcoin · BTC/USD</span>

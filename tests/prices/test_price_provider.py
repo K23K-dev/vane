@@ -11,16 +11,19 @@ from backend.cache import DiskCache
 from backend.prices.yahoo import YahooPriceProvider
 
 
-def test_yahoo_download_uses_either_max_or_explicit_dates(monkeypatch) -> None:
-    instrument = SimpleNamespace(history=lambda **kwargs: kwargs)
+def test_yahoo_download_uses_either_max_or_explicit_dates(tmp_path, monkeypatch) -> None:
+    provider = YahooPriceProvider(DiskCache(tmp_path))
+    instrument = SimpleNamespace(history=Mock(return_value=pd.DataFrame()))
     monkeypatch.setattr("backend.yahoo_client.Ticker", lambda _: instrument)
 
-    full = YahooPriceProvider._download("EXMP", "max")
+    provider.history("EXMP", "max")
+    full = instrument.history.call_args.kwargs
     assert full["period"] == "max" and "start" not in full and "end" not in full
 
-    bounded = YahooPriceProvider._download("EXMP", "3y")
+    provider.history("EXMP", "3y")
+    bounded = instrument.history.call_args.kwargs
     assert "period" not in bounded
-    assert bounded["start"] == YahooPriceProvider._range_start("3y").isoformat()
+    assert bounded["start"] == provider._range_start("3y").isoformat()
     assert bounded["end"] == (date.today() + timedelta(days=1)).isoformat()
 
 
@@ -45,19 +48,18 @@ def test_yahoo_provider_returns_and_caches_only_sessions_in_range(
         },
         index=pd.to_datetime(dates),
     )
-    monkeypatch.setattr(provider, "_download", lambda *args: frame)
+    # Skip invalid prices without losing valid sessions or trusting feed order.
+    frame.loc[pd.Timestamp(dates[-1] + timedelta(days=1))] = [101, 100, 102, 101, 0]
+    frame.loc[pd.Timestamp(dates[-1] + timedelta(days=2))] = [101, 102, 100, float("nan"), 0]
+    download = Mock(return_value=frame.iloc[::-1])
+    monkeypatch.setattr(provider, "_download", download)
 
     result = provider.history("EXMP", "1y")
 
     assert [bar.date for bar in result.bars] == dates[1:]
 
-    monkeypatch.setattr(
-        provider,
-        "_download",
-        lambda *args: (_ for _ in ()).throw(AssertionError("cache was not used")),
-    )
-    cached = provider.history("EXMP", "1y")
-    assert cached.bars == result.bars
+    assert provider.history("EXMP", "1y") == result
+    download.assert_called_once()
 
 
 @pytest.fixture
@@ -137,7 +139,8 @@ def test_no_rapid_retries_for_empty_or_long_inactive_tickers(tmp_path, monkeypat
     provider = YahooPriceProvider(DiskCache(tmp_path))
     download = Mock(return_value=candle(last) if last else pd.DataFrame())
     monkeypatch.setattr(provider, "_download", download)
-    provider.history("EXMP", "max")
+    result = provider.history("EXMP", "max")
+    assert bool(result.warnings) == (last is None)
     clock.instant += timedelta(minutes=30)
-    provider.history("EXMP", "max")
+    assert provider.history("EXMP", "max") == result
     download.assert_called_once()

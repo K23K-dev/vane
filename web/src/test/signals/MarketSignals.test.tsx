@@ -1,15 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import App from "../../App";
 import ConditionResults from "../../features/signals/ConditionResults";
 import { analyzeConditions, type Rule } from "../../features/signals/conditions";
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  localStorage.clear();
-  window.history.replaceState({}, "", "/");
-});
 
 function install(fail = "", waits: Record<string, Promise<void>> = {}) {
   const history = Array.from({length: 1100}, (_,i) => ({
@@ -59,9 +52,7 @@ it("shares Market data with Signals and keeps filters across tabs and legacy his
   expect(screen.getByRole("button", {name:/Apr 7, 2021.*overlapping/})).toBeVisible();
   fireEvent.click(screen.getByLabelText("Exclude overlapping periods"));
   expect(screen.getByText("2 included")).toBeVisible();
-  fireEvent.click(screen.getByLabelText("Shiller P/E"));
-  await screen.findByRole("table",{name:"SPX forward returns"});
-  expect(loaded().at(-1)).toBe("/api/market/history/cape");
+  expect(screen.queryByLabelText("Shiller P/E")).toBeNull();
   fireEvent.change(screen.getByLabelText("VIX threshold"),{target:{value:"150"}});
   expect(screen.getByText(/No matches/)).toBeVisible();
   fireEvent.click(nav.getByRole("link",{name:"Market"}));
@@ -69,7 +60,7 @@ it("shares Market data with Signals and keeps filters across tabs and legacy his
   expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("Market");
   fireEvent.click(signals);
   expect(await screen.findByLabelText("VIX threshold")).toHaveValue(150);
-  expect(screen.getByLabelText("Shiller P/E")).toBeChecked();
+  expect(screen.getByLabelText("VIX")).toBeChecked();
   expect(screen.getByLabelText("Exclude overlapping periods")).not.toBeChecked();
   fireEvent.change(screen.getByLabelText("SPX drawdown threshold"),{target:{value:"-9"}});
   expect(screen.getByRole("alert")).toHaveTextContent(/decline/);
@@ -82,7 +73,8 @@ it("shares Market data with Signals and keeps filters across tabs and legacy his
   expect(window.history.length).toBe(length);
   expect(window.location.search).toBe("?view=signals");
   expect(nav.getByRole("link",{current:"page"})).toHaveAccessibleName("Signals");
-  expect(loaded()).toHaveLength(5);
+  expect(loaded()).toHaveLength(4);
+  expect(loaded()).not.toContain("/api/market/history/cape");
   expect(request.mock.calls.filter(([url]) => url === "/api/market/summary")).toHaveLength(1);
 });
 
@@ -149,8 +141,7 @@ it("restores custom conditions after trying presets and switching tabs", async (
   }
   fireEvent.click(screen.getByRole("combobox",{name:"SPX drawdown direction"}));
   fireEvent.click(screen.getByRole("option",{name:"Down less than"}));
-  fireEvent.click(screen.getByLabelText("Shiller P/E"));
-  fireEvent.change(screen.getByLabelText("Shiller P/E threshold"),{target:{value:"150"}});
+  fireEvent.change(screen.getByLabelText("VIX threshold"),{target:{value:"160"}});
   await screen.findByText(/No matches/);
   fireEvent.click(screen.getByRole("link",{name:"Market"}));
   const signals = within(await screen.findByRole("region", {name:"SPX dip signals"}));
@@ -158,7 +149,7 @@ it("restores custom conditions after trying presets and switching tabs", async (
   expect(await screen.findByRole("combobox", {name:"Signal preset"})).toHaveTextContent("15% dip + VIX > 30");
   expect(window.location.search).toBe("?view=signals");
   expect(screen.getByRole("combobox",{name:"SPX drawdown direction"})).toHaveTextContent("Down more than");
-  expect(screen.getByLabelText("Shiller P/E")).not.toBeChecked();
+  expect(screen.getByLabelText("VIX threshold")).toHaveValue(30);
   expect(screen.getByRole("region", {name:"SPX historical matches"})).toBeVisible();
   select("5% dip");
   fireEvent.click(screen.getByRole("link",{name:"Market"}));
@@ -166,13 +157,13 @@ it("restores custom conditions after trying presets and switching tabs", async (
   expect(await screen.findByRole("combobox", {name:"Signal preset"})).toHaveTextContent("5% dip");
   select("15% dip + VIX > 30");
   select("Custom filters");
-  expect(screen.getByLabelText("Shiller P/E")).toBeChecked();
-  expect(screen.getByLabelText("Shiller P/E threshold")).toHaveValue(150);
+  expect(screen.getByLabelText("VIX")).toBeChecked();
+  expect(screen.getByLabelText("VIX threshold")).toHaveValue(160);
   expect(screen.getByRole("combobox",{name:"SPX drawdown direction"})).toHaveTextContent("Down less than");
-  expect(request.mock.calls.filter(([url]) => url.includes("/history/"))).toHaveLength(5);
+  expect(request.mock.calls.filter(([url]) => url.includes("/history/"))).toHaveLength(4);
 });
 
-it("expresses drawdowns as positive drops, and shows valuation in context", async () => {
+it("expresses drawdowns as positive drops and shows volatility in context", async () => {
   const fetch = install();
   window.history.replaceState({}, "", "/?view=signals");
   render(<App/>);
@@ -197,20 +188,18 @@ it("expresses drawdowns as positive drops, and shows valuation in context", asyn
   expect(screen.getByRole("table", {name:"SPX forward returns"})).toBeVisible();
   expect(controls.getByText(/99\.7% of days/)).toBeVisible();
   expect(controls.getByLabelText("VIX threshold")).toHaveAccessibleDescription(/Expected S&P 500 volatility/);
-  fireEvent.click(controls.getByLabelText("Shiller P/E"));
-  const valuation = within(await controls.findByLabelText("Shiller P/E historical readings"));
+  const volatility = within(controls.getByLabelText("VIX historical readings"));
   expect(controls.queryByRole("button", {name:/^About /})).toBeNull();
-  expect(controls.getByLabelText("Shiller P/E threshold")).toHaveAccessibleDescription(/The S&P 500 price divided/);
-  expect(valuation.getByText("Cheaper")).toBeVisible();
-  expect(valuation.getByText("Pricier")).toBeVisible();
+  expect(volatility.getByText("Calm")).toBeVisible();
+  expect(volatility.getByText("Turbulent")).toBeVisible();
   fireEvent.change(threshold,{target:{value:""}});
-  expect(valuation.getByText("Median")).toBeVisible();
+  expect(volatility.getByText("Median")).toBeVisible();
   expect(screen.queryByRole("region",{name:"SPX forward returns"})).toBeNull();
   fireEvent.click(controls.getByRole("button",{name:"Reset"}));
   expect(threshold).toHaveValue(10);
   expect(direction).toHaveTextContent("Down more than");
   expect(screen.getByText("1 included")).toBeVisible();
-  expect(fetch.mock.calls.filter(([url]) => url.includes("/history/"))).toHaveLength(4);
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/history/"))).toHaveLength(3);
 });
 
 it("retains the entire previous study when one history fails without mixing snapshots or filters", async () => {

@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
+
+ChartRange = Literal["1y", "3y", "5y", "max"]
 
 
 class SecurityMatch(BaseModel):
@@ -27,6 +31,18 @@ class PriceBar(BaseModel):
     low: float
     close: float
     volume: int = Field(ge=0)
+
+
+@dataclass(frozen=True, slots=True)
+class PriceHistoryResult:
+    bars: tuple[PriceBar, ...]
+    source: str
+    currency: str
+    warnings: tuple[str, ...] = ()
+
+
+class PriceProvider(Protocol):
+    def history(self, ticker: str, chart_range: ChartRange) -> PriceHistoryResult: ...
 
 
 class ChartResponse(BaseModel):

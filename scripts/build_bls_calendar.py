@@ -10,7 +10,6 @@ import httpx
 from backend.cache import atomic_write
 from backend.calendars.backup import load_backup
 from backend.calendars.economic import (
-    EASTERN,
     RELEASE_PAGES,
     CalendarEvent,
     Schedule,
@@ -18,6 +17,7 @@ from backend.calendars.economic import (
     validate_bls_schedule,
 )
 from backend.feed_http import calendar_client
+from backend.market.sessions import EASTERN
 
 log = logging.getLogger(__name__)
 

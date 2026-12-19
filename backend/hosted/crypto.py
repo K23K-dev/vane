@@ -2,19 +2,23 @@
 
 import gzip
 import logging
-import math
 from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache
+from itertools import pairwise
 from time import monotonic
 
 from backend.hosted import snapshots
 from backend.market.api import market_service
-from backend.market.bitcoin import bitcoin
+from backend.market.bitcoin import BTC_START, NO_QUOTE_NOTE, bitcoin
 from backend.market.crypto_sentiment import _MAX_LAG, crypto_sentiment
-from backend.market.indicators import RATINGS, MarketIndicator, MarketSnapshot
+from backend.market.indicators import (
+    RATINGS,
+    MarketIndicator,
+    MarketSnapshot,
+    valid_ohlc,
+)
 
 DAY = timedelta(days=1)
-BTC_START = date(2014, 9, 17)
 log = logging.getLogger(__name__)
 
 
@@ -23,7 +27,7 @@ def _completed(btc: MarketIndicator, day: date) -> MarketIndicator:
     return btc.model_copy(update={
         "history": rows, "as_of": rows[-1].date if rows else None,
         "value": None, "change": None, "change_pct": None,
-        "note": "Bitcoin quote unavailable. Only completed daily prices are shown.",
+        "note": NO_QUOTE_NOTE,
     })
 
 
@@ -37,12 +41,11 @@ def _valid(data: MarketSnapshot, day: date) -> bool:
         return False
     for series in (btc, score):
         if series.as_of != series.history[-1].date or any(
-            a.date >= b.date for a, b in zip(series.history, series.history[1:])
+            a.date >= b.date for a, b in pairwise(series.history)
         ):
             return False
     return (
-        all(p.low is not None and p.high is not None and p.open is not None and math.isfinite(p.high)
-            and 0 < p.low <= p.open <= p.high and p.low <= p.value <= p.high for p in btc.history)
+        all(valid_ohlc(p.open, p.high, p.low, p.value) for p in btc.history)
         and (score.value, score.rating) == (score.history[-1].value, score.history[-1].rating)
         and all(0 <= p.value <= 100 and p.rating in RATINGS for p in score.history)
     )
@@ -85,7 +88,7 @@ def refresh_crypto() -> str:
 
 
 @lru_cache(maxsize=1)
-def _recent(day: date, interval: int) -> MarketSnapshot | None:
+def _recent(day: date, _interval: int) -> MarketSnapshot | None:
     # Bound failed lookups across the preview and history routes. This also
     # respects Alternative.me's age limit if several publications were missed.
     try:

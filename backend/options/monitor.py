@@ -9,9 +9,9 @@ from hashlib import sha256
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from backend.cache import DiskCache
+from backend.market.sessions import EASTERN, regular_close
 from backend.options import opcalc
 from backend.options.chain import (
-    EASTERN,
     YAHOO_SOURCE,
     CallRow,
     CallSnapshot,
@@ -23,11 +23,11 @@ from backend.options.chain import (
     default_expiry,
     in_strike_range,
     normalize_ticker,
-    occ_root,
+    occ_prefix,
+    occ_symbol,
     options_close,
     quote_count,
     quote_number,
-    regular_close,
     sorted_strikes,
 )
 from backend.settings import is_hosted, option_quote_token
@@ -62,31 +62,18 @@ def _timestamp(value: object) -> datetime | None:
     return None
 
 
-def _contract_prefix(ticker: str, expiry: date, side: Side) -> str:
-    return f"{occ_root(ticker)}{expiry:%y%m%d}{'C' if side == 'call' else 'P'}"
-
-
-def _matches_contract(symbol: str, strike: float, prefix: str) -> bool:
-    # Exact OCC root, expiration, side and strike exclude adjusted contracts.
-    if not 0 < strike < 100000:
-        return False
-    scaled = strike * 1000
-    return (math.isclose(scaled, round(scaled), rel_tol=0, abs_tol=1e-6)
-            and symbol == f"{prefix}{round(scaled):08d}")
-
-
 def _rows(
     records: list[dict], spot: float | None, expiry: date, now: datetime, ticker: str = "QQQ", side: Side = "put",
 ) -> list[OptionRow]:
     result = []
-    prefix = _contract_prefix(ticker, expiry, side)
+    prefix = occ_prefix(ticker, expiry, side)
     row_type = CallRow if side == "call" else PutRow
     for raw in records:
         strike = quote_number(raw.get("strike"), positive=True)
         if strike is None or not in_strike_range(strike, spot, side):
             continue
-        symbol = str(raw.get("contractSymbol"))
-        if (not _matches_contract(symbol, strike, prefix)
+        symbol = occ_symbol(prefix, strike)
+        if (symbol is None or raw.get("contractSymbol") != symbol
                 or raw.get("contractSize") != "REGULAR" or raw.get("currency") != "USD"):
             continue
         bid = quote_number(raw.get("bid"), positive=True)
@@ -118,7 +105,8 @@ def _american_put(spot: float, strike: float, years: float, vol: float, rate: fl
     down = math.exp(drift - jump)
     ratio = math.exp(2 * jump)
     discount_half = math.exp(-rate * dt) / 2
-    prices = [spot * down ** steps * ratio ** i for i in range(steps + 1)]
+    lowest = spot * down ** steps
+    prices = [lowest * ratio ** i for i in range(steps + 1)]
     values = [max(0, strike - price) for price in prices]
     for level in range(steps, 0, -1):
         for i in range(level):
@@ -150,14 +138,15 @@ def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: Ticker) -> None:
 
     if not snapshot.expiry or snapshot.dte is None or snapshot.dte > 90:
         return
-    settle = regular_close(snapshot.expiry)
+    settle = regular_close(snapshot.expiry).astimezone(UTC)
     earliest = snapshot.fetched_at - timedelta(days=8)
+    latest = min(settle, snapshot.fetched_at)
     # _rows keeps provider IV only on usable two-sided quotes. The chain and
     # pinned bids use that IV directly, so a trade estimate would go unused.
     candidates = [
         row for row in snapshot.puts
         if row.iv is None and row.last_price is not None and 0 < row.last_price < row.strike
-        and row.last_trade_at and earliest < row.last_trade_at < min(settle, snapshot.fetched_at)
+        and row.last_trade_at and earliest < row.last_trade_at < latest
     ]
     if not candidates:
         return
@@ -189,13 +178,13 @@ def _estimate_trade_ivs(snapshot: PutSnapshot, instrument: Ticker) -> None:
         trade = row.last_trade_at
         trade_day = trade.astimezone(EASTERN).date()
         year_ago = trade_day - timedelta(days=365)
-        rate = next((value / 100 for day, value in reversed(rates)
-                     if trade_day - timedelta(days=7) <= day < trade_day), None)
+        week_ago = trade_day - timedelta(days=7)
+        rate = next((value / 100 for day, value in reversed(rates) if week_ago <= day < trade_day), None)
         if rate is None or history_start > year_ago:
             continue
         # Ex-dividend dates and payments through the trade day only.
         dividend = sum(value for day, value in payments if year_ago < day <= trade_day) / minute_spot
-        days = (settle.astimezone(UTC) - trade).total_seconds() / 86400
+        days = (settle - trade).total_seconds() / 86400
         estimate = _implied_vol(minute_spot, row.strike, days, row.last_price, rate, dividend)
         if estimate is not None:
             row.trade_iv_estimate = estimate
@@ -283,9 +272,8 @@ class OptionMonitor(Generic[SnapshotT]):
     def __init__(self, cache: DiskCache, ticker: str = "QQQ") -> None:
         self.cache = cache
         self.ticker = normalize_ticker(ticker)
-        self.hosted = is_hosted()
         self.side = self.model.side
-        self.quote_namespace = f"{self.ticker.lower()}-{self.side}s" + ("-hosted" if self.hosted else "")
+        self.quote_namespace = f"{self.ticker.lower()}-{self.side}s" + ("-hosted" if is_hosted() else "")
         self._lock = threading.Lock()
         self._pending: dict[str, Future[SnapshotT]] = {}
 
@@ -295,19 +283,23 @@ class OptionMonitor(Generic[SnapshotT]):
         if result.rows and (not result.expiry or (expiry and result.expiry != expiry)):
             raise ValueError(f"Unexpected expiration for {self.ticker} {self.side}s")
         if result.expiry:
-            prefix = _contract_prefix(self.ticker, result.expiry, self.side)
-            if any(not _matches_contract(row.symbol, row.strike, prefix) for row in result.rows):
+            prefix = occ_prefix(self.ticker, result.expiry, self.side)
+            if any(row.symbol != occ_symbol(prefix, row.strike) for row in result.rows):
                 raise ValueError(f"Unexpected contract in {self.ticker} {self.side} snapshot")
         return result
 
     def _cached(self, key: str, age_seconds: int, expiry: date | None = None) -> SnapshotT | None:
-        raw = self.cache.get_json(self.quote_namespace, key, max_age_seconds=age_seconds)
-        # Older caches may contain locally supplied quotes under the same keys.
-        if (not isinstance(raw, dict) or f"{self.side}s" not in raw
-                or raw.get("source") not in (YAHOO_SOURCE, opcalc.SOURCE)):
+        raw = self.cache.get_bytes(self.quote_namespace, key, max_age_seconds=age_seconds)
+        if raw is None:
             return None
         try:
-            return self._validate_snapshot(self.model.model_validate(raw), expiry)
+            snapshot = self.model.model_validate_json(raw)
+            # Require an explicit provider and side so an old cache cannot inherit model defaults.
+            if not {"source", f"{self.side}s"} <= snapshot.model_fields_set:
+                return None
+            if snapshot.source not in (YAHOO_SOURCE, opcalc.SOURCE):
+                return None
+            return self._validate_snapshot(snapshot, expiry)
         except ValueError:
             return None
 
@@ -334,12 +326,12 @@ class OptionMonitor(Generic[SnapshotT]):
         return result
 
     def _save(self, key: str, feed: str, expiry: date | None, result: SnapshotT) -> SnapshotT:
-        encoded = result.model_dump(mode="json")
-        self.cache.put_json(self.quote_namespace, key, encoded)
+        encoded = result.model_dump_json().encode()
+        self.cache.put_bytes(self.quote_namespace, key, encoded)
         if result.has_quotes():
-            self.cache.put_json(self.quote_namespace, f"quoted:{feed}:{expiry or 'default'}", encoded)
+            self.cache.put_bytes(self.quote_namespace, f"quoted:{feed}:{expiry or 'default'}", encoded)
             if expiry is None and result.expiry:
-                self.cache.put_json(self.quote_namespace, f"quoted:{feed}:{result.expiry}", encoded)
+                self.cache.put_bytes(self.quote_namespace, f"quoted:{feed}:{result.expiry}", encoded)
         return result
 
     def _load(self, key: str, feed: str, token: str, expiry: date | None, now: datetime) -> SnapshotT:
@@ -395,7 +387,9 @@ class OptionMonitor(Generic[SnapshotT]):
         session = "pre" if local.time() < time(9, 30) else "regular"
         if local >= options_close(local.date(), self.ticker):
             session = "post"
-        return f"v7:{feed}:{local.date()}:{session}:{expiry or 'default'}"
+        # Rebuild pre-analytics OPC snapshots from the existing shared raw chain.
+        version = "v7" if feed == "yahoo" else "v8"
+        return f"{version}:{feed}:{local.date()}:{session}:{expiry or 'default'}"
 
     def saved_snapshot(self, expiry: date | None = None) -> SnapshotT | None:
         """Read a recent session snapshot without joining or starting a provider request."""
@@ -410,7 +404,6 @@ class OptionMonitor(Generic[SnapshotT]):
             key = self._session_key(now, feed, requested)
             cached = self._cached(key, SAVED_CHAIN_SECONDS, expiry)
             if (not cached or not cached.rows or not cached.expiry or cached.source != source
-                    or cached.fetched_at.tzinfo is None
                     or not 0 <= (now - cached.fetched_at).total_seconds() <= SAVED_CHAIN_SECONDS
                     or self._session_key(cached.fetched_at, feed, requested) != key):
                 continue

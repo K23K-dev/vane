@@ -1,20 +1,11 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 import App from "../../App";
 import { equalWeights, example, yearsBefore } from "../../features/backtest/useBacktest";
 import Backtest from "../../features/backtest/Backtest";
 
 beforeEach(() => {
   vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
-  localStorage.clear();
-});
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  localStorage.clear();
-  window.history.replaceState({}, "", "/");
 });
 
 function install() {

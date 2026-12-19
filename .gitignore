@@ -2,16 +2,14 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
-.ruff_cache/
 .coverage
 htmlcov/
 web/node_modules/
 web/coverage/
 web/.vite/
 web/dist/
-data/cache/*
+data/cache/
 data/*-quotes.csv
-!data/cache/.gitkeep
 *.log
 
 # Local secrets

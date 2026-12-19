@@ -1,5 +1,5 @@
-import { useEffect, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves } from "lucide-react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -57,6 +57,7 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
 
 const bitcoinUrl = "/?asset=btc";
 const compactKey = "disclosed.compact-nav";
+const mobileQuery = "(max-width: 980px)";
 
 function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cryptoOpen?: boolean; replace?: string } {
   const params = new URLSearchParams(window.location.search);
@@ -109,8 +110,11 @@ export default function App() {
 }
 
 function Dashboard() {
-  const [{ view, side = "put", symbol, cryptoOpen = false }, setPage] = useState(readLocation);
+  const [page, setPage] = useState(readLocation);
+  const { view, side = "put", symbol, cryptoOpen = false } = page;
   const [compact, setCompact] = useState(() => readLocal(compactKey) === "true");
+  const [mobile, setMobile] = useState(() => window.matchMedia?.(mobileQuery).matches ?? false);
+  const drawer = useRef<HTMLDialogElement>(null);
   const market = useMarket((view === "market" && !cryptoOpen) || view === "cycles" || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
     if (market.saved || !market.data) return null;
@@ -120,17 +124,29 @@ function Dashboard() {
   }
 
   useEffect(() => {
-    function syncFromLocation() {
-      const { replace, ...page } = readLocation();
-      if (replace) window.history.replaceState(window.history.state, "", replace);
-      setPage(page);
+    const media = window.matchMedia?.(mobileQuery);
+    function resize(event: MediaQueryListEvent) {
+      setMobile(event.matches);
     }
-    syncFromLocation();
+    media?.addEventListener("change", resize);
+    return () => media?.removeEventListener("change", resize);
+  }, []);
+
+  useEffect(() => {
+    if (page.replace) window.history.replaceState(window.history.state, "", page.replace);
+  }, [page]);
+
+  useEffect(() => {
+    function syncFromLocation() {
+      if (drawer.current?.open) drawer.current.close();
+      setPage(readLocation());
+    }
     window.addEventListener("popstate", syncFromLocation);
     return () => window.removeEventListener("popstate", syncFromLocation);
   }, []);
 
   function openView(nextView: AppView, nextSide?: OptionSide, symbol?: string) {
+    drawer.current?.close();
     if (view === nextView && !cryptoOpen && (!nextSide || side === nextSide)) return;
     window.history.pushState({}, "", viewUrl(nextView, nextSide, symbol));
     setPage({ view: nextView, side: nextSide, symbol });
@@ -142,29 +158,46 @@ function Dashboard() {
     setPage({ view, side, symbol: ticker });
   }
 
+  const brand = <>
+    <img src="/favicon.svg?vane-3" alt="" width="28" height="28"/>
+    <strong>Vane</strong>
+  </>;
+  const home = <a className="wordmark" href="/" aria-label="Vane — open Market overview"
+    onClick={event => handleClientNavigation(event, () => openView("market"))}>{brand}</a>;
+  const navigation = <nav className="global-nav" aria-label="Primary navigation">
+    {views.map(({ id, label, icon: Icon }) => (
+      <a key={id} href={viewUrl(id)} aria-current={view === id ? "page" : undefined}
+        onPointerEnter={() => warmView(id)} onFocus={() => warmView(id)}
+        onClick={event => handleClientNavigation(event, () => openView(id))} aria-label={label} title={label}>
+        <Icon aria-hidden="true"/><span>{label}</span>
+      </a>
+    ))}
+  </nav>;
+
   return (
     <div className={"app-shell" + (compact ? " compact-nav" : "")}>
       <header className="site-header">
-        <div className="site-bar">
-          <a
-            className="wordmark"
-            href="/"
-            aria-label="Vane — open Market overview"
-            onClick={(event) => handleClientNavigation(event, () => openView("market"))}
-          >
-            <img src="/favicon.svg?vane-3" alt="" width="28" height="28"/>
-            <strong>Vane</strong>
-          </a>
-
-          <nav className="global-nav" aria-label="Primary navigation">
-            {views.map(({ id, label, icon: Icon }) => (
-              <a key={id} href={viewUrl(id)} aria-current={view === id ? "page" : undefined}
-                onPointerEnter={() => warmView(id)} onFocus={() => warmView(id)}
-                onClick={event => handleClientNavigation(event, () => openView(id))} aria-label={label} title={label}>
-                <Icon aria-hidden="true"/><span>{label}</span>
-              </a>
-            ))}
-          </nav>
+        {mobile ? <>
+          <button type="button" className="nav-toggle" aria-label="Open navigation" aria-haspopup="dialog"
+            aria-controls="nav-drawer" onClick={() => drawer.current?.showModal()}>
+            <Menu aria-hidden="true"/>
+          </button>
+          {home}
+          <dialog ref={drawer} id="nav-drawer" className="nav-drawer" aria-label="Navigation"
+            onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+            <div className="site-bar">
+              <div className="drawer-heading">
+                <span className="wordmark">{brand}</span>
+                <button type="button" className="nav-toggle" aria-label="Close navigation" onClick={() => drawer.current?.close()}>
+                  <X aria-hidden="true"/>
+                </button>
+              </div>
+              {navigation}
+            </div>
+          </dialog>
+        </> : <div className="site-bar">
+          {home}
+          {navigation}
           <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
             title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
               setCompact(!compact);
@@ -173,7 +206,7 @@ function Dashboard() {
             {compact ? <PanelLeftOpen aria-hidden="true"/> : <PanelLeftClose aria-hidden="true"/>}
             <span>{compact ? "Expand" : "Collapse"}</span>
           </button>
-        </div>
+        </div>}
       </header>
 
       <ViewBoundary key={view} label={views.find(item => item.id === view)!.label}>

@@ -1,12 +1,17 @@
-export function priceTicks(min: number, max: number) {
-  if (min > max) return [];
-  if (min === max) return [min];
+import { shortDate, shortMonth } from "../lib/format";
+
+export function priceScale(min: number, max: number) {
+  if (min >= max) return { step: 0, ticks: min === max ? [min] : [] };
   const target = Math.max(.01, (max - min) / 5);
   const magnitude = 10 ** Math.floor(Math.log10(target));
   const step = [1, 2, 2.5, 5, 10].map(n => n * magnitude).find(n => n >= target) ?? target;
   const first = Math.ceil(min / step);
   const last = Math.floor(max / step);
-  return Array.from({length: last - first + 1}, (_, i) => (first + i) * step);
+  return { step, ticks: Array.from({length: last - first + 1}, (_, i) => (first + i) * step) };
+}
+
+export function priceTicks(min: number, max: number) {
+  return priceScale(min, max).ticks;
 }
 
 export function logPriceTicks(min: number, max: number) {
@@ -34,11 +39,7 @@ export function dateTicks(x0: number, end: number) {
       label: String(first + Math.round(i * span / count)), left: 100 * i / count,
     }));
   }
-  const short = dx < 6 * 31 * dayMs;
-  const format = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: short ? "numeric" : undefined, year: short ? undefined : "numeric", timeZone: "UTC",
-  });
+  const format = dx < 6 * 31 * dayMs ? shortDate : shortMonth;
   const count = Math.max(1, Math.min(6, Math.floor(dx / dayMs)));
   return Array.from({length: count + 1}, (_, i) => ({ label: format.format(x0 + i * dx / count), left: 100 * i / count }));
 }

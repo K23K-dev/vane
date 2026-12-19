@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft } from "lucide-react";
 import { hasSessionGap } from "../../charts/equitySessions";
+import { revealChart } from "../../charts/interaction";
 import Dropdown from "../../components/Dropdown";
 import { LoadingChart } from "../../components/Loading";
 import { TickerSearch } from "../../components/TickerInput";
@@ -60,16 +61,27 @@ async function loadChart(ticker: string, signal: AbortSignal) {
   return { ...data, prices };
 }
 
-function PatternList({bars, patterns, selected, onSelect, filter, onFilter}: {
-  bars: Bar[]; patterns: Pattern[]; selected?: Pattern; onSelect: (pattern?: Pattern) => void;
+function patternGroups(patterns: Pattern[], filter: Filter) {
+  const counts = new Map<Pattern["kind"], number>();
+  const forming: Pattern[] = [], past: Pattern[] = [];
+  for (const pattern of patterns) {
+    const {kind} = pattern;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+    if (filter !== "All patterns" && kind !== filter) continue;
+    if (developing(pattern)) forming.push(pattern);
+    else past.push(pattern);
+  }
+  const options = kinds.map(value => ({
+    value, label: value, detail: value === "All patterns" ? undefined : String(counts.get(value) ?? 0),
+  }));
+  return {options, forming, past};
+}
+
+function PatternList({bars, groups, selected, onSelect, filter, onFilter}: {
+  bars: Bar[]; groups: ReturnType<typeof patternGroups>; selected?: Pattern; onSelect: (pattern?: Pattern) => void;
   filter: Filter; onFilter: (kind: Filter) => void;
 }) {
-  const options = kinds.map(value => ({
-    value, label: value, detail: value === "All patterns" ? undefined : String(patterns.filter(p => p.kind === value).length),
-  }));
-  const matches = patterns.filter(p => filter === "All patterns" || p.kind === filter);
-  const forming = matches.filter(developing);
-  const past = matches.filter(p => !developing(p));
+  const {options, forming, past} = groups;
   const move = !forming.length && flagPole(bars);
   const showMove = move && (filter === "All patterns" || filter === (move.direction > 0 ? "Bull flag" : "Bear flag"));
   function row(p: Pattern) {
@@ -105,16 +117,14 @@ function Study({chart}: {chart: DailyChart}) {
   const [period, setPeriod] = useState<keyof typeof periods>("6M");
   const [filter, setFilter] = useState<Filter>("All patterns");
   const patterns = useMemo(() => scanPatterns(prices), [prices]);
-  const matching = patterns.filter(p => filter === "All patterns" || p.kind === filter);
-  const latest = matching.find(p => p.status === "Forming") ?? matching.find(developing);
+  const groups = useMemo(() => patternGroups(patterns, filter), [patterns, filter]);
+  const latest = groups.forming.find(p => p.status === "Forming") ?? groups.forming[0];
   const [focus, setFocus] = useState<Pattern | "trendlines">();
   const selected = focus === "trendlines" ? undefined : focus ?? latest;
-  const panel = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
   function select(pattern?: Pattern) {
     setFocus(pattern ?? (selected && developing(selected) ? "trendlines" : undefined));
-    if (panel.current && panel.current.getBoundingClientRect().top < 0) {
-      panel.current.scrollIntoView?.({block: "start"});
-    }
+    revealChart(panel.current);
   }
   return <div className="panel ta-study">
     <section className="ta-chart" aria-label="Price analysis" ref={panel}>
@@ -134,7 +144,7 @@ function Study({chart}: {chart: DailyChart}) {
       <TechnicalChart bars={prices} ticker={ticker} pattern={selected} sessions={periods[period]}
         key={selected ? selected.kind + selected.start + "-" + selected.end : period}/>
     </section>
-    <PatternList bars={prices} selected={selected} patterns={patterns} onSelect={select}
+    <PatternList bars={prices} selected={selected} groups={groups} onSelect={select}
       filter={filter} onFilter={kind => { setFilter(kind); setFocus(undefined); }}/>
   </div>;
 }

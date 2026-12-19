@@ -16,10 +16,11 @@ from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
 from backend.feed_http import calendar_client
+from backend.market.sessions import EASTERN
 from backend.settings import PAGES_URL, Settings, is_serverless
 
-EASTERN = ZoneInfo("America/New_York")
 CALENDAR_HORIZON = timedelta(days=183)
+RELEASE_TIME = r"(?:[01]\d|2[0-3]):[0-5]\d"
 BLS = "https://www.bls.gov/schedule/news_release/bls.ics"
 BLS_MIRROR = f"{PAGES_URL}/bls-calendar.json"
 CLAIMS_MIRROR = f"{PAGES_URL}/fred-claims.json"
@@ -87,7 +88,7 @@ def validate_bls_schedule(schedule: Schedule, now: datetime) -> Schedule:
     dates: dict[str, set[date]] = {title: set() for title in RELEASE_PAGES}
     for row in schedule.events:
         if (row.title not in RELEASE_PAGES or row.source_url != RELEASE_PAGES[row.title]
-                or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", row.time_et or "")
+                or not re.fullmatch(RELEASE_TIME, row.time_et or "")
                 or row.date in dates[row.title] or not start <= row.date <= start + timedelta(days=730)):
             raise ValueError("Invalid BLS release")
         dates[row.title].add(row.date)
@@ -120,17 +121,10 @@ def _ical_events(text: str) -> Iterator[tuple[str, date, str | None]]:
         title = fields.get("SUMMARY")
         if not title or fields.get("STATUS") == "CANCELLED":
             continue
-        start = next(
-            (
-                (key, value)
-                for key, value in fields.items()
-                if key.split(";")[0] == "DTSTART"
-            ),
-            None,
-        )
-        if not start:
+        key = next((k for k in fields if k.partition(";")[0] == "DTSTART"), None)
+        if key is None:
             continue
-        key, value = start
+        value = fields[key]
         try:
             if re.fullmatch(r"\d{8}", value):
                 day = date.fromisoformat(value)
@@ -214,7 +208,7 @@ def _retail_schedule(html: str) -> list[CalendarEvent]:
         return []
     rows = table.select("tr")
     header = rows[0].get_text(" ", strip=True) if rows else ""
-    match = re.fullmatch(r"Data Month Release Date at (\d{1,2}:\d{2} [ap]m)", header, re.I)
+    match = re.fullmatch(r"Data Month Release Date at (\d{1,2}:\d{2} [ap]m)", header, re.IGNORECASE)
     if not match:
         return []
     clock = datetime.strptime(match[1], "%I:%M %p").strftime("%H:%M")
@@ -285,7 +279,7 @@ def _verify_claims(schedule: Schedule, now: datetime) -> Schedule:
     for row in schedule.events:
         if (row.title != CLAIMS or row.source_url != source or row.date in seen
                 or not start <= row.date <= end
-                or (row.time_et is not None and not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", row.time_et))):
+                or (row.time_et is not None and not re.fullmatch(RELEASE_TIME, row.time_et))):
             raise ValueError("Invalid weekly claims event")
         seen.add(row.date)
     local = now.astimezone(EASTERN)
@@ -339,9 +333,9 @@ def _ny_fed_month(html: str, month: date, url: str) -> list[CalendarEvent]:
             for sibling in link.next_siblings:
                 if sibling.name == "br" or not str(sibling).strip():
                     continue
-                match = re.fullmatch(r"\(([01]\d|2[0-3]):([0-5]\d)\)", str(sibling).strip())
+                match = re.fullmatch(rf"\(({RELEASE_TIME})\)", str(sibling).strip())
                 if match:
-                    clock = f"{match[1]}:{match[2]}"
+                    clock = match[1]
                 break
         events.append(CalendarEvent(title=title, date=day, time_et=clock, source_url=url))
     return events

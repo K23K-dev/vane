@@ -1,14 +1,9 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import PriceImport from "../../features/backtest/components/PriceImport";
 
 const csv = "Date,Adj Close\n2024-02-28,102.25\n2024-02-29,103";
 const file = (name: string, content = csv) => new File([content], name, {type: "text/csv"});
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
 
 function setup() {
   const onImport = vi.fn();

@@ -1,13 +1,6 @@
-import {cleanup, fireEvent, render, screen, within} from "@testing-library/react";
-import {afterEach, expect, it, vi} from "vitest";
+import {fireEvent, render, screen, within} from "@testing-library/react";
+import {expect, it, vi} from "vitest";
 import App from "../../App";
-
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
-  window.history.replaceState({}, "", "/");
-});
 
 const edit = (name: string, value: string) =>
   fireEvent.change(screen.getByRole("spinbutton", {name}), {target: {value}});
@@ -40,6 +33,18 @@ it("projects without a data request and recomputes goal dates in today's dollars
   edit("Target in today’s dollars", "1000");
   expect(goal.getAllByText("Today")).toHaveLength(3);
   expect(request).not.toHaveBeenCalled();
+});
+
+it("caps the slider and typed time horizon at 50 years", async () => {
+  window.history.replaceState({}, "", "/?view=projection");
+  render(<App/>);
+  const slider = await screen.findByRole("slider", {name: "Projection years"});
+  expect(slider).toHaveAttribute("max", "50");
+  fireEvent.change(slider, {target: {value: "50"}});
+  expect(screen.getByLabelText("Time horizon")).toHaveValue(50);
+  edit("Time horizon", "51");
+  expect(screen.getByText("Enter 1 to 50 whole years.")).toBeVisible();
+  expect(screen.getByRole("slider", {name: "Projected balances"})).toHaveAttribute("aria-valuemax", "600");
 });
 
 it("keeps the last valid chart while editing, then resets to the example", async () => {

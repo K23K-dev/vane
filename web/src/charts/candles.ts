@@ -1,6 +1,7 @@
 import type { Observation } from "../lib/market";
 
-type Prices = Observation & { open: number; high: number; low: number };
+export const intradayIntervalMs = 5 * 60_000;
+export type Prices = Observation & { open: number; high: number; low: number };
 export type Candle = Prices & { startDate: string; slot: number };
 type Grouping = { interval: string; slots: number; slot: (date: Date, index: number) => number };
 

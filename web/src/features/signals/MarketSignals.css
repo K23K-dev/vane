@@ -117,12 +117,16 @@
 }
 @container market (max-width: 600px) {
   .hc-filters { display: block; }
+  .hc-head .hc-toggle:has(span) {
+    display: grid; grid-template-columns: auto 1fr auto; row-gap: 4px; padding-block: 10px;
+  }
+  .hc-toggle span { grid-column: 2 / -1; grid-row: 2; margin: 0; white-space: normal; }
+  .hc-filters .dropdown-trigger, .hc-controls input { min-height: 42px; }
+  .hc-controls input { font-size: 16px; }
   .hc-rule { padding-block: 14px; }
   .hc-range, .hc-controls { margin-top: 7px; }
   .hc-results .hc-head h2 { font-size: 16px; }
-  .hc-summary table { table-layout: fixed; }
-  .hc-summary thead th:first-child { width: 27%; }
-  .hc-results .hc-summary :is(th,td) { font-size: clamp(10px,3cqw,12px); padding: 11px 2px; }
+  .hc-results .hc-summary :is(th,td) { font-size: clamp(11px,3.45cqw,13px); padding: 11px 3px; white-space: nowrap; }
   .hc-results .hc-summary th:first-child { padding-left: 9px; white-space: normal; }
   .hc-results .hc-summary tr > :last-child { padding-right: 7px; }
 }
@@ -133,12 +137,10 @@
 @container market (max-width: 340px) {
   .hc-filters .hc-head .dropdown-trigger { font-size: 12px; gap: 5px; padding-inline: 8px; }
   .hc-filters .hc-head .add-size { font-size: 11px; }
-  .hc-head .hc-toggle { gap: 5px; font-size: 12px; }
-  .hc-toggle span { font-size: 11px; }
+  .hc-head .hc-toggle { gap: 6px; }
   .hc-controls { gap: 6px; }
   .hc-rule { padding-inline: 10px; }
   .hc-summary { overflow-x: auto; }
-  .hc-summary table { min-width: 279px; }
-  .hc-results .hc-summary :is(th,td) { padding-inline: 1px; letter-spacing: -.02em; }
-  .hc-results .hc-summary tr > :last-child { padding-right: 4px; }
+  .hc-results .hc-summary :is(th,td) { font-size: clamp(10px,3.8cqw,11.5px); padding-inline: 2px; letter-spacing: -.015em; }
+  .hc-results .hc-summary tr > :last-child { padding-right: 6px; }
 }

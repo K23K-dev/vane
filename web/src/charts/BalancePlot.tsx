@@ -1,6 +1,7 @@
 import { useId, useMemo, type KeyboardEvent, type PointerEvent } from "react";
-import { formatDate, money } from "../lib/format";
-import { nearest } from "./axes";
+import { formatDate, money, shortDate, shortMonth, yearOnly } from "../lib/format";
+import { nearest, priceScale } from "./axes";
+import { moveCursor, pointerFraction } from "./interaction";
 import "./BalancePlot.css";
 
 export type BalanceLine = { name: string; color: string; values: number[]; dashed?: boolean };
@@ -15,14 +16,12 @@ type Props = {
   band?: [number, number];
 };
 
-const month = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", year: "numeric" });
-
 function monthTicks(dates: string[]) {
   const last = dates.length - 1;
   const intervals = last % 48 === 0 || last < 48 ? 4 : 5;
   return Array.from({ length: intervals + 1 }, (_, i) => {
     const index = Math.round(i * last / intervals);
-    const text = last < 48 ? month.format(Date.parse(dates[index])) : dates[index].slice(0, 4);
+    const text = last < 48 ? shortMonth.format(Date.parse(dates[index])) : dates[index].slice(0, 4);
     return {text: i ? text : "Now", left: 100 * index / last};
   });
 }
@@ -30,9 +29,7 @@ function monthTicks(dates: string[]) {
 function dateTicks(start: number, end: number) {
   const days = (end - start) / 86_400_000;
   const intervals = days < 4 ? 1 : 4;
-  const detail: Intl.DateTimeFormatOptions = days < 180 ? { month: "short", day: "numeric" }
-    : days < 4 * 366 ? { month: "short", year: "numeric" } : { year: "numeric" };
-  const formatter = new Intl.DateTimeFormat("en-US", { ...detail, timeZone: "UTC" });
+  const formatter = days < 180 ? shortDate : days < 4 * 366 ? shortMonth : yearOnly;
   return Array.from({ length: intervals + 1 }, (_, i) => ({
     text: formatter.format(start + (end - start) * i / intervals), left: 100 * i / intervals,
   }));
@@ -41,13 +38,8 @@ function dateTicks(start: number, end: number) {
 function scale(low: number, high: number) {
   const span = high - low;
   const y = (value: number) => span ? 4 + 92 * (high - value) / span : 50;
-  const target = Math.max(.01, span / 5);
-  const unit = 10 ** Math.floor(Math.log10(target));
-  const step = unit * ([1, 2, 2.5, 5, 10].find(n => n * unit >= target) ?? 10);
-  const first = Math.ceil(low / step);
-  const count = Math.floor(high / step) - first + 1;
-  const ticks = count >= 2 ? Array.from({length: count}, (_, i) => (first + i) * step)
-    : span >= .01 ? [low, high] : [high];
+  const {step, ticks: levels} = priceScale(low, high);
+  const ticks = levels.length >= 2 ? levels : span >= .01 ? [low, high] : [high];
 
   const formatter = new Intl.NumberFormat("en-US", {
     notation: step >= 100 && high / step <= 100 ? "compact" : "standard", maximumFractionDigits: 2,
@@ -88,27 +80,17 @@ export default function BalancePlot({dates, lines, label, selection, onSelect, m
   const { x, y, paths, ticks, fill, order, labels } = plot;
   const last = dates.length - 1;
   const index = Math.min(selection ?? last, last);
-  const date = monthly ? month.format(Date.parse(dates[index])) : formatDate(dates[index]);
+  const date = monthly ? shortMonth.format(Date.parse(dates[index])) : formatDate(dates[index]);
   const page = monthly ? 12 : 21;
 
   function point(event: PointerEvent<HTMLDivElement>) {
-    const { left, width } = event.currentTarget.getBoundingClientRect();
-    if (width) onSelect(nearest(x, 100 * (event.clientX - left) / width));
+    const fraction = pointerFraction(event);
+    if (fraction != null) onSelect(nearest(x, 100 * fraction));
   }
 
   function move(event: KeyboardEvent<HTMLDivElement>) {
-    let next: number;
-    switch (event.key) {
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      case "ArrowLeft": case "ArrowDown": next = index - 1; break;
-      case "ArrowRight": case "ArrowUp": next = index + 1; break;
-      case "PageDown": next = index - page; break;
-      case "PageUp": next = index + page; break;
-      default: return;
-    }
-    event.preventDefault();
-    onSelect(Math.max(0, Math.min(last, next)));
+    const next = moveCursor(event, index, { max: last, page });
+    if (next != null) onSelect(next);
   }
 
   return <div className="pc-grid" data-monthly={monthly || undefined}>

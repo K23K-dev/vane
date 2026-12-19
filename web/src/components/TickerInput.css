@@ -1,4 +1,4 @@
-.ticker-search { display: grid; min-width: 0; gap: 5px; }
+.ticker-search { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 5px; }
 .ticker-search-field {
   position: relative; width: clamp(194px, 20cqi, 245px); color: var(--muted);
 }

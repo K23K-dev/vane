@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import FractalStudy from "../../features/cycles/FractalStudy";
@@ -22,11 +22,7 @@ function sessions(through: string, count: number, scale = 1) {
   return points.reverse();
 }
 
-afterEach(() => {
-  cleanup();
-  fedFunds.clear();
-  window.history.replaceState({}, "", "/");
-});
+afterEach(() => fedFunds.clear());
 
 it("cuts off complete patterns relative to the latest session, including the baseline close", () => {
   const history = ["1994-02-25", "1994-02-28", "1994-03-01", "2024-02-28", "2024-02-29"]
@@ -153,6 +149,8 @@ it("expands the historical continuation with the lookback on the same daily scal
   await user.click(screen.getByRole("button", {name: "Overlay lines"}));
   const plot = screen.getByRole("slider");
   expect(plot).toHaveAttribute("aria-valuemax", "378");
+  const [, historical, extension] = plot.querySelectorAll("path.market-chart-line");
+  expect(extension.getAttribute("d")!.split("L")[0].slice(1)).toBe(historical.getAttribute("d")!.split("L").at(-1));
   fireEvent.keyDown(plot, {key: "End"});
   expect(plot).toHaveAttribute("aria-valuetext", expect.stringContaining("Jun 14, 2019"));
 });

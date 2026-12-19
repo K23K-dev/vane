@@ -10,10 +10,6 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 }
 
 $taskName = 'Vane Daily Refresh'
-# Reuse the original task on upgrades so the same jobs aren't scheduled twice.
-if (Get-ScheduledTask -TaskPath '\' -TaskName 'Disclosed Daily Refresh' -ErrorAction SilentlyContinue) {
-    $taskName = 'Disclosed Daily Refresh'
-}
 $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
 $action = New-ScheduledTaskAction -Execute $python -Argument '-m backend.daily_refresh --if-due' -WorkingDirectory $project
 # An offset-free start boundary follows the Windows timezone through daylight saving time.

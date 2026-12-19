@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 from backend import settings
 from backend.calendars.earnings import EarningsCalendar
 from backend.calendars.economic import EconomicCalendar
-from backend.hosted import api as vercel_api, snapshots
+from backend.hosted import api as vercel_api
+from backend.hosted import snapshots
 
 
 @pytest.fixture

@@ -178,7 +178,8 @@
   .earnings-shortcuts { display: none; }
   .earnings-calendar { padding-block: 13px; }
   .earnings-toolbar { margin-bottom: 8px; }
-  .earnings-date { height: 38px; }
+  .earnings-controls button { width: 36px; height: 36px; }
+  .earnings-date { height: 40px; }
   .earnings-number { height: 36px; }
   .earnings-search input { font-size: 16px; }
   .earnings-search input::placeholder { font-size: 13px; }
@@ -197,23 +198,20 @@
   .earnings-number { width: 30px; }
   .earnings-filters button { gap: 4px; font-size: 12px; }
 }
-@container agenda (max-width: 610px) {
+@container agenda (max-width: 815px) {
+  .earnings-company > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+}
+@container agenda (max-width: 680px) {
   .earnings-day a {
-    grid-template-columns: minmax(0, 1fr) 78px 64px 80px 104px;
-    gap: 10px; padding-block: 14px;
+    grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 6px; padding-block: 14px;
   }
   .earnings-link-icon { display: none; }
-  .earnings-company { column-gap: 9px; }
   .earnings-day .economic-release { gap: 9px; }
-  .earnings-session, .earnings-stat { font-size: 12.5px; }
-  .earnings-stat small { font-size: 11.5px; }
-}
-@container agenda (max-width: 535px) {
-  .earnings-day a { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 6px; }
-  .earnings-company { grid-column: span 2; }
+  .earnings-company { grid-column: span 2; column-gap: 9px; }
   .earnings-timing { grid-area: 1 / 3; justify-items: end; gap: 4px; }
+  .earnings-session { font-size: 12.5px; }
   .earnings-stat { gap: 3px; font-size: 13px; }
-  .earnings-stat small { white-space: normal; }
+  .earnings-stat small { font-size: 11.5px; white-space: normal; }
   .earnings-day header { padding-block: 13px; }
   .earnings-day h2 { font-size: 15px; }
   .earnings-day time { column-gap: 10px; }

@@ -14,9 +14,9 @@ from pydantic import AwareDatetime, BaseModel, FiniteFloat, model_validator
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
+from backend.market.fred_daily import FRED_CSV
 from backend.settings import PAGES_URL, is_serverless
 
-_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 MACRO_FILE = "fred-macro.json"
 _COLUMNS = {
     "CPIAUCNS": "cpi", "CPILFENS": "core", "UNRATE": "unemployment", "PAYEMS": "payrolls",
@@ -107,7 +107,7 @@ def published_macro(client: httpx.Client, now: datetime) -> MacroSnapshot:
 
 
 def download_macro(client: httpx.Client, now: datetime) -> MacroSnapshot:
-    response = client.get(_URL, params={"id": ",".join(_COLUMNS)}, timeout=12).raise_for_status()
+    response = client.get(FRED_CSV, params={"id": ",".join(_COLUMNS)}, timeout=12).raise_for_status()
     return MacroSnapshot(as_of=now, series=_parse_archive(response.content, now.date()))
 
 

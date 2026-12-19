@@ -4,7 +4,6 @@ export type Bar = {
   high: number;
   low: number;
   close: number;
-  volume: number;
 };
 
 export type DailyChart = {
@@ -20,7 +19,6 @@ export type Segment = { start: number; end: number; from: number; to: number };
 
 export type Trend = Segment & {
   side: "Support" | "Resistance";
-  touches: number;
   anchors: number[];
 };
 

@@ -125,14 +125,20 @@
 }
 @container macro-panel (max-width: 408px) {
   .macro-panel .dropdown, .macro-panel .market-range { flex-basis: 100%; }
+  .macro-panel .market-range button { min-height: 36px; }
   .macro-reading { margin: 12px 0; }
   .macro-reading span, .macro-panel .market-context dt { font-size: 11px; }
   .macro-guides > span i { display: none; }
   .macro-guides { margin-bottom: 10px; }
-  .macro-panel .market-context dd { font-size: 13px; }
+  .macro-panel .market-context > div { display: flex; flex-direction: column; gap: 5px; }
+  .macro-panel .market-context dd { margin-top: auto; font-size: 13px; }
   .macro-panel .market-context { gap: 6px; }
   .macro-times, .macro-panel .market-y-labels { font-size: 10px; }
   .macro-plot { grid-template-columns: minmax(0,1fr) 44px; }
   .macro-range { gap: 7px; font-size: 11px; }
-  .macro-range > div { flex: 1; }
+  .macro-range > div { flex: 1; margin-inline: 4px; }
+}
+@container macro-panel (max-width: 330px) {
+  .macro-guides:has(.macro-peer) > span { flex-basis: 100%; }
+  .macro-guides button { min-height: 36px; }
 }

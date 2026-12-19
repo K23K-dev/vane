@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import re
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -12,8 +12,14 @@ from fastapi.responses import JSONResponse
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.fred_daily import daily_history
-from backend.market.indicators import EASTERN, _latest_close_check, _read_csv, _yahoo_closes
+from backend.market.fred_daily import FRED_CSV, daily_history
+from backend.market.indicators import (
+    History,
+    PriceHistory,
+    read_history_csv,
+    yahoo_closes,
+)
+from backend.market.sessions import EASTERN, latest_close_check
 from backend.settings import is_serverless
 
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,3})?")
@@ -21,6 +27,10 @@ _US_EXCHANGES = {"NYQ", "ASE", "PCX", "NMS", "NGM", "NCM", "BTS", "BATS"}
 _NAMESPACE = "backtest-adjusted-v1"
 _RATES = "backtest-rates-v1"
 _YIELD_SERIES = "DGS3MO"
+
+
+def _weekday_values(rows: History | PriceHistory) -> list[dict]:
+    return [{"date": row[0].isoformat(), "value": row[1]} for row in rows if row[0].weekday() < 5]
 
 
 def _download(symbol: str, now: datetime) -> dict:
@@ -51,11 +61,7 @@ def _prices(symbol: str, chart: dict, now: datetime) -> list[dict]:
         raise HTTPException(422, f"{symbol} is unsupported. Use a US-listed stock or ETF priced in USD.")
 
     # Ticker.history can substitute raw closes when the adjustment stream is absent.
-    # Feed only the explicit adjusted series through the market's session cutoff.
-    adjusted = result["indicators"]["adjclose"][0]["adjclose"]
-    series = {"meta": meta, "timestamp": result["timestamp"], "indicators": {"quote": [{"close": adjusted}]}}
-    closes = _yahoo_closes({"chart": {"result": [series]}}, now)
-    prices = [{"date": day.isoformat(), "value": value} for day, value in closes if day.weekday() < 5]
+    prices = _weekday_values(yahoo_closes(result, now, adjusted=True))
     if len(prices) < 2:
         raise HTTPException(404, f"{symbol} needs at least two completed trading days of adjusted prices.")
     return prices
@@ -65,7 +71,7 @@ def backtest_history(ticker: str, cache: DiskCache, now: datetime) -> dict:
     symbol = ticker.strip().upper().replace(".", "-")
     if not _SYMBOL.fullmatch(symbol):
         raise HTTPException(400, "Enter a valid stock or ETF ticker, such as BRK.B or VOO.")
-    window = _latest_close_check(now).isoformat()
+    window = latest_close_check(now).isoformat()
     saved = cache.get_json(_NAMESPACE, symbol, max_age_seconds=86400)
     if isinstance(saved, dict) and saved.get("window") == window and isinstance(saved.get("prices"), list):
         return {"symbol": symbol, "prices": saved["prices"]}
@@ -82,6 +88,10 @@ def backtest_history(ticker: str, cache: DiskCache, now: datetime) -> dict:
     return {"symbol": symbol, "prices": prices}
 
 
+def parse_treasury_csv(text: str, today: date) -> list[dict]:
+    return _weekday_values(read_history_csv(text, "observation_date", _YIELD_SERIES, today))
+
+
 def treasury_rates(cache: DiskCache, now: datetime) -> list[dict]:
     """Return the observed annual yields in percent. The simulation aligns them to its own dates."""
     saved = cache.get_json(_RATES, _YIELD_SERIES, max_age_seconds=6 * 3600)
@@ -90,14 +100,10 @@ def treasury_rates(cache: DiskCache, now: datetime) -> list[dict]:
     try:
         client = market_client.get()
         if is_serverless():
-            rows = daily_history(client, _YIELD_SERIES, now.date())
+            rates = _weekday_values(daily_history(client, _YIELD_SERIES, now.date()))
         else:
-            response = client.get(
-                "https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": _YIELD_SERIES}, timeout=5,
-            )
-            response.raise_for_status()
-            rows = _read_csv(response.text, "observation_date", _YIELD_SERIES, now.date())
-        rates = [{"date": day.isoformat(), "value": value} for day, value in rows if day.weekday() < 5]
+            response = client.get(FRED_CSV, params={"id": _YIELD_SERIES}, timeout=5)
+            rates = parse_treasury_csv(response.raise_for_status().text, now.date())
         if not rates:
             raise ValueError("Empty yield history")
     except (httpx.HTTPError, csv.Error, ValueError) as exc:

@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { moveCursor, pointerFraction } from "../../charts/interaction";
 import { money, signed } from "../../lib/format";
 
 type PayoffProps = {
@@ -56,22 +57,12 @@ export default function Payoff({ ticker, spot, strike, breakeven, pnlAt }: Payof
   }
 
   function selectPointer(event: React.PointerEvent<HTMLDivElement>) {
-    const { left, width } = event.currentTarget.getBoundingClientRect();
-    if (width > 0) setSelection(boundPrice(low + (high - low) * (event.clientX - left) / width));
+    const fraction = pointerFraction(event);
+    if (fraction != null) setSelection(boundPrice(low + (high - low) * fraction));
   }
   function selectKey(event: React.KeyboardEvent<HTMLDivElement>) {
-    let next: number;
-    switch (event.key) {
-      case "Home": next = low; break;
-      case "End": next = high; break;
-      case "ArrowLeft": case "ArrowDown": next = price - .01; break;
-      case "ArrowRight": case "ArrowUp": next = price + .01; break;
-      case "PageDown": next = price - 1; break;
-      case "PageUp": next = price + 1; break;
-      default: return;
-    }
-    event.preventDefault();
-    setSelection(boundPrice(next));
+    const next = moveCursor(event, price, { min: low, max: high, step: .01, page: 1 });
+    if (next != null) setSelection(boundPrice(next));
   }
   return <section className="panel pm-payoff" aria-label="Expiration payoff">
     <div className="pm-payoff-head">

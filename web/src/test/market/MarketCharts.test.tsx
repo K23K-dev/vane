@@ -1,21 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
 import { TabCacheProvider } from "../../lib/tabCache";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
 import { intradaySeries } from "../../features/market/useIntraday";
 import { useMarket } from "../../features/market/useMarket";
-
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-  localStorage.removeItem("disclosed.market-chart.v1");
-  localStorage.removeItem("vane.equity-overlays.v1");
-  localStorage.removeItem("vane.market-spy.v1");
-  localStorage.removeItem("disclosed.market-summary.v1");
-  vi.useRealTimers();
-});
 
 function expectCursorDate(date: string) {
   expect(screen.getByText(date, {selector: ".market-reading span"})).toBeVisible();
@@ -460,7 +450,7 @@ it("opens the CTA model from SPX on demand and keeps the same daily score across
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch).toHaveBeenCalledWith("/api/market/history/spx", expect.anything());
   const chart = within(region);
-  expect(chart.getByText("SPX · Model estimate")).toBeVisible();
+  expect(chart.getByRole("heading", { name: "CTA positioning" })).toBeVisible();
   expect(chart.getByText("25.00")).toBeVisible();
   expect(chart.getByText("20D = 120D")).toBeVisible();
   expect(chart.getByText("Long")).toBeVisible();

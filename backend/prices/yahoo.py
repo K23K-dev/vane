@@ -1,18 +1,28 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from datetime import UTC, date, datetime, timedelta
+from typing import TYPE_CHECKING
+
+from dateutil.relativedelta import relativedelta
+from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from backend.cache import DiskCache
 from backend.errors import UpstreamDataError
-from backend.prices.base import ChartRange, PriceHistoryResult
-from backend.prices.models import PriceBar
+from backend.prices.models import ChartRange, PriceBar, PriceHistoryResult
 from backend.prices.service import chart_schedule
+
+if TYPE_CHECKING:
+    from pandas import DataFrame
+
+
+class _CachedPrices(BaseModel):
+    fetched_at: AwareDatetime
+    bars: tuple[PriceBar, ...]
 
 
 class YahooPriceProvider:
-    """Replaceable checkpoint price adapter backed by Yahoo through yfinance."""
+    """Adjusted daily prices from Yahoo Finance."""
 
     source_name = "Yahoo Finance via yfinance (auto-adjusted daily OHLCV)"
 
@@ -23,92 +33,59 @@ class YahooPriceProvider:
     def history(self, ticker: str, chart_range: ChartRange) -> PriceHistoryResult:
         normalized = ticker.strip().upper()
         key = f"v2:{normalized}:{chart_range}"
-        cached = self.cache.get_json(
-            "prices-yahoo", key, max_age_seconds=self.cache_seconds
-        )
         # A download started before the cutoff may contain an unfinished daily bar.
-        requested_at = datetime.now(timezone.utc)
-        if isinstance(cached, dict):
-            try:
-                fetched_at = datetime.fromisoformat(cached["fetched_at"])
-                through = date.fromisoformat(cached["bars"][-1]["date"]) if cached["bars"] else None
-                _, refresh = chart_schedule(fetched_at, through)
-                if requested_at < refresh:
-                    bars = tuple(PriceBar.model_validate(row) for row in cached["bars"])
-                    return PriceHistoryResult(
-                        bars=bars,
-                        source=self.source_name,
-                        currency=str(cached.get("currency") or "USD"),
-                        warnings=tuple(cached.get("warnings") or ()),
-                    )
-            except (KeyError, TypeError, ValueError):
-                pass
+        requested_at = datetime.now(UTC)
+        bars = self._cached_bars(key, requested_at)
+        if bars is None:
+            bars = self._daily_bars(normalized, chart_range)
+            saved = _CachedPrices(fetched_at=requested_at, bars=bars)
+            self.cache.put_bytes("prices-yahoo", key, saved.model_dump_json().encode())
+        warnings = () if bars else (f"No daily price history was returned for {normalized}.",)
+        return PriceHistoryResult(bars=bars, source=self.source_name, currency="USD", warnings=warnings)
 
+    def _cached_bars(self, key: str, now: datetime) -> tuple[PriceBar, ...] | None:
+        raw = self.cache.get_bytes("prices-yahoo", key, max_age_seconds=self.cache_seconds)
+        if raw is None:
+            return None
         try:
-            frame = self._download(normalized, chart_range)
+            cached = _CachedPrices.model_validate_json(raw)
+        except ValidationError:
+            return None
+        through = cached.bars[-1].date if cached.bars else None
+        _, refresh = chart_schedule(cached.fetched_at, through)
+        return cached.bars if now < refresh else None
+
+    def _daily_bars(self, ticker: str, chart_range: ChartRange) -> tuple[PriceBar, ...]:
+        range_start = self._range_start(chart_range)
+        try:
+            frame = self._download(ticker, range_start)
         except Exception as exc:
             raise UpstreamDataError(
-                f"Price history is unavailable for {normalized} from Yahoo Finance"
+                f"Price history is unavailable for {ticker} from Yahoo Finance"
             ) from exc
 
-        downloaded_bars: list[PriceBar] = []
-        for index, row in frame.iterrows():
+        bars: list[PriceBar] = []
+        for row in frame.itertuples():
             try:
-                session_date = (
-                    index.date()
-                    if hasattr(index, "date")
-                    else date.fromisoformat(str(index)[:10])
-                )
-                values = {
-                    "open": float(row["Open"]),
-                    "high": float(row["High"]),
-                    "low": float(row["Low"]),
-                    "close": float(row["Close"]),
-                }
-                if not all(math.isfinite(value) for value in values.values()):
+                index = row.Index
+                session_date = index.date() if hasattr(index, "date") else date.fromisoformat(str(index)[:10])
+                if range_start and session_date < range_start:
                     continue
-                volume_value = row.get("Volume", 0)
-                volume = (
-                    max(0, int(volume_value))
-                    if volume_value is not None and math.isfinite(float(volume_value))
-                    else 0
+                volume = getattr(row, "Volume", None)
+                bar = PriceBar(
+                    date=session_date,
+                    open=row.Open, high=row.High, low=row.Low, close=row.Close,
+                    volume=max(0, int(volume)) if volume is not None and math.isfinite(float(volume)) else 0,
                 )
-                if values["low"] > values["high"]:
-                    continue
-                downloaded_bars.append(
-                    PriceBar(date=session_date, volume=volume, **values)
-                )
-            except (KeyError, TypeError, ValueError, OverflowError):
+                if bar.low <= bar.high:
+                    bars.append(bar)
+            except (AttributeError, TypeError, ValueError, OverflowError):
                 continue
-        downloaded_bars.sort(key=lambda bar: bar.date)
-        range_start = self._range_start(chart_range)
-        bars = downloaded_bars if range_start is None else [
-            bar for bar in downloaded_bars if bar.date >= range_start
-        ]
-        warnings: list[str] = []
-        if not bars:
-            warnings.append(f"No daily price history was returned for {normalized}.")
-
-        # The chart service looks up U.S. listings.
-        currency = "USD"
-        payload = {
-            "ticker": normalized,
-            "range": chart_range,
-            "currency": currency,
-            "fetched_at": requested_at.isoformat(),
-            "warnings": warnings,
-            "bars": [bar.model_dump(mode="json") for bar in bars],
-        }
-        self.cache.put_json("prices-yahoo", key, payload)
-        return PriceHistoryResult(
-            bars=tuple(bars),
-            source=self.source_name,
-            currency=currency,
-            warnings=tuple(warnings),
-        )
+        bars.sort(key=lambda bar: bar.date)
+        return tuple(bars)
 
     @staticmethod
-    def _download(ticker: str, chart_range: ChartRange) -> Any:
+    def _download(ticker: str, range_start: date | None) -> DataFrame:
         from backend.yahoo_client import Ticker
 
         instrument = Ticker(ticker)
@@ -123,7 +100,6 @@ class YahooPriceProvider:
             "timeout": 20,
             "raise_errors": True,
         }
-        range_start = YahooPriceProvider._range_start(chart_range)
         if range_start is None:
             return instrument.history(period="max", **common)
 
@@ -138,8 +114,4 @@ class YahooPriceProvider:
         if chart_range == "max":
             return None
         years = {"1y": 1, "3y": 3, "5y": 5}[chart_range]
-        today = date.today()
-        try:
-            return today.replace(year=today.year - years)
-        except ValueError:
-            return today.replace(month=2, day=28, year=today.year - years)
+        return date.today() - relativedelta(years=years)

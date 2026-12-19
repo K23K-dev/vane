@@ -6,6 +6,7 @@ import csv
 import io
 import math
 from datetime import date, datetime
+from itertools import pairwise
 from threading import Lock
 from time import monotonic
 
@@ -13,18 +14,18 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import JSONResponse, Response
 
-from backend.backtest.api import treasury_rates
+from backend.backtest.api import parse_treasury_csv, treasury_rates
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.indicators import TREASURY_CSV, _official_rows, _read_csv, _reading
+from backend.market.indicators import TREASURY_CSV, _official_rows, _reading
 from backend.market.sessions import EASTERN, latest_close
 from backend.settings import PAGES_URL, PROJECT_ROOT, is_serverless
 
 _SOURCE = "https://www.tsp.gov/data/fund-price-history.csv"
-_BUNDLE = PROJECT_ROOT / "data" / "tsp-fund-prices.csv"
-_RATE_BUNDLE = _BUNDLE.with_name("treasury-3mo.csv")
 TSP_FILE = "tsp-fund-prices.csv"
 YIELD_FILE = "treasury-3mo.csv"
+_BUNDLE = PROJECT_ROOT / "data" / TSP_FILE
+_RATE_BUNDLE = PROJECT_ROOT / "data" / YIELD_FILE
 _FUNDS = {
     **{f"TSP-{letter}": f"{letter} Fund" for letter in "CSIFG"},
     "TSP-LIN": "L Income",
@@ -71,7 +72,7 @@ def _parse(text: str, today: date) -> dict[str, list[dict]]:
 def checked_funds(text: str, today: date) -> dict[str, list[dict]]:
     histories = _parse(text, today)
     dates = [row["date"] for row in histories["TSP-C"]]
-    if any((date.fromisoformat(b) - date.fromisoformat(a)).days > 7 for a, b in zip(dates, dates[1:])):
+    if any((b - a).days > 7 for a, b in pairwise(map(date.fromisoformat, dates))):
         raise ValueError("Gap in TSP history")
     # Lifecycle funds start later, but must contain every close since inception.
     if any(len(prices) < 2 or [row["date"] for row in prices] != dates[-len(prices):]
@@ -160,8 +161,7 @@ def _rates(cache: DiskCache, now: datetime) -> list[dict]:
     except HTTPException as exc:
         if exc.status_code != 502 or not _RATE_BUNDLE.is_file():
             raise
-        rows = _read_csv(_RATE_BUNDLE.read_text(encoding="utf-8"), "observation_date", "DGS3MO", now.date())
-        rates = [{"date": day.isoformat(), "value": rate} for day, rate in rows if day.weekday() < 5]
+        rates = parse_treasury_csv(_RATE_BUNDLE.read_text(encoding="utf-8"), now.date())
         if not rates:
             raise HTTPException(502, "No Treasury rate history available.")
     if isinstance(saved, dict) and saved["rates"][-1]["date"] > rates[-1]["date"]:

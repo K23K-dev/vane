@@ -56,6 +56,9 @@
   .btc-cycle-guide em { display: none; }
   .btc-cycle-guide [data-halving] span::before { content: "’"; }
 }
+@container cycle-year (max-width: 23px) {
+  .btc-cycle-guide > div:not([data-halving]) span { display: none; }
+}
 @container cycle-year (max-width: 17px) {
   .btc-cycle-guide span { display: none; }
 }

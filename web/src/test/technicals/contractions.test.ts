@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
-import { contractions } from "../features/technicals/contractions";
-import { swings } from "../features/technicals/trends";
-import type { Bar } from "../features/technicals/types";
+import { contractions } from "../../features/technicals/contractions";
+import { swingHistory } from "../../features/technicals/trends";
+import type { Bar } from "../../features/technicals/types";
+import { bars } from "./bars";
 
 // Four turns at sessions 4, 12, 20, 28 followed by three confirming bars.
 function turns(a: number, b: number, c: number, d: number) {
@@ -17,14 +18,7 @@ function turns(a: number, b: number, c: number, d: number) {
   return prices;
 }
 
-function bars(prices: number[]): Bar[] {
-  return prices.map((close, i) => ({
-    date: new Date(Date.UTC(2024, 0, i + 1)).toISOString().slice(0, 10),
-    open: close, high: close + 1, low: close - 1, close, volume: 1000,
-  }));
-}
-
-const scan = (history: Bar[]) => contractions(history, swings(history));
+const scan = (history: Bar[]) => contractions(swingHistory(history));
 const mirror = (prices: number[]) => prices.map(p => 200 - p);
 const rising = turns(110, 90, 114, 102);
 const ascending = turns(110, 90, 110, 98);
@@ -47,7 +41,7 @@ it.each([
     trigger: kind === "Rising wedge" ? lower : upper, invalidation: kind === "Rising wedge" ? upper : lower,
     rails: [{start: 4, end: 31, to: upper}, {start: 4, end: 31, to: lower}],
   });
-  for (const point of swings(history)) {
+  for (const point of swingHistory(history).points) {
     const rail = pattern.rails[point.side === "high" ? 0 : 1];
     expect(rail.from + (rail.to - rail.from) * (point.index - rail.start) / (rail.end - rail.start)).toBeCloseTo(point.price);
   }

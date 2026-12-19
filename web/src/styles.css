@@ -26,6 +26,7 @@
   --radius-control: 5px;
   --radius-small: 3px;
   --gap: 18px;
+  --bar-height: 0px;
   font-family: var(--sans);
   accent-color: var(--accent);
   font-synthesis: none;
@@ -64,7 +65,6 @@ button:enabled, summary { cursor: pointer; }
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
 }
 .app-shell {
-  --bar-height: 0px;
   --sidebar-width: clamp(192px, 15.3vw, 224px);
   min-height: 100dvh;
   display: grid;
@@ -133,50 +133,53 @@ button:enabled, summary { cursor: pointer; }
   .app-shell .global-nav span { display: inline; }
 }
 @media (max-width: 980px) {
-  :root { --gutter: 22px; --gap: 15px; scroll-padding-top: 75px; }
-  .app-shell { display: block; --bar-height: 60px; }
+  :root { --gutter: 22px; --gap: 15px; --bar-height: 52px; scroll-padding-top: calc(var(--bar-height) + 14px); }
+  :root:has(.nav-drawer[open]) { overflow: hidden; }
+  .app-shell { display: block; }
   .app-shell > main { padding-block: 24px 36px; }
   .app-shell > main > header { margin-bottom: 20px; }
-  .site-header { height: var(--bar-height); border-right: 0; border-bottom: 1px solid var(--line); }
-  .site-bar {
-    flex-direction: row; align-items: center; justify-content: space-between; gap: 14px;
-    padding: 0 var(--gutter); overflow: visible;
+  .site-header {
+    display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; height: var(--bar-height);
+    padding-inline: max(6px, var(--gutter) - 10px); border-right: 0; border-bottom: 1px solid var(--line);
   }
-  .nav-collapse { display: none; }
-  .wordmark { padding: 0; gap: 7px; align-self: center; }
+  .wordmark { padding: 0; gap: 7px; align-self: center; min-height: 44px; }
   .wordmark strong { font-size: 21px; }
-  .wordmark img { width: 26px; height: 26px; }
-  .global-nav { flex-direction: row; width: 100%; justify-content: flex-end; gap: 4px; }
-  .global-nav a { flex: 1; max-width: 88px; flex-direction: column; justify-content: center; gap: 4px; min-height: 46px; padding-inline: 3px; font-size: 11px; }
-  .global-nav svg { width: 18px; height: 18px; }
+  .wordmark img { width: 24px; height: 24px; }
+  .nav-toggle {
+    display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+    background: transparent; border: 0; border-radius: var(--radius-control);
+  }
+  .nav-toggle svg { width: 22px; height: 22px; stroke-width: 1.8; }
+  .nav-toggle:is(:hover, :active) { background: var(--surface-soft); }
+  .nav-drawer {
+    position: fixed; inset: 0 auto 0 0; margin: 0; padding: 0;
+    width: min(284px, 85vw); height: 100dvh; max-height: none; overflow: hidden;
+    border: 0; border-right: 1px solid var(--line); color: var(--ink); background: var(--rail);
+    box-shadow: 8px 0 32px #0003;
+  }
+  .nav-drawer[open] { animation: drawer-in 180ms ease-out; }
+  .nav-drawer::backdrop { background: #030806a8; animation: dim-in 160ms ease-out; }
+  .nav-drawer .site-bar { padding: 0; gap: 0; overflow: hidden; }
+  .drawer-heading {
+    display: flex; align-items: center; justify-content: space-between; min-height: 60px;
+    padding-inline: 22px 10px; border-bottom: 1px solid var(--line);
+  }
+  .global-nav {
+    gap: 4px; padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  .global-nav a { min-height: 48px; font-size: 15px; }
+  @keyframes drawer-in { from { transform: translateX(-100%); } }
+  @keyframes dim-in { from { opacity: 0; } }
 }
 @media (max-width: 600px) {
   :root { --gutter: 14px; --gap: 13px; }
   .app-shell > main { padding-block: 20px 30px; }
   .app-shell > main > header { margin-bottom: 16px; min-height: 36px; }
   .app-shell > main h1 { font-size: 24px; }
-  .site-bar { padding-inline: 10px; gap: 10px; }
-  .global-nav { gap: 2px; }
-  .global-nav a { font-size: 10.5px; padding-inline: 1px; }
-}
-@media (max-width: 550px) {
-  .wordmark strong { display: none; }
-  .wordmark img { width: 23px; height: 23px; }
-  .site-bar { gap: 7px; padding-inline: 7px; }
-  .global-nav a { font-size: 10px; }
 }
 @media (max-width: 352px) {
   :root { --gutter: 10px; }
-}
-@media (max-width: 410px) {
-  .site-bar { gap: 3px; padding-inline: 4px; }
-  .wordmark img { width: 19px; height: 19px; }
-  .global-nav { gap: 1px; }
-  .global-nav a { font-size: 9.5px; padding-inline: 0; }
-}
-@media (max-width: 459px) {
-  .global-nav span { display: none; }
-  .global-nav a { min-height: 40px; }
 }
 @keyframes view-in { from { opacity: .72; } }
 @keyframes series-in { from { opacity: .42; } }

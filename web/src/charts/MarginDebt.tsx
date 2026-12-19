@@ -1,13 +1,9 @@
-import { signedPct } from "../lib/format";
+import { monthIndex, signedPct } from "../lib/format";
 import type { Observation } from "../lib/market";
 
 export function debtAmount(value: number | null) {
   if (value == null) return "—";
   return value >= 1e12 ? "$" + (value / 1e12).toFixed(2) + "T" : "$" + (value / 1e9).toFixed(1) + "B";
-}
-
-function monthOf(date: string) {
-  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7));
 }
 
 function growth(value: number, base?: number) {
@@ -31,17 +27,17 @@ export function marginSeries(history: Observation[], prices: Observation[] = [])
   for (const {date, value} of prices) {
     if (Number(date.slice(8)) < 25) continue;
     const next = new Date(Date.parse(date) + 4 * 86_400_000);
-    if (next.getUTCMonth() + 1 !== Number(date.slice(5, 7))) closes.set(monthOf(date), value);
+    if (next.getUTCMonth() + 1 !== Number(date.slice(5, 7))) closes.set(monthIndex(date), value);
   }
   for (const {date, value} of history) {
-    const month = monthOf(date);
+    const month = monthIndex(date);
     const yoy = growth(value, balances.get(month - 12));
     const close = closes.get(month);
     const spy = close == null ? null : growth(close, closes.get(month - 12));
     // Rank against exactly 120 preceding monthly growth rates, even on a short chart.
     let rank = null;
     if (yoy != null) {
-      if (annual.length >= 120 && monthOf(annual[annual.length - 120].date) === month - 120) {
+      if (annual.length >= 120 && monthIndex(annual[annual.length - 120].date) === month - 120) {
         const below = annual.slice(-120).filter(previous => previous.value < yoy).length;
         rank = Math.round(100 * below / 120);
       }
@@ -71,7 +67,7 @@ export function marginPath(points: Observation[], x: (point: Observation) => num
   for (const point of points) {
     const value = get(point);
     if (value == null) continue;
-    const month = monthOf(point.date);
+    const month = monthIndex(point.date);
     path += (previous === month - 1 ? "L" : "M") + x(point).toFixed(2) + "," + y(value).toFixed(2);
     previous = month;
   }

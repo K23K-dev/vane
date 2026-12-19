@@ -1,3 +1,5 @@
+export const MAX_YEARS = 50;
+
 export type Plan = {
   initial: number;
   monthly: number;
@@ -27,8 +29,8 @@ export function issues(plan: Plan): Partial<Record<keyof Plan, string>> {
   check("initial", 0, 1e9, "Enter $0 to $1 billion.");
   check("monthly", 0, 1e9, "Enter $0 to $1 billion.");
   check("goal", 1, 1e12, "Enter $1 to $1 trillion.");
-  if (!Number.isInteger(plan.years) || plan.years < 1 || plan.years > 60) {
-    errors.years = "Enter 1 to 60 whole years.";
+  if (!Number.isInteger(plan.years) || plan.years < 1 || plan.years > MAX_YEARS) {
+    errors.years = `Enter 1 to ${MAX_YEARS} whole years.`;
   }
   check("increase", 0, 25, "Enter 0% to 25%.");
   check("inflation", 0, 25, "Enter 0% to 25%.");

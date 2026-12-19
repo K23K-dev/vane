@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { fetchJson } from "../lib/api";
+import { beforeEach, expect, it, vi } from "vitest";
+import { fetchJson } from "../../lib/api";
 
 const path = "/api/market/history/spx";
 const load = vi.fn<typeof fetch>();
@@ -9,11 +9,6 @@ beforeEach(() => {
   vi.useFakeTimers();
   controller = new AbortController();
   vi.stubGlobal("fetch", load.mockReset());
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-  vi.unstubAllGlobals();
 });
 
 it.each(["network", "gateway"])("recovers once from a %s failure and only inspects the successful response", async kind => {

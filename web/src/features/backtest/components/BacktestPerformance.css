@@ -48,3 +48,16 @@
   .bt-stats th, .bt-stats td { letter-spacing: -.025em; }
   .bt-series > span { max-width: 6.8ch; }
 }
+/* Make room for all three portfolios by putting each metric above its values. */
+@container bt-results (max-width: 480px) {
+  .bt-transposed[data-count="3"], .bt-transposed[data-count="3"] :is(thead, tbody) { display: block; }
+  .bt-transposed[data-count="3"] tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .bt-transposed[data-count="3"] tr > :is(th, td) { text-align: center; padding-inline: 3px; }
+  .bt-transposed[data-count="3"] thead th:first-child { display: none; }
+  .bt-transposed[data-count="3"] thead th { display: grid; place-items: start center; }
+  .bt-transposed[data-count="3"] .bt-series { flex-direction: column; gap: 5px; }
+  .bt-transposed[data-count="3"] .bt-dot { margin: 0; }
+  .bt-transposed[data-count="3"] .bt-series > span { max-width: none; }
+  .bt-transposed[data-count="3"] tbody th:first-child { grid-column: 1 / -1; padding-block: 10px 3px; font-size: 12px; }
+  .bt-transposed[data-count="3"] tbody td { padding-block: 0 11px; border: none; font-size: clamp(11px, 3.55cqw, 13px); }
+}

@@ -6,9 +6,15 @@ from datetime import datetime, timedelta
 import httpx
 
 from backend.calendars.economic import (
-    BLS_MIRROR, CALENDAR_HORIZON, EASTERN, RELEASE_PAGES, CalendarEvent,
-    EconomicCalendar, Schedule, validate_bls_schedule,
+    BLS_MIRROR,
+    CALENDAR_HORIZON,
+    RELEASE_PAGES,
+    CalendarEvent,
+    EconomicCalendar,
+    Schedule,
+    validate_bls_schedule,
 )
+from backend.market.sessions import EASTERN
 from backend.settings import PROJECT_ROOT
 
 BUNDLE = PROJECT_ROOT / "data" / "bls-calendar.json"

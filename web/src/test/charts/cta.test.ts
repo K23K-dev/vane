@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import { ctaSeries } from "../../charts/cta";
 import type { Indicator } from "../../lib/market";
 
-function spx(prices: number[]): Indicator {
+function spx(prices: number[], year = 2024): Indicator {
   const history = prices.map((value, i) => ({
-    date: new Date(Date.UTC(2024, 0, i + 1)).toISOString().slice(0, 10),
+    date: new Date(Date.UTC(year, 0, i + 1)).toISOString().slice(0, 10),
     value, open: value, low: value, high: value,
   }));
   return {
@@ -43,6 +43,16 @@ it("clips horizons individually, reports simple returns and scales down at high 
   expect(volatile.value).toBeCloseTo(100 * .15 / (.03 * Math.sqrt(252)));
 });
 
+it("starts in 2000 with a full lookback and omits histories ending before 2000", () => {
+  const prices = Array.from({length: 366}, (_, i) => 100 + i);
+  expect(ctaSeries(spx(prices.slice(0, 365), 1999))).toBeUndefined();
+  const series = ctaSeries(spx(prices, 1999))!;
+  expect(series.history).toHaveLength(1);
+  expect(series.history[0]).toMatchObject({date: "2000-01-01", close: 465, crossover: 1});
+  expect(series.history[0].slow).toBeCloseTo((465 / 213 - 1) * 100);
+  expect(series.change).toBeNull();
+});
+
 it("matches the 28-point preview exactly and keeps future closes out of earlier scores", () => {
   const prices = Array.from({length: 318}, (_, i) => 100 + i / 20 + Math.sin(i / 5));
   const input = spx(prices);
@@ -59,7 +69,6 @@ it("gives 3/6/12-month momentum and the 20/120 crossover equal weight, including
   expect(ctaSeries(spx(prices.slice(1)))).toBeUndefined();
   expect(ctaSeries(spx(prices))!.history[0]).toMatchObject({value: 0, crossover: 0});
   prices[0] = 80; // Only the 12-month return contributes.
-  expect(ctaSeries(spx(prices), "longer")!.value).toBeCloseTo(100 / 3);
   expect(ctaSeries(spx(prices))!.value).toBe(25);
   prices[133] = 110; // Oldest close inside the 120-session average.
   expect(ctaSeries(spx(prices))!.history[0]).toMatchObject({value: 0, crossover: -1});
@@ -71,11 +80,11 @@ it("gives 3/6/12-month momentum and the 20/120 crossover equal weight, including
 it("scales the whole blend once and uses only the trailing 253 closes", () => {
   const prices = Array.from({length: 310}, (_, i) => 5000 * Math.exp(-.02 * i));
   const input = spx(prices);
-  const series = ctaSeries(input, "combined")!;
+  const series = ctaSeries(input)!;
   expect(series.value).toBeCloseTo(-100 * .15 / (.02 * Math.sqrt(252)));
-  const lastWindow = ctaSeries({...input, history: input.history.slice(-253)}, "combined")!;
+  const lastWindow = ctaSeries({...input, history: input.history.slice(-253)})!;
   expect(lastWindow.history[0]).toEqual(series.history.at(-1));
-  const prefix = ctaSeries(spx(prices.slice(0, 270)), "combined")!;
+  const prefix = ctaSeries(spx(prices.slice(0, 270)))!;
   expect(series.history.slice(0, 18)).toEqual(prefix.history);
 });
 

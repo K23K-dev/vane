@@ -9,6 +9,7 @@ import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles 
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
+import { moveCursor, pointerFraction } from "./interaction";
 import { useForwardArchive } from "./useForwardArchive";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
@@ -204,7 +205,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const months = start === undefined ? null : selected;
   const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
   const points = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
-  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, isBitcoin || !!day, !!day);
+  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, day ? "intraday" : isBitcoin ? "candles" : "auto");
   useLayoutEffect(() => {
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(null);
@@ -282,9 +283,8 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     return Math.abs(tick - center) < 56 + halfLabel + (chart ? plotWidth / (2 * chart.slots) : 0);
   }
   function selectPointer(event: React.PointerEvent<SVGSVGElement>) {
-    const { left, width } = event.currentTarget.getBoundingClientRect();
-    if (!width) return;
-    const fraction = Math.max(0, Math.min(1, (event.clientX - left) / width));
+    const fraction = pointerFraction(event);
+    if (fraction == null) return;
     if (chart) {
       // Follow the pointer within each candle without re-rendering its readings on every pixel.
       cursor.current?.style.setProperty("--pointer-x", fraction * 100 + "%");
@@ -299,17 +299,10 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     setHover(target - Date.parse(points[prior].date) < Date.parse(points[next].date) - target ? prior : next);
   }
   function selectKey(event: React.KeyboardEvent<SVGSVGElement>) {
-    let next: number;
-    switch (event.key) {
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      case "ArrowLeft": next = currentIndex - 1; break;
-      case "ArrowRight": next = currentIndex + 1; break;
-      default: return;
-    }
-    event.preventDefault();
+    const next = moveCursor(event, currentIndex, { max: last });
+    if (next == null) return;
     cursor.current?.style.removeProperty("--pointer-x");
-    setHover(Math.max(0, Math.min(last, next)));
+    setHover(next);
   }
   const reading = debt?.balance ?? current?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
@@ -320,7 +313,6 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         <h2>{isCape ? "Shiller P/E" : indicator.label}
           {isCape && <span aria-hidden="true">CAPE</span>}
           {isForwardPE && <span>{archiveCount ? "SPX" : "SPX est."}</span>}
-          {isCta && <span>SPX · Model estimate</span>}
         </h2>
         {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
         {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
@@ -347,11 +339,11 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
           {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
           {rolling && " 24h"}{liveDay && " 1D"}
         </span>}
-      {(current || indicator.as_of) && <span>{day && current ? formatDate(day.day) + " · " + barTime(current.date)
+      {!isBitcoin && (current || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + " · " + barTime(current.date)
         : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
         {sessionTime && " · " + sessionTime}
         {volatility && (day || liveDay) && " · Delayed"}
-        {isLatestBTC ? " · In progress (UTC)" : isBitcoin ? " UTC" : ""}</span>}
+        {isLatestBTC && " · In progress (UTC)"}</span>}
     </div>
     {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
       {archive === null ? "Loading earlier readings…" : "Earlier readings unavailable. Showing daily estimates."}

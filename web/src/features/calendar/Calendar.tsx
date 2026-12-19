@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Landmark, Moon, RefreshCw, Search, Sunrise, X } from "lucide-react";
-import { money, timeEastern, todayEastern } from "../../lib/format";
+import { money, shortDate, timeEastern, todayEastern } from "../../lib/format";
 import { tradingViewStockChart } from "../../lib/tradingView";
 import { CompanyLogo } from "../../components/CompanyLogo";
 import Dropdown from "../../components/Dropdown";
@@ -14,7 +14,6 @@ type Category = typeof categories[number];
 const fullDate = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone: "UTC" });
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
 const monthYear = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
-const dayLabel = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const asDate = (day: string) => new Date(day + "T00:00:00Z");
 const dayMs = 86_400_000;
@@ -120,7 +119,7 @@ function DateShortcuts({ dates, days, selected, onSelect }: DateNavigation) {
           title={names + (entries.length > preview.length ? ` and ${entries.length - preview.length} more` : "")}
           onClick={() => onSelect(day)}>
           <span>{weekdays[date.getUTCDay()]}</span>
-          <time dateTime={day}>{dayLabel.format(date)}</time>
+          <time dateTime={day}>{shortDate.format(date)}</time>
           <span className="earnings-preview">
             {preview.map(event => "symbol" in event ? <CompanyLogo key={event.symbol} symbol={event.symbol}/> :
               onlyReleases ? <span className="release-name" key={event.title}>{event.title}</span> :

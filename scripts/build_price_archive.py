@@ -25,8 +25,15 @@ from zipfile import ZipFile
 
 WEB = Path(__file__).resolve().parents[1] / "web"
 START, END = date(1990, 1, 1), date(2017, 11, 10)
-STOCKS = "AAPL AMD AMZN BRK-B COST GOOGL INTC JNJ JPM KO MCD MSFT NFLX NVDA PG TSLA WMT XOM".split()
-ETFS = "AGG BND DIA GLD IEF IWM QQQ SCHD SHY SPY TIP TLT VNQ VOO VT VTI VUG VXUS XLB XLE XLF XLI XLK XLP XLU XLV XLY".split()
+STOCKS = (
+    "AAPL", "AMD", "AMZN", "BRK-B", "COST", "GOOGL", "INTC", "JNJ", "JPM", "KO",
+    "MCD", "MSFT", "NFLX", "NVDA", "PG", "TSLA", "WMT", "XOM",
+)
+ETFS = (
+    "AGG", "BND", "DIA", "GLD", "IEF", "IWM", "QQQ", "SCHD", "SHY", "SPY",
+    "TIP", "TLT", "VNQ", "VOO", "VT", "VTI", "VUG", "VXUS", "XLB", "XLE",
+    "XLF", "XLI", "XLK", "XLP", "XLU", "XLV", "XLY",
+)
 # Hash the selected source CSVs in symbol order, independent of ZIP metadata.
 SOURCE_SHA256 = "5d1aa07890fecdf71647647e990107ba4f32a34c2a62b58506bcb1a8adb836de"
 

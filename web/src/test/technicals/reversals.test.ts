@@ -1,15 +1,8 @@
 import { expect, it } from "vitest";
-import { reversals } from "../features/technicals/reversals";
-import { swings } from "../features/technicals/trends";
-import type { Bar } from "../features/technicals/types";
-
-function bars(closes: number[], inverse = false): Bar[] {
-  return closes.map((price, i) => {
-    const close = inverse ? 220 - price : price;
-    return {date: new Date(Date.UTC(2024, 0, i + 1)).toISOString().slice(0, 10),
-      open: close, high: close + 1, low: close - 1, close, volume: 1000};
-  });
-}
+import { reversals } from "../../features/technicals/reversals";
+import { swingHistory } from "../../features/technicals/trends";
+import type { Bar } from "../../features/technicals/types";
+import { bars } from "./bars";
 
 // Interpolate a 12-session approach and six sessions per leg.
 function path(...prices: number[]) {
@@ -19,7 +12,7 @@ function path(...prices: number[]) {
   })];
 }
 
-const scan = (history: Bar[]) => reversals(history, swings(history));
+const scan = (history: Bar[]) => reversals(swingHistory(history));
 const twin = path(80, 100, 90, 101);
 const shoulders = path(80, 100, 90, 112, 92, 101);
 const confirm = [99, 98, 96];
@@ -55,7 +48,7 @@ it.each([
 it("never backdates a break during pivot confirmation or promotes an expired setup", () => {
   for (const tail of [[88, 93, 94, 87], [96, 95, 88, 87], [...confirm, ...Array(10).fill(95), 88]]) {
     const history = bars([...twin, ...tail]);
-    expect(swings(history).map(p => p.index)).toContain(24);
+    expect(swingHistory(history).points.map(p => p.index)).toContain(24);
     expect(scan(history)).toEqual([]);
   }
   expect(scan(bars([...twin, ...confirm, 89, 102, 88]))[0]).toMatchObject({status: "Breakout", end: 30});
@@ -68,7 +61,7 @@ it("rejects missing trends, shallow or unequal peaks, short spans and steep neck
     path(80, 100, 86, 112, 95, 101),
   ]) {
     const history = bars([...prices, 99, 98.5, 98]);
-    expect(swings(history).length).toBeGreaterThanOrEqual(3);
+    expect(swingHistory(history).points.length).toBeGreaterThanOrEqual(3);
     expect(scan(history)).toEqual([]);
   }
 });
@@ -76,7 +69,7 @@ it("rejects missing trends, shallow or unequal peaks, short spans and steep neck
 it("requires a distinct head and refuses to hide a major reversal inside a double top", () => {
   const weakHead = bars([...path(80, 100, 88, 103.5, 88, 102), ...confirm]);
   const extraTurn = bars([...path(80, 100, 86, 96, 85, 101), ...confirm]);
-  for (const history of [weakHead, extraTurn]) expect(swings(history)).toHaveLength(5);
+  for (const history of [weakHead, extraTurn]) expect(swingHistory(history).points).toHaveLength(5);
   expect(scan(weakHead).some(p => p.kind === "Head and shoulders")).toBe(false);
   expect(scan(extraTurn)).toEqual([]);
 });

@@ -1,7 +1,7 @@
 import type { Bar, Pattern, Segment } from "./types";
 import { contractions } from "./contractions";
 import { reversals } from "./reversals";
-import { swings } from "./trends";
+import { swingHistory } from "./trends";
 
 const percent = (ratio: number) => Math.round(ratio * 100) + "%";
 
@@ -196,8 +196,8 @@ function cup(bars: Bar[], right: number, earliest: number, matches: Pattern[]) {
 }
 
 export function scanPatterns(bars: Bar[]): Pattern[] {
-  const points = swings(bars);
-  const matches: Pattern[] = [...reversals(bars, points), ...contractions(bars, points)];
+  const history = swingHistory(bars);
+  const matches: Pattern[] = [...reversals(history), ...contractions(history)];
   // First qualifying setup owns its interval, including when it times out.
   // A later, cleaner fit can never replace an already published outcome.
   let nextFlag = 0, nextCup = 0;

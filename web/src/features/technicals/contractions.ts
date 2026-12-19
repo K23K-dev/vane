@@ -1,5 +1,5 @@
-import { dailyRanges } from "./trends";
-import type { Bar, Contraction, Swing } from "./types";
+import type { SwingHistory } from "./trends";
+import type { Contraction, Swing } from "./types";
 
 const slope = (a: Swing, b: Swing) => (b.price - a.price) / (b.index - a.index);
 
@@ -39,9 +39,8 @@ function classify(topMove: number, bottomMove: number, width: number): Contracti
   return "Symmetrical triangle";
 }
 
-export function contractions(bars: Bar[], points: Swing[]): Contraction[] {
+export function contractions({bars, points, ranges}: SwingHistory): Contraction[] {
   const matches: Contraction[] = [];
-  const ranges = dailyRanges(bars, 0, bars.length - 1);
   // Process the last anchor in confirmation order. Prefer the widest span
   // available that day and keep its rails fixed until a close or timeout.
   let first = 0, earliest = 0;

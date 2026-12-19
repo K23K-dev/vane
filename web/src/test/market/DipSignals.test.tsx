@@ -1,9 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
 import type { Indicator } from "../../lib/market";
 import DipSignals from "../../features/market/DipSignals";
-
-afterEach(cleanup);
 
 const day = "2026-12-11";
 function readings(close:number, value:number | null, as_of = day) {

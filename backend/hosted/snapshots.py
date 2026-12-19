@@ -18,27 +18,29 @@ from backend.calendars.backup import supplement_bls
 from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import (
     CALENDAR_GROUPS,
-    EASTERN,
     CalendarEvent,
     EconomicCalendar,
     economic_calendar,
 )
 from backend.feed_http import calendar_client
-from backend.market.api import MarketSummary, market_service, market_summary
+from backend.market.api import (
+    CHART_PREVIEWS,
+    MarketSummary,
+    market_service,
+    market_summary,
+)
 from backend.market.indicators import (
     FEAR_GREED,
     FORWARD_PE,
-    MONTHLY_MAX_AGE,
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
     SPX,
     MarketIndicator,
     MarketSnapshot,
     _indicator,
-    _latest_close_check,
-    is_current_sentiment,
     supplement_spx,
 )
+from backend.market.sessions import EASTERN, latest_close_check
 
 
 class _Chart(MarketSnapshot):
@@ -48,7 +50,7 @@ class _Chart(MarketSnapshot):
 
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
 # Fixed views of a single successful publication, never additional scheduled jobs.
-CHARTS = ("spy", "qqq", "spx")
+CHARTS = tuple(CHART_PREVIEWS)
 _MARKET_VIEWS = {"summary": MarketSummary, **dict.fromkeys(CHARTS, _Chart)}
 _READ_MODELS = {**MODELS, **_MARKET_VIEWS, "settlement": MarketSnapshot, "crypto": MarketSnapshot}
 PREFIX = "disclosed-dashboard"
@@ -230,9 +232,9 @@ def read_snapshot(section: str) -> SnapshotBody | None:
         else:
             try:
                 found = _load(section, slot)
-            except Exception:
-                # Storage is optional. A warmed instance can still serve its last
-                # copy during an outage; a cold one can fall back to live providers.
+            except Exception as exc:
+                # A warm instance can reuse the last snapshot during a storage outage.
+                log.warning("Snapshot read failed for %s (%s)", section, type(exc).__name__)
                 found = cached[2] if cached and section not in _MARKET_VIEWS else None
             _memory[section] = (time.monotonic() + (300 if found else 30), slot, found)
     if not found:
@@ -335,7 +337,7 @@ def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketI
                 update={"attribution": fresh.attribution})
         return fresh
     if fresh.id == SPX.id:
-        fresh = supplement_spx(fresh, saved)
+        fresh = supplement_spx(fresh, saved.history)
     if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
         # A stock split can change the scale. Join only at an identical close.
         first = fresh.history[0]
@@ -353,17 +355,12 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
     warnings = current.warnings.copy()
     for saved in previous.indicators:
         info = OPTIONAL_INDICATORS.get(saved.id)
-        if info is None:
-            continue
-        if saved.value is None or saved.as_of is None:
+        if info is None or saved.value is None or not info.is_current(saved.as_of, today):
             continue
         if info == FEAR_GREED:
-            if not 0 <= saved.value <= 100 or not is_current_sentiment(saved.as_of, today):
+            if not 0 <= saved.value <= 100:
                 continue
-        elif info in (SPX, FORWARD_PE):
-            if saved.value <= 0 or not today - timedelta(days=7) <= saved.as_of <= today:
-                continue
-        elif saved.value <= 0 or not today - MONTHLY_MAX_AGE <= saved.as_of <= today:
+        elif saved.value <= 0:
             continue
         index = next((i for i, row in enumerate(indicators) if row.id == info.id), None)
         if index is None:
@@ -454,7 +451,7 @@ def current_market(saved: MarketSnapshot) -> MarketSnapshot:
     """Skip all IO for current views. Repair a late feed even before the evening job."""
     global _repair
     now = datetime.now(UTC)
-    day = _latest_close_check(now).date()
+    day = latest_close_check(now).date()
     if not _pending(saved, day) or not _configured():
         return saved
     with _repair_lock:
@@ -526,7 +523,7 @@ def _capture(section: str, today: date, deadline: float, settle: bool = False) -
             return "already_saved"
         # The second job can extend the evening snapshot, never overwrite it.
         now = datetime.now(UTC)
-        day = _latest_close_check(now).date()
+        day = latest_close_check(now).date()
         if day != today or not _pending(previous, day):
             return "already_saved"
         section = "settlement"

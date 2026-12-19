@@ -19,7 +19,8 @@ from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import EconomicCalendar, economic_calendar
 from backend.hosted import crypto, snapshots
 from backend.hosted.quotes import QuoteCache
-from backend.market.api import MarketSummary, market_service, market_snapshot, router as market_router
+from backend.market.api import MarketSummary, market_service, market_snapshot
+from backend.market.api import router as market_router
 from backend.market.indicators import MarketSnapshot
 from backend.market.intraday import YahooFeed
 from backend.settings import Settings

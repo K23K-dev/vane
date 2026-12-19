@@ -8,7 +8,8 @@ import httpx
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.indicators import History, _read_csv
+from backend.market.fred_daily import FRED_CSV
+from backend.market.indicators import History, read_history_csv
 from backend.settings import PAGES_URL, is_serverless
 
 VXO_FILE = "fred-vxo.csv"
@@ -18,7 +19,7 @@ _END = date(1989, 12, 31)
 
 def _closes(payload: bytes) -> History:
     try:
-        rows = _read_csv(payload.decode("utf-8-sig"), "observation_date", "VXOCLS", _END)
+        rows = read_history_csv(payload.decode("utf-8-sig"), "observation_date", "VXOCLS", _END)
     except (ValueError, csv.Error):
         return []
     return [(day, value) for day, value in rows if day.year >= 1986 and day.weekday() < 5 and value > 0]
@@ -33,10 +34,7 @@ def download_vxo(client: httpx.Client, *, published: bool) -> History:
     if published:
         response = client.get(f"{PAGES_URL}/{VXO_FILE}", timeout=5)
     else:
-        response = client.get(
-            "https://fred.stlouisfed.org/graph/fredgraph.csv",
-            params={"id": "VXOCLS", "coed": _END.isoformat()},
-        )
+        response = client.get(FRED_CSV, params={"id": "VXOCLS", "coed": _END.isoformat()})
     rows = _closes(response.raise_for_status().content)
     if not _complete(rows):
         raise ValueError("Incomplete VXO history")

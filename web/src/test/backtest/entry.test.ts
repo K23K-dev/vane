@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { entryBudget } from "../../features/backtest/entry";
-import { backtest, validateConfig, type Config, type EntryPlan, type Price } from "../../features/backtest/simulate";
+import { backtest, sharpeRatios, validateConfig, type Config, type EntryPlan, type Price } from "../../features/backtest/simulate";
 
 const dates = ["2024-01-30", "2024-01-31", "2024-02-01", "2024-02-02", "2024-02-05"];
 const monthly = ["2024-01-12", "2024-02-01", "2024-03-01", "2024-04-01"];
@@ -24,7 +24,9 @@ it("keeps old setups identical to a zero-reserve lump sum, including when compar
   ]};
   const original = structuredClone(input);
   const history = {AAA: values([100,90,110,120,115])};
-  const result = backtest(input, history, values([3,4,5,6,7]));
+  const rates = values([3,4,5,6,7]);
+  const result = backtest(input, history, rates);
+  expect(result.sharpe).toEqual(sharpeRatios(result, rates));
   const [legacy, lump, dca] = result.series;
   expect({...lump, name: "Test"}).toEqual(legacy);
   expect(lump.cashBalances).toEqual([0,0,0,0,0]);
@@ -121,6 +123,7 @@ it("respects Treasury availability, compounds interest until the purchase and le
 it("omits interest only on uncovered holding intervals and never uses a later rate", () => {
   const rates = values([3.66],[dates[2]]);
   const result = backtest(config({}), flat, rates);
+  expect(result.sharpe).toEqual([null]);
   expect(result.series[0].balances.slice(0,3)).toEqual([100,100,100]);
   expect(result.series[0].balances.at(-1)).toBeCloseTo(100*1.0001*1.0003, 10);
   expect(result.warnings).toHaveLength(1);

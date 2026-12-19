@@ -237,8 +237,8 @@ def test_feed_clients_reused_until_lifespan_shutdown(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend import __version__
-    from backend.main import create_app
     from backend.feed_http import close_feed_clients
+    from backend.main import create_app
     from backend.market.indicators import MarketService
 
     close_feed_clients()

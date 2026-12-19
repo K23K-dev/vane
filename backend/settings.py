@@ -47,7 +47,7 @@ class Settings:
     price_cache_seconds: int
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         default_cache = Path(gettempdir()) / "disclosed" / "cache" if is_serverless() else PROJECT_ROOT / "data" / "cache"
         cache_dir = Path(os.environ.get("VANE_CACHE_DIR", default_cache)).expanduser()
         return cls(

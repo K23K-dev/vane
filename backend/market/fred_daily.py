@@ -6,6 +6,7 @@ import logging
 import math
 import zlib
 from datetime import date, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -16,7 +17,7 @@ from backend.settings import PAGES_URL
 
 DAILY_FILE = "fred-daily.zip"
 _MIRROR = f"{PAGES_URL}/{DAILY_FILE}"
-_SOURCE = "https://fred.stlouisfed.org/graph/fredgraph.csv"
+FRED_CSV = "https://fred.stlouisfed.org/graph/fredgraph.csv"
 _START = {
     "DGS10": date(1962, 1, 2), "T10Y2Y": date(1976, 6, 1), "EFFR": date(2000, 7, 3),
     "VIXCLS": date(1990, 1, 2), "VXNCLS": date(2001, 2, 2), "DGS3MO": date(1981, 9, 1),
@@ -56,7 +57,7 @@ def _histories(raw: bytes, today: date, only: str | None = None) -> dict[str, di
         # at least 60% calendar-day coverage to reject weekly or sparse histories.
         if (not days or days[0] > _START[name] or not today - _WEEK <= days[-1] <= today
                 or len(days) < (days[-1] - days[0]).days * 0.6
-                or any(a >= b or b - a > _WEEK for a, b in zip(days, days[1:]))):
+                or any(a >= b or b - a > _WEEK for a, b in pairwise(days))):
             raise ValueError(f"Incomplete {name} history")
     return result
 
@@ -76,10 +77,11 @@ def build_daily(client: httpx.Client, now: datetime, output: Path) -> bool:
     except (httpx.HTTPError, ValueError) as exc:
         log.info("Daily FRED mirror unavailable (%s).", type(exc).__name__)
     try:
-        raw = client.get(_SOURCE, params={"id": ",".join(_START)}, timeout=30).raise_for_status().content
-        current = _histories(raw, today)
-        if any(not points.keys() <= current[name].keys() for name, points in previous.items()):
-            raise ValueError("Daily FRED archive lost previous observations")
+        raw = client.get(FRED_CSV, params={"id": ",".join(_START)}, timeout=30).raise_for_status().content
+        if not previous or raw != saved:
+            current = _histories(raw, today)
+            if any(not points.keys() <= current[name].keys() for name, points in previous.items()):
+                raise ValueError("Daily FRED archive lost previous observations")
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("Daily FRED backup refresh failed (%s).", type(exc).__name__)
         if not previous:
