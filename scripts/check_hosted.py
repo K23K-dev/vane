@@ -23,7 +23,7 @@ def check_dashboard(client: TestClient) -> None:
     assert page.select_one("#root"), "Missing React root. Build web/dist first."
     entry = get(page.select_one('script[type="module"][src]')["src"])
     get(page.select_one('link[rel="stylesheet"]')["href"])
-    for view in ("MarketSignals", "Backtest", "OptionsMonitor", "Calendar"):
+    for view in ("MarketSignals", "Backtest", "Projection", "OptionsMonitor", "Calendar"):
         chunk = re.search(rf"{view}-[\w-]+\.js", entry.text)
         assert chunk, f"Missing {view} in the Vite build"
         module = get("/assets/" + chunk.group())

@@ -71,7 +71,8 @@ def _prefix(section: str) -> str:
     # Daily blobs are immutable. Market v3 predates SPX history.
     if section in CHARTS:
         return f"{_prefix('charts')}{section}/"
-    version = "v4" if section in {"market", "summary", "charts"} else "v1"
+    # Only the summary needs a new version for the longer SPX preview.
+    version = {"market": "v4", "charts": "v4", "summary": "v5"}.get(section, "v1")
     return f"{PREFIX}/{version}/{section}/"
 
 

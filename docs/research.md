@@ -1,4 +1,4 @@
-# Backtest
+# Backtest and projection
 
 [Public backtest](https://vane.k23k.dev/?view=backtest) · [Run locally](../README.md#run-locally)
 
@@ -38,3 +38,11 @@ Deposits arrive on the first shared close of each following month. The reserve t
 - **Sharpe ratio** divides [mean daily excess return by its sample standard deviation](https://web.stanford.edu/~wfsharpe/art/sr/sr.htm) and multiplies by √252. Cash and Sharpe use the latest available three-month yield at each interval's starting close, prorated by elapsed days over [365 or 366 days](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/interest-rates-frequently-asked-questions). A yield older than seven days, a gap over seven days between closes, fewer than two returns or effectively zero dispersion leaves the ratio unavailable.
 
 The results assume adjusted prices, fractional shares and no taxes, fees or slippage. They describe the selected holdings without reconstructing former index membership.
+
+## Projection
+
+Enter your starting balance and monthly deposit, or run a backtest and choose a portfolio under **Start from**. This copies its ending balance and monthly deposit. The projection starts today and uses the three annual returns you set. Historical CAGR is shown for reference only.
+
+Each scenario compounds at a constant monthly rate equivalent to the annual return. Deposits arrive at month-end and increase after every 12 payments. **Today’s dollars** adjusts balances and each deposit for inflation and treats the goal as today’s purchasing power. The goal date is the first month the balance reaches the target.
+
+These examples exclude taxes and fees. The shaded area spans the lower and higher scenarios and carries no probability estimate. Projection inputs stay in memory until you reload or close the page.

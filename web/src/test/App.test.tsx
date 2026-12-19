@@ -43,6 +43,11 @@ function earningsReport(symbol: string, refreshing = false) {
 }
 
 describe("Vane", () => {
+  const destinations = [
+    "/", "/?view=macro", "/?view=cycles", "/?view=signals", "/?view=technicals",
+    "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
+  ];
+
   afterEach(() => {
     cleanup();
     localStorage.clear();
@@ -65,9 +70,7 @@ describe("Vane", () => {
     expect(header.querySelector("time")).toBeNull();
     expect(header).not.toHaveTextContent(/\b\d{1,2}:\d{2}\b/);
     const nav = within(navigation);
-    expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual([
-      "/", "/?view=macro", "/?view=cycles", "/?view=signals", "/?view=technicals", "/?view=backtest", "/?view=options", "/?view=calendar",
-    ]);
+    expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(destinations);
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
     const selector = within(screen.getByRole("group", {name: "Market view"}));
     expect(selector.getByRole("button", {name: "Stocks", pressed: true})).toBeVisible();
@@ -83,7 +86,7 @@ describe("Vane", () => {
     page.unmount();
     render(<App/>);
     const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
-    expect(nav.getAllByRole("link")).toHaveLength(8);
+    expect(nav.getAllByRole("link")).toHaveLength(destinations.length);
     await user.click(nav.getByRole("link", {name: "Calendar"}));
     expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Expand navigation"}));
@@ -165,7 +168,7 @@ describe("Vane", () => {
     render(<App/>, {onCaughtError: vi.fn()});
     expect(screen.getByRole("alert")).toHaveTextContent("This tab ran into a problem");
     const nav = within(screen.getByRole("navigation", {name:"Primary navigation"}));
-    expect(nav.getAllByRole("link")).toHaveLength(8);
+    expect(nav.getAllByRole("link")).toHaveLength(destinations.length);
     await user.click(nav.getByRole("link", {name:"Calendar"}));
     expect(await screen.findByRole("heading", {name:"Calendar"})).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();

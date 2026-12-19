@@ -159,7 +159,7 @@ button:enabled, summary { cursor: pointer; }
   .global-nav { gap: 2px; }
   .global-nav a { font-size: 10.5px; padding-inline: 1px; }
 }
-@media (max-width: 460px) {
+@media (max-width: 550px) {
   .wordmark strong { display: none; }
   .wordmark img { width: 23px; height: 23px; }
   .site-bar { gap: 7px; padding-inline: 7px; }
@@ -174,7 +174,7 @@ button:enabled, summary { cursor: pointer; }
   .global-nav { gap: 1px; }
   .global-nav a { font-size: 9.5px; padding-inline: 0; }
 }
-@media (max-width: 389px) {
+@media (max-width: 459px) {
   .global-nav span { display: none; }
   .global-nav a { min-height: 40px; }
 }

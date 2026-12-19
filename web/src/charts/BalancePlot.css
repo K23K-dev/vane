@@ -1,0 +1,41 @@
+.pc-grid {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 12px;
+  color: var(--subtle); font: 400 11px/1.3 var(--mono);
+}
+.pc-plot {
+  position: relative; height: clamp(260px, 38cqw, 385px);
+  cursor: crosshair; touch-action: pan-y;
+}
+.pc-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.pc-plot line, .pc-plot polyline { vector-effect: non-scaling-stroke; }
+.pc-plot line { stroke: var(--line-strong); stroke-dasharray: 3 5; stroke-width: .8; opacity: .82; }
+.pc-plot polyline {
+  fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8;
+}
+.pc-plot > i { position: absolute; pointer-events: none; }
+.pc-guide { inset-block: 0; border-left: 1px dashed var(--subtle); }
+.pc-point {
+  width: 9px; height: 9px; border-radius: 50%; transform: translate(-50%, -50%);
+  background: currentColor; border: 1.5px solid var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 17%, transparent);
+}
+.pc-prices { display: grid; text-align: right; }
+.pc-prices span { grid-area: 1 / 1; position: relative; height: fit-content; transform: translateY(-50%); }
+.pc-dates { position: relative; height: 1.3em; }
+.pc-dates span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.pc-dates span:first-child { transform: none; }
+.pc-dates span:last-of-type { transform: translateX(-100%); }
+.pc-dates time {
+  position: absolute; transform: translateX(-50%); margin-top: -3px; white-space: nowrap; text-align: center; min-width: 14ch;
+  padding: 3px 6px; background: var(--accent-soft); color: var(--accent); border-radius: var(--radius-small);
+}
+.pc-plot polyline[stroke-dasharray] { opacity: .75; stroke-width: 1.35; }
+.pc-grid[data-monthly] .pc-plot polyline:last-child { stroke-width: 2.35; }
+@container (max-width: 530px) {
+  .pc-plot { height: 210px; }
+  .pc-grid { gap: 8px; font-size: 10px; }
+  .pc-dates span:nth-child(even):not(:last-of-type) { display: none; }
+}
+@container (max-width: 310px) {
+  .pc-dates span:not(:first-child, :last-of-type) { display: none; }
+}

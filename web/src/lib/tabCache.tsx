@@ -6,6 +6,7 @@ import type { HistoryEntry } from "./historyStore";
 import type { Indicator } from "./market";
 import type { OptionChain, OptionSide } from "../features/options/options";
 import type { BacktestSession } from "../features/backtest/useBacktest";
+import type { Plan } from "../features/projection/project";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
 import type { MacroSnapshot } from "../features/macro/macroData";
@@ -19,6 +20,7 @@ class TabCache {
   macro?: { data: MacroSnapshot; received: number };
   study?: StudySetup;
   backtest?: BacktestSession;
+  projection?: { plan: Plan; real: boolean; source: string };
   readonly importedPrices = new Map<string, Price[]>();
   treasury?: { rates: Price[]; received: number };
   readonly crypto = new Map<string, { data: CryptoPreview; received: number; revision: number }>();

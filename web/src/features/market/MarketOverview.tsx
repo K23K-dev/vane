@@ -2,9 +2,11 @@ import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
 import { changeLabel, level, type Indicator, type Sector } from "../../lib/market";
 import { openingIndicator } from "../../lib/historyStore";
+import { useHistory } from "../../lib/useHistory";
 import { tradingViewChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
 import { drawdownSeries } from "../../charts/drawdown";
+import { ctaPreviewCloses, ctaSeries } from "../../charts/cta";
 import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import MarketHighlights from "./MarketHighlights";
 import DipSignals from "./DipSignals";
@@ -21,6 +23,7 @@ const metrics = [
   ["cape", "Shiller P/E", "CAPE"], ["forward_pe", "Forward P/E", "Forward P/E", "Estimated"],
   ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
   ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
+  ["cta", "CTA positioning", "CTA model", "S&P 500 · Daily"],
 ] as const;
 
 const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as const;
@@ -120,9 +123,22 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
     });
   }
   const today = todayEastern();
+  // Older summaries can be too short for 12M momentum. Reuse the chart cache
+  // for those responses only. A normal overview needs no SPX history request.
+  const spxPreview = data?.indicators.find(item => item.id === "spx");
+  const shortPreview = !cryptoOpen && !status.saved && data?.partial_history?.includes("spx")
+    && spxPreview && spxPreview.history.length < ctaPreviewCloses;
+  const {entry: spxHistory, failed: spxFailed} = useHistory(shortPreview ? "spx" : undefined, data?.as_of, revision, spxPreview);
+  const cta = useMemo(() => {
+    if (spxHistory && spxHistory.snapshot === data?.as_of) {
+      return ctaSeries({...spxHistory.series, history: spxHistory.series.history.slice(-ctaPreviewCloses)});
+    }
+    return ctaSeries(spxPreview);
+  }, [spxPreview, spxHistory, data?.as_of]);
   const { daily, indicators, sessions, spy, qqq, spx, marketDate } = useMemo(() => {
     const daily = new Map(data?.indicators.map(series => [series.id, series]));
     const indicators = new Map(daily);
+    if (cta) indicators.set("cta", cta);
     const sessions = new Map<string, Intraday>();
     for (const series of data?.indicators ?? sessionLabels) {
       const {id} = series;
@@ -149,9 +165,9 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
       }
     }
     return { daily, indicators, sessions, spy: drawdown("spy"), qqq: drawdown("qqq"), spx, marketDate };
-  }, [data, today, feed]);
+  }, [data, today, feed, cta]);
   const selected = focus === spy?.id ? spy : focus === qqq?.id ? qqq : indicators.get(focus);
-  const sourceId = focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
+  const sourceId = focus === "cta" ? "spx" : focus === spy?.id ? "spy" : focus === qqq?.id ? "qqq" : focus;
   const intraday = sessions.get(sourceId);
   const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
     <button type="button" aria-pressed={!cryptoOpen} onClick={() => onCryptoChange(false)}>
@@ -193,7 +209,8 @@ export default function MarketOverview({data, revision, onSignals, cryptoOpen = 
           </button>;
         })}</div>
       </section>
-      {selected && (!data || data.partial_history?.includes(sourceId)) ?
+      {focus === "cta" && shortPreview && !spxHistory && !spxFailed ? <LoadingHistory focus={focus}/> :
+        (selected || (focus === "cta" && daily.has("spx"))) && (!data || data.partial_history?.includes(sourceId)) ?
         <FullHistory key={focus} id={sourceId} snapshot={data?.as_of} focus={focus} revision={revision}
           preview={daily.get(sourceId) ?? indicators.get(sourceId)} comparison={daily.get("spy")} intraday={intraday}/> :
         initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :

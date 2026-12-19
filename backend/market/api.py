@@ -123,7 +123,8 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
     partial = []
     prior_highs = {}
     for series in snapshot.indicators:
-        limit = 63 if series.id in {"spy", "qqq"} else 28
+        # The combined CTA model needs a year of prior closes for its 28 daily scores.
+        limit = {"spy": 63, "qqq": 63, "spx": 252 + 28}.get(series.id, 28)
         if len(series.history) <= limit:
             indicators.append(series)
             continue

@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, PanelLeftClose, PanelLeftOpen, Waves } from "lucide-react";
+import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -17,6 +17,7 @@ const loaders = {
   options: () => import("./features/options/OptionsMonitor"),
   calendar: () => import("./features/calendar/Calendar"),
   backtest: () => import("./features/backtest/Backtest"),
+  projection: () => import("./features/projection/Projection"),
 };
 const Macro = lazyView(loaders.macro);
 const MarketCycles = lazyView(loaders.cycles);
@@ -25,6 +26,7 @@ const Technicals = lazyView(loaders.technicals);
 const OptionsMonitor = lazyView(loaders.options);
 const Calendar = lazyView(loaders.calendar);
 const Backtest = lazyView(loaders.backtest);
+const Projection = lazyView(loaders.projection);
 const backtestEnabled = import.meta.env.VITE_HOSTED_RESEARCH === "1"
   || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const views = ([
@@ -34,6 +36,7 @@ const views = ([
   { id: "signals", label: "Signals", icon: Activity },
   { id: "technicals", label: "Technicals", icon: ChartCandlestick },
   { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
+  { id: "projection", label: "Projection", icon: TrendingUp },
   { id: "options", label: "Options", icon: Layers3 },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
 ] as const).filter(item => backtestEnabled || item.id !== "backtest");
@@ -184,6 +187,7 @@ function Dashboard() {
         {view === "signals" && <MarketSignals {...market}/>}
         {view === "technicals" && <Technicals symbol={symbol} onSymbolChange={selectTicker}/>}
         {view === "backtest" && <Backtest/>}
+        {view === "projection" && <Projection/>}
         {view === "options" && (
           <OptionsMonitor side={side} symbol={symbol} onStrategy={next => openView("options", next, symbol)}
             onSymbolChange={selectTicker}

@@ -60,7 +60,7 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     spy, qqq, sentiment, debt, spx = brief["indicators"]
     assert brief["partial_history"] == ["spy", "fear_greed", "margin_debt", "spx"]
     assert brief["warnings"] == ["example"]
-    assert [len(item["history"]) for item in brief["indicators"]] == [63, 10, 28, 28, 28]
+    assert [len(item["history"]) for item in brief["indicators"]] == [63, 10, 28, 28, 280]
     assert brief["prior_highs"] == {
         "spy": {"date": "2025-01-06", "value": 125},
         "spx": {"date": "2025-01-06", "value": 1250},
@@ -69,7 +69,7 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     assert response.headers["X-Market-Snapshot"] == brief["as_of"]
     full_spx = response.json()
     assert full_spx["unit"] == "index" and full_spx["value"] == 1040
-    assert len(full_spx["history"]) == 500 and full_spx["history"][-28:-1] == spx["history"][:-1]
+    assert len(full_spx["history"]) == 500 and full_spx["history"][-280:-1] == spx["history"][:-1]
     assert full_spx["history"][-1] == {**spx["history"][-1], "open": 1030, "high": 1050, "low": 1010}
     assert "open" not in spx["history"][-1]
     full_debt = dashboard.get("/api/market/history/margin_debt").json()

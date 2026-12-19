@@ -158,6 +158,31 @@ it("opens by URL, normalizes BRK.B and shares one price request per symbol acros
   expect(request).toHaveBeenCalledTimes(4);
 });
 
+it("projects the completed backtest, ignoring unsaved edits and retaining the chosen return", async () => {
+  const request = install();
+  window.history.replaceState({}, "", "/?view=backtest");
+  render(<App/>);
+  await screen.findByRole("table", {name:"Portfolio comparison"});
+  edit("Monthly deposit", "100");
+  click("Run backtest");
+  await within(table()).findByRole("row", {name: /Berkshire.*\$11,210.00/});
+  edit("Monthly deposit", "999");
+  fireEvent.click(screen.getByRole("link", {name:"Projection"}));
+  const source = await screen.findByRole("combobox", {name:"Start from"});
+  edit("Base case", "6");
+  fireEvent.click(source);
+  fireEvent.click(screen.getByRole("option", {name:"Berkshire"}));
+  expect(screen.getByLabelText("Starting balance")).toHaveValue(11210);
+  expect(screen.getByLabelText("Monthly deposit")).toHaveValue(100);
+  expect(screen.getByLabelText("Base case")).toHaveValue(6);
+  fireEvent.click(screen.getByRole("link", {name:"Backtest"}));
+  expect(await screen.findByLabelText("Monthly deposit")).toHaveValue(999);
+  fireEvent.click(screen.getByRole("link", {name:"Projection"}));
+  expect(await screen.findByRole("combobox", {name:"Start from"})).toHaveTextContent("Berkshire");
+  expect(screen.getByLabelText("Base case")).toHaveValue(6);
+  expect(request).toHaveBeenCalledTimes(4);
+});
+
 it("restores a saved portfolio without fetching or displaying its old benchmark", async () => {
   const request = install();
   const draft = example();

@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { changeLabel, level, observationDate, sentimentLabel, type Indicator, type Observation } from "../lib/market";
 import { drawdownLabel, type Drawdown, type DrawdownPoint } from "./drawdown";
+import type { CtaPoint } from "./cta";
 import { formatDate, money, signedPct } from "../lib/format";
 import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
@@ -141,7 +142,18 @@ function SentimentDetails({ history, current, crypto }: { history: Observation[]
   </dl>;
 }
 
+function CtaDetails({point}: {point: CtaPoint}) {
+  return <dl className="market-context cta-stats" aria-label="SPX trend model inputs">
+    <div><dt>3M return</dt><dd>{signedPct(point.fast)}</dd></div>
+    <div><dt>6M return</dt><dd>{signedPct(point.medium)}</dd></div>
+    <div><dt>12M return</dt><dd>{signedPct(point.slow)}</dd></div>
+    <div><dt>SMA crossover</dt><dd>{point.crossover === 1 ? "20D > 120D" : point.crossover === -1 ? "20D < 120D" : "20D = 120D"}</dd></div>
+    <div><dt>3M volatility</dt><dd>{point.volatility.toFixed(2)}%</dd></div>
+  </dl>;
+}
+
 function chartScale(values: number[], kind: string) {
+  if (kind === "cta") return { min: -100, max: 100, ticks: [-100, -50, 0, 50, 100] };
   if (kind === "fear_greed") return { min: 0, max: 100, ticks: [0, 25, 50, 75, 100] };
   if (kind === "count") return { min: 0, max: 11, ticks: [0, 2, 5, 8, 11] };
   const min = kind === "drawdown" ? Math.min(-1, ...values) : Math.min(...values);
@@ -160,6 +172,7 @@ type Props = {
 export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly }: Props) {
   const isCape = indicator.id === "cape";
   const isForwardPE = indicator.id === "forward_pe";
+  const isCta = indicator.id === "cta";
   const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
   const margin = useMemo(() => indicator.id === "margin_debt"
     ? marginSeries(indicator.history, spy?.history) : null, [indicator.id, indicator.history, spy]);
@@ -177,7 +190,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const day = intraday && (intradayOnly || period === "1D" || period === undefined) ? intraday : undefined;
   const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
-    : isCape || isForwardPE ? null : isBitcoin ? 3 : 60;
+    : isCape || isForwardPE ? null : isBitcoin ? 3 : isCta ? 12 : 60;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
   const cursor = useRef<HTMLDivElement>(null);
@@ -186,7 +199,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     return compare ? margin.annual : indicator.history;
   }, [archive, indicator.history, compare, margin]);
   const end = Date.parse(all.at(-1)?.date ?? "");
-  const ranges = useMemo(() => rangeStarts(all, isForwardPE), [all, isForwardPE]);
+  const ranges = useMemo(() => rangeStarts(all, isForwardPE || isCta), [all, isForwardPE, isCta]);
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
   const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
@@ -203,6 +216,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const onArchive = currentIndex < archiveCount;
   const candle = chart?.bars[currentIndex];
   const current = visible[currentIndex];
+  const cta = isCta ? current as CtaPoint : undefined;
   const sessionTime = session?.candle && current?.date === session.day ? barTime(session.bars.at(-1)!.date) : null;
   // The current quote and sidebar use the same daily return, even when
   // today's price is part of a weekly or monthly candle.
@@ -228,7 +242,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     for (const line of lines) {
       if (line.enabled) for (const value of line.values) if (value != null) values.push(value);
     }
-    const scale = chartScale(values, isSentiment ? "fear_greed" : indicator.unit);
+    const scale = chartScale(values, isCta ? "cta" : isSentiment ? "fear_greed" : indicator.unit);
     const { min, max } = scale;
     const transform = logScale && min > 0 ? Math.log10 : (price: number) => price;
     const low = transform(min);
@@ -245,7 +259,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     const path = chart ? "" : margin ? marginPath(points, x, y, p => p.value)
       : line(archiveCount ? points.slice(archiveCount) : points);
     return { ticks, path, spyPath, archivePath, x, y };
-  }, [points, x0, dx, indicator.unit, isSentiment, chart, lines, logScale, margin, compare, archiveCount]);
+  }, [points, x0, dx, indicator.unit, isCta, isSentiment, chart, lines, logScale, margin, compare, archiveCount]);
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
@@ -299,13 +313,14 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   }
   const reading = debt?.balance ?? current?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
-    data-chart={margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
+    data-chart={isCta ? "cta" : margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
     {notice && <p className="chart-notice" role="status">{notice}</p>}
     <div className="market-history-top">
       <div className="market-history-heading">
         <h2>{isCape ? "Shiller P/E" : indicator.label}
           {isCape && <span aria-hidden="true">CAPE</span>}
           {isForwardPE && <span>{archiveCount ? "SPX" : "SPX est."}</span>}
+          {isCta && <span>SPX · Model estimate</span>}
         </h2>
         {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
         {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
@@ -322,7 +337,11 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     <div className="market-reading">
       <strong>{reading == null ? "—" : margin ? debtAmount(reading) : isDrawdown ? drawdownLabel(reading) : isSentiment ? reading.toFixed(isCryptoSentiment ? 0 : 1) : level(reading, indicator.unit)}</strong>
       {isSentiment && current && <span className="sentiment-rating" data-rating={current.rating}>{sentimentLabel(current.rating)}</span>}
-      {!isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
+      {cta && <span className={cta.value > 0 ? "market-up" : cta.value < 0 ? "market-down" : undefined}>
+        {cta.value > 0 ? "Long" : cta.value < 0 ? "Short" : "Neutral"}
+      </span>}
+      {cta && <span>SPX {level(cta.close, "index")}</span>}
+      {!isCta && !isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
         <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
           {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
           {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
@@ -342,6 +361,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       <span aria-current={!onArchive}>Daily estimate</span>
     </div>}
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
+    {cta && <CtaDetails point={cta}/>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
     {overlays.enabled && !day && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
       overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
@@ -360,10 +380,18 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
             <rect y={y(100)} width="1000" height={y(75) - y(100)} fill="var(--purchase)" opacity=".065"/>
             <rect y={y(25)} width="1000" height={y(0) - y(25)} fill="var(--sale)" opacity=".065"/>
           </>}
-          {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)} className="market-chart-grid"/>)}
+          {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)}
+            className={isCta && tick === 0 ? "market-chart-grid cta-zero" : "market-chart-grid"}/>)}
           <g className="chart-series" key={[day ? "1D" : months, !!chart, !!compare, cycle, logScale].join("-")}>
             {chart ? <CandleMarks chart={chart} y={y}/> : <>
-              {!isSentiment && !margin && !archivePath && <>
+              {cta && <>
+                <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="8" y2="133">
+                  <stop offset=".5" stopColor="var(--purchase)"/>
+                  <stop offset=".5" stopColor="var(--sale)"/>
+                </linearGradient></defs>
+                <path d={path + " L999," + y(0) + " L1," + y(0) + " Z"} opacity=".15" fill={"url(#" + gradient + ")"}/>
+              </>}
+              {!isCta && !isSentiment && !margin && !archivePath && <>
                 <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
                   <stop stopColor="var(--chart-color)" stopOpacity=".4"/>
                   <stop offset=".65" stopColor="var(--chart-color)" stopOpacity=".12"/>
@@ -373,7 +401,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
               </>}
               {spyPath && <path d={spyPath} className="market-chart-line margin-spy"/>}
               {archivePath && <path d={archivePath} className="market-chart-line pe-archive"/>}
-              <path d={path} className="market-chart-line" />
+              <path d={path} className="market-chart-line" style={cta ? {stroke: "url(#" + gradient + ")"} : undefined}/>
             </>}
             {overlays.enabled && !day && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
           </g>
@@ -403,7 +431,10 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
     {!intradayOnly && !isDrawdown && current && (isCape || volatility) &&
       <HistoricalPercentiles indicator={indicator} current={current}/>}
-    {(!isBitcoinSeries || externalChart) && <div className="market-history-foot">
+    {isCta && <div className="market-history-foot cta-key">
+      <span className="market-down">−100 Short</span><span>0 Neutral</span><span className="market-up">+100 Long</span>
+    </div>}
+    {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}

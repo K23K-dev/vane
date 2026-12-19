@@ -16,6 +16,7 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | Forward P/E | [History of Market (historyofmarket.com)](https://historyofmarket.com/sp500/forward-pe/) supplies two distinct series. The daily estimate blends two fiscal years of forecasts using ETF weights. Vane saves weekday estimates from August 2026 onward under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For earlier dates the chart reads 12-month consensus directly from the publisher for [display only](https://historyofmarket.com/license/). This history starts in 1990 and stays out of Vane’s API, snapshots and storage. |
 | Margin debt | [FINRA customer balances](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics) since January 1997. The growth gap subtracts SPY annual price growth from debt growth in percentage points. The percentile compares the last 120 annual readings. FINRA reports with a lag. |
 | CNN Fear & Greed | Daily score and rating from a [community archive](https://github.com/whit3rabbit/fear-greed-data) starting February 1, 2021. Vane hides readings older than seven days. |
+| CTA model | A daily estimate of S&P 500 trend exposure, from −100 short to +100 long. The [CFTC groups CTAs with other leveraged funds](https://www.cftc.gov/sites/default/files/idc/groups/public/%40commitmentsoftraders/documents/file/tfmexplanatorynotes.pdf). The model uses SPX closes only. |
 
 The overview loads first. Charts load their full histories on demand. The browser can reuse the overview and matching daily histories for up to 24 hours. The fixed 1986–89 VXO archive can be reused for 30 days. A dash or gap indicates insufficient data.
 
@@ -26,6 +27,17 @@ With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](op
 [Yahoo Finance delays Cboe indices by 15 minutes](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html). VIX and VXN can appear further behind while the next candle completes or the dashboard waits to refresh. If Cboe's daily history is missing the previous session, the point change uses the previous close supplied with that index's intraday bars. Dip signals still compare SPX and VIX closes from the same date.
 
 Longer ETF charts, EMAs and drawdowns include the latest provisional session until the daily close arrives. The **1D** change beside the current price compares it with the previous close, even on a monthly candle. Prior candles show their own open-to-close move. Signals, Cycles, backtests and saved daily histories stay on completed sessions.
+
+### CTA positioning
+
+The score describes a hypothetical trend follower. It cannot tell you how much money funds hold or will trade. Changes are in score points since the prior close.
+
+1. Calculate 63, 126 and 252-session SPX log returns. The chart shows the corresponding 3M, 6M and 12M simple returns.
+2. Divide each log return by the root mean square of the past 63 daily log returns times the square root of its horizon. Clip each result to −1 through +1. For zero volatility, use the sign of the return.
+3. Compare the 20-session and 120-session simple moving averages. The crossover contributes +1 when the shorter average is higher, −1 when lower and zero on a tie.
+4. Give each of the four signals 25% weight and multiply the result by 100. When annualized volatility exceeds 15%, scale the score by 15% divided by that volatility. Annualization assumes 252 sessions.
+
+Each point uses the 253 SPX closes ending on that day. Changing the chart period only changes the visible dates.
 
 ## Macro
 

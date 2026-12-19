@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { LoadingChart } from "../components/Loading";
 import { useHistory } from "../lib/useHistory";
 import { drawdownSeries } from "./drawdown";
+import { ctaSeries } from "./cta";
 import type { Indicator } from "../lib/market";
 import { withSession, type Intraday } from "../features/market/useIntraday";
 import MarketHistory from "./MarketHistory";
@@ -31,6 +32,7 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
         series = { ...crypto, history: [...series.history.slice(0, -1), last] };
       }
     }
+    if (focus === "cta") return ctaSeries(series);
     return focus === id ? series : drawdownSeries(series);
   }, [entry, focus, id, crypto, snapshot, session]);
   // A verified session can stand alone while the full daily history downloads.

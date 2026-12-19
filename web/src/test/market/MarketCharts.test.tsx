@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
+import { TabCacheProvider } from "../../lib/tabCache";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
 import { intradaySeries } from "../../features/market/useIntraday";
@@ -371,6 +372,56 @@ function weekdayHistory(start: string, finish: string) {
 function marketData(...items: Indicator[]): MarketSnapshot {
   return { as_of: "2026-12-11T21:00:00Z", indicators: items, sectors: [], warnings: [] };
 }
+
+it("opens the CTA model from SPX on demand and keeps the same daily score across periods", async () => {
+  const history = weekdayHistory("2023-01-03", "2026-12-11");
+  // Only the 12M trend is positive at the latest close. The other three signals are flat.
+  const plateau = history.at(-180)!.value;
+  for (const point of history.slice(-180)) point.value = plateau;
+  const spx = {...series(history, "vix"), id: "spx"};
+  const preview = {...spx, history: history.slice(-280)};
+  const fetch = vi.fn(async () => Response.json(spx));
+  vi.stubGlobal("fetch", fetch);
+  render(<MarketOverview {...marketProps} data={{...marketData(preview), partial_history: ["spx"]}}/>);
+  const tile = screen.getByRole("button", {name: "View CTA positioning history"});
+  expect(tile).toHaveTextContent("25.00");
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(tile);
+  const region = await screen.findByRole("region", {name: "CTA positioning history"});
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith("/api/market/history/spx", expect.anything());
+  const chart = within(region);
+  expect(chart.getByText("SPX · Model estimate")).toBeVisible();
+  expect(chart.getByText("25.00")).toBeVisible();
+  expect(chart.getByText("20D = 120D")).toBeVisible();
+  expect(chart.getByText("Long")).toBeVisible();
+  expect(chart.getByRole("button", {name:"1Y", pressed:true})).toBeVisible();
+  const latest = region.querySelector(".market-reading")!.textContent;
+  fireEvent.click(chart.getByText("All"));
+  expect(region.querySelector(".market-reading")!.textContent).toBe(latest);
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expect(chart.getByText("SPX 125.20")).toBeVisible();
+  expect(chart.getByText("3M return").parentElement).toHaveTextContent("+5.30%");
+  expect(chart.getByText("6M return").parentElement).toHaveTextContent("+11.19%");
+  expect(chart.getByText("12M return").parentElement).toHaveTextContent("+25.20%");
+  expect(chart.getByText("20D > 120D")).toBeVisible();
+  expect(chart.queryByRole("link")).toBeNull();
+});
+
+it("reuses SPX history for the CTA preview and chart when an older server sends too few closes", async () => {
+  const history = weekdayHistory("2023-01-03", "2026-12-11");
+  const spx = {...series(history, "vix"), id: "spx"};
+  const preview = {...spx, history: history.slice(-154)};
+  const fetch = vi.fn(async () => Response.json(spx));
+  vi.stubGlobal("fetch", fetch);
+  render(<MarketOverview {...marketProps} data={{...marketData(preview), partial_history: ["spx"]}}/>, {wrapper: TabCacheProvider});
+  const tile = screen.getByRole("button", {name: "View CTA positioning history"});
+  expect(await within(tile).findByText("100.00")).toBeVisible();
+  fireEvent.click(tile);
+  const region = await screen.findByRole("region", {name: "CTA positioning history"});
+  expect(within(region).getByText("100.00")).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
 
 function sentimentSeries(): Indicator {
   const history = [

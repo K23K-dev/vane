@@ -1,8 +1,8 @@
-import { useId, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useMemo, useState } from "react";
 import { ChartSpline, ChevronLeft, ChevronRight } from "lucide-react";
 import type { Result } from "../simulate";
 import { formatDate, money, signedPct } from "../../../lib/format";
-import { nearest } from "../../../charts/axes";
+import BalancePlot from "../../../charts/BalancePlot";
 import "./PortfolioChart.css";
 
 const palette = ["var(--accent)", "var(--purchase)", "var(--comparison)"];
@@ -11,53 +11,9 @@ export function seriesColor(index: number) {
   return palette[index];
 }
 
-function dateTicks(start: number, end: number) {
-  const days = (end - start) / 86_400_000;
-  const intervals = days < 4 ? 1 : 4;
-  const detail: Intl.DateTimeFormatOptions = days < 180 ? { month: "short", day: "numeric" }
-    : days < 4 * 366 ? { month: "short", year: "numeric" } : { year: "numeric" };
-  const formatter = new Intl.DateTimeFormat("en-US", { ...detail, timeZone: "UTC" });
-  return Array.from({ length: intervals + 1 }, (_, i) => ({
-    text: formatter.format(start + (end - start) * i / intervals), left: 100 * i / intervals,
-  }));
-}
-
-function scale(low: number, high: number) {
-  const span = high - low;
-  const y = (value: number) => span ? 4 + 92 * (high - value) / span : 50;
-  const target = Math.max(.01, span / 5);
-  const unit = 10 ** Math.floor(Math.log10(target));
-  const step = unit * ([1, 2, 2.5, 5, 10].find(n => n * unit >= target) ?? 10);
-  const first = Math.ceil(low / step);
-  const count = Math.floor(high / step) - first + 1;
-  const ticks = count >= 2 ? Array.from({length: count}, (_, i) => (first + i) * step)
-    : span >= .01 ? [low, high] : [high];
-
-  const formatter = new Intl.NumberFormat("en-US", {
-    notation: step >= 100 && high / step <= 100 ? "compact" : "standard", maximumFractionDigits: 2,
-  });
-  return { y, ticks: ticks.map(value => ({
-    top: y(value), text: "$" + formatter.format(value),
-  })) };
-}
-
 const views = ["Balance", "Cash", "Annual returns"] as const;
 type View = typeof views[number];
 type PlotView = Exclude<View, "Annual returns">;
-
-function plotData({ dates, series }: Result, view: PlotView) {
-  const start = Date.parse(dates[0]);
-  const end = Date.parse(dates[dates.length - 1]);
-  const x = dates.map(day => 100 * (Date.parse(day) - start) / (end - start));
-  const lines = series.map(s => view === "Cash" ? s.cashBalances : s.balances);
-  const min = Math.min(...lines.map(values => Math.min(...values)));
-  const max = Math.max(...lines.map(values => Math.max(...values)));
-  const { y, ticks } = scale(min, max);
-  const paths = lines.map(values => values.map((value, i) =>
-    x[i].toFixed(3) + "," + y(value).toFixed(3)
-  ).join(" "));
-  return { x, y, lines, paths, ticks, labels: dateTicks(start, end) };
-}
 
 const pageSize = 12;
 
@@ -128,71 +84,17 @@ export default function PortfolioChart({ result }: { result: Result }) {
 function HistoryPlot({ result, view, selection, setSelection }: {
   result: Result; view: PlotView; selection: number | null; setSelection: (index: number | null) => void;
 }) {
-  const gradient = useId();
-  const { dates, series } = result;
-  const { x, y, lines, paths, ticks, labels } = useMemo(() => plotData(result, view), [result, view]);
-  const label = view === "Cash" ? "Cash balances" : "Portfolio balances";
-  const last = dates.length - 1;
+  const lines = useMemo(() => result.series.map((s, i) => ({
+    name: s.name, color: seriesColor(i), values: view === "Cash" ? s.cashBalances : s.balances,
+  })), [result, view]);
+  const last = result.dates.length - 1;
   const index = Math.min(selection ?? last, last);
-  const date = formatDate(dates[index]);
-  const readings = lines.map(line => money(line[index]));
-
-  function point(event: PointerEvent<HTMLDivElement>) {
-    const { left, width } = event.currentTarget.getBoundingClientRect();
-    if (width) setSelection(nearest(x, 100 * (event.clientX - left) / width));
-  }
-
-  function move(event: KeyboardEvent<HTMLDivElement>) {
-    let next: number;
-    switch (event.key) {
-      case "Home": next = 0; break;
-      case "End": next = last; break;
-      case "ArrowLeft": case "ArrowDown": next = index - 1; break;
-      case "ArrowRight": case "ArrowUp": next = index + 1; break;
-      case "PageDown": next = index - 21; break;
-      case "PageUp": next = index + 21; break;
-      default: return;
-    }
-    event.preventDefault();
-    setSelection(Math.max(0, Math.min(last, next)));
-  }
-
   return <>
-    <dl className="pc-legend" data-count={series.length}>{series.map(({ name }, i) => <div key={i}>
-      <dt><i aria-hidden="true" style={{background: seriesColor(i)}}/><span>{name}</span></dt>
-      <dd>{readings[i]}</dd>
+    <dl className="pc-legend" data-count={lines.length}>{lines.map(({ name, color, values }, i) => <div key={i}>
+      <dt><i aria-hidden="true" style={{background: color}}/><span>{name}</span></dt>
+      <dd>{money(values[index])}</dd>
     </div>)}</dl>
-    <div className="pc-grid">
-      <div className="pc-plot" role="slider" aria-label={label}
-        tabIndex={0} aria-valuemin={0} aria-valuemax={last} aria-valuenow={index}
-        aria-valuetext={[date, ...series.map(({ name }, i) => name + " " + readings[i])].join(", ")}
-        onPointerDown={point} onPointerMove={point} onKeyDown={move}
-        onPointerLeave={event => { if (event.pointerType !== "touch") setSelection(null); }}>
-        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor={palette[0]} stopOpacity=".22"/>
-              <stop offset="100%" stopColor={palette[0]} stopOpacity="0"/>
-            </linearGradient>
-          </defs>
-          {ticks.map(({ top }) => <line key={top} x1="0" x2="100" y1={top} y2={top}/>)}
-          <g key={view} className="chart-series">
-            <polygon fill={`url(#${gradient})`} points={`0,100 ${paths[0]} 100,100`}/>
-            {paths.map((path, i) => <polyline key={i} points={path} stroke={seriesColor(i)}/>)}
-          </g>
-        </svg>
-        {selection != null && <i className="pc-guide" style={{left: x[index] + "%"}}/>}
-        {lines.map((line, i) => <i className="pc-point" key={i} style={{
-          left: x[index] + "%", top: y(line[index]) + "%", color: seriesColor(i),
-        }}/>)}
-      </div>
-      <div className="pc-prices" aria-hidden="true">{ticks.map(tick =>
-        <span key={tick.top} style={{top: tick.top + "%"}}>{tick.text}</span>)}</div>
-      <div className="pc-dates" aria-hidden="true">
-        {labels.map(label => <span key={label.left} style={{left: label.left + "%"}}>{label.text}</span>)}
-        {selection != null && <time dateTime={dates[index]}
-          style={{left: `clamp(7ch, ${x[index]}%, 100% - 7ch)`}}>{date}</time>}
-      </div>
-    </div>
+    <BalancePlot dates={result.dates} lines={lines} selection={selection} onSelect={setSelection}
+      label={view === "Cash" ? "Cash balances" : "Portfolio balances"}/>
   </>;
 }

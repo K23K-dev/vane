@@ -23,7 +23,7 @@ function install(fail = "", waits: Record<string, Promise<void>> = {}) {
   }));
   const request = vi.fn(async (url:string) => {
     if (url === "/api/market/summary") return {ok:true,json:async () => ({
-      as_of:"2026-12-01", indicators:series.map(s => ({...s,history:s.history.slice(-28)})),
+      as_of:"2026-12-01", indicators:series.map(s => ({...s,history:s.history.slice(s.id === "spx" ? -280 : -28)})),
       sectors:[], warnings:[],partial_history:series.map(s => s.id),
     })};
     const wait = waits[url.split("/").at(-1)!];
