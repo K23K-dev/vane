@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
 from backend.feed_http import calendar_client
+from backend.health import observe
 from backend.market.sessions import EASTERN
 from backend.settings import PAGES_URL, Settings, is_serverless
 
@@ -609,4 +610,6 @@ def calendar_service() -> CalendarService:
 
 @router.get("/api/calendar", response_model=EconomicCalendar)
 def economic_calendar() -> EconomicCalendar:
-    return calendar_service().upcoming(None, datetime.now(UTC))
+    schedule = calendar_service().upcoming(None, datetime.now(UTC))
+    observe("calendar", schedule.fetched_at, fallback=bool(schedule.unavailable_sources))
+    return schedule

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Check, CircleAlert, Copy, Equal, Layers3, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { todayEastern } from "../../lib/format";
+import { yearsBefore } from "../../lib/returns";
 import PriceImport from "./components/PriceImport";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
 import { earliest } from "./simulate";
-import { equalWeights, example, useBacktest, yearsBefore, type Allocation, type Basket, type Draft } from "./useBacktest";
+import { equalWeights, example, useBacktest, type Allocation, type Basket, type Draft } from "./useBacktest";
 import BacktestPerformance from "./components/BacktestPerformance";
 import EntryEditor from "./components/EntryEditor";
 import EntryActivity from "./components/EntryActivity";

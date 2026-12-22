@@ -96,6 +96,7 @@ def test_saved_chain_reads_only_the_requested_ticker_side_and_expiry(api, url):
     saved = url + "/saved"
     missing = api.client.get(saved)
     assert missing.status_code == 404 and "no-store" in missing.headers["cache-control"]
+    assert not api.monitor.cache.root.exists()  # A cache probe must not create files or directories.
     assert api.client.get(saved + "?expiry=invalid").status_code == 422
     assert api.client.get(saved.replace("QQQ", "TOOLONG")).status_code == 422
     initial = api.client.get(url).json()

@@ -3,11 +3,13 @@ import type { Observation } from "../lib/market";
 export const intradayIntervalMs = 5 * 60_000;
 export type Prices = Observation & { open: number; high: number; low: number };
 export type Candle = Prices & { startDate: string; slot: number };
+export type CandleChart = { bars: Candle[]; slots: number };
 type Grouping = { interval: string; slots: number; slot: (date: Date, index: number) => number };
 
 const monday = Date.UTC(1970, 0, 5);
 const week = (date: Date) => Math.floor((date.getTime() - monday) / (7 * 86_400_000));
 const month = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
+export const calendarPeriod = {Weekly: week, Monthly: month};
 const periods: [string, (date: Date) => number][] = [
   ["Weekly", week],
   ["2 weeks", date => Math.floor(week(date) / 2)],
@@ -17,14 +19,19 @@ const periods: [string, (date: Date) => number][] = [
   ["Yearly", date => date.getUTCFullYear()],
 ];
 
-function grouping(dates: Date[], limit: number): Grouping {
-  if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
+function grouping(dates: Date[], limit: number | keyof typeof calendarPeriod): Grouping {
   const first = dates[0];
   const last = dates[dates.length - 1];
-  for (const [interval, period] of periods) {
+  function bucket(interval: string, period: (date: Date) => number): Grouping {
     const start = period(first);
     const slots = period(last) - start + 1;
-    if (slots <= limit) return { interval, slots, slot: date => period(date) - start };
+    return { interval, slots, slot: date => period(date) - start };
+  }
+  if (typeof limit === "string") return bucket(limit, calendarPeriod[limit]);
+  if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
+  for (const [interval, period] of periods) {
+    const group = bucket(interval, period);
+    if (group.slots <= limit) return group;
   }
   const start = first.getUTCFullYear();
   const years = last.getUTCFullYear() - start + 1;
@@ -42,12 +49,12 @@ export function hasPrices(point: Observation): point is Prices {
 }
 
 /** Group the visible sessions only. Missing or incomplete periods keep their horizontal space. */
-export function groupCandles(history: Observation[], maxBars: number) {
+export function groupCandles(history: Observation[], maxBars: number | keyof typeof calendarPeriod) {
   const bars: Candle[] = [];
-  const limit = Math.floor(maxBars);
+  const limit = typeof maxBars === "number" ? Math.floor(maxBars) : maxBars;
   const dates = history.map(point => new Date(point.date));
   // A malformed or unordered date cannot safely be assigned to a calendar bucket.
-  if (!(limit > 0) || dates.some((date, i) => !Number.isFinite(date.getTime())
+  if (!dates.length || (typeof limit === "number" && !(limit > 0)) || dates.some((date, i) => !Number.isFinite(date.getTime())
     || date.toISOString().slice(0, 10) !== history[i].date || (i > 0 && date <= dates[i - 1]))) {
     return { bars, interval: "Daily", slotDates: [] };
   }

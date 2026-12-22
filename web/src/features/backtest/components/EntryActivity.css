@@ -1,6 +1,5 @@
 .bt-activity { --inset: 24px; }
-.bt-activity h2 { display: flex; align-items: center; gap: 9px; padding: 21px var(--inset); }
-.bt-activity h2 svg { color: var(--accent); }
+.bt-activity h2 { padding: 21px var(--inset); }
 .ea-grid {
   display: grid; grid-template-columns: minmax(0,1.4fr) .78fr repeat(3,minmax(0,1fr)) 15px;
   align-items: center; gap: 12px; text-align: right; padding: 14px var(--inset);

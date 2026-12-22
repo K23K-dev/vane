@@ -2,6 +2,7 @@ import { ChevronDown, ListChecks } from "lucide-react";
 import { formatDate, money } from "../../../lib/format";
 import { seriesColor } from "./PortfolioChart";
 import { entryLabels } from "./EntryEditor";
+import { usesDipOrders } from "../entry";
 import type { Result, Series } from "../simulate";
 import type { Draft, EntryDraft } from "../useBacktest";
 import "./EntryActivity.css";
@@ -10,7 +11,7 @@ function PortfolioOrders({series, plan, index}: {series: Series; plan?: EntryDra
   const {fills, interest, pending} = series.entrySummary;
   const mode = plan?.mode ?? "lump";
   const scheduled = mode === "lump" ? 1 : mode === "dip" ? 0 : Number(plan?.months);
-  const tiers = plan && (mode === "dip" || mode === "hybrid") ? plan.tiers : [];
+  const tiers = plan && usesDipOrders(mode) ? plan.tiers : [];
   const unfilled = tiers.filter(tier => !fills.some(fill => fill.drop === Number(tier.drop)));
   const remaining = scheduled - fills.filter(fill => fill.drop == null).length;
   const scheduledPending = pending - unfilled.reduce((sum,tier) => sum + Number(tier.amount), 0);

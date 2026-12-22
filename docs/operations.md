@@ -49,6 +49,8 @@ Backtest uses the validated TSP share price file and three-month Treasury yields
 
 Vercel reads the validated macro series, 1986–89 VXO closes, daily yields and volatility backups, and weekly claims schedule from Pages. Local development continues to query FRED directly. A failed download can reuse the previous verified copy with its original timestamp. Macro and claims expire after seven days. The VXO archive is fixed. Missing daily backups or claims fall back to the original publishers or the New York Fed. A missing required file stops publication, leaving the previous site in place.
 
+Each build publishes `freshness.json` with dates and status for seven feeds. Actions warns when a feed is missing, late or using a backup. For macro and daily FRED data, check `lagging` for the individual series affected.
+
 Set **Settings → Pages** to **GitHub Actions**. To refresh manually, select **Run workflow** on `main`. To test the data build locally, run `uv run --locked python -m scripts.build_pages --output build/pages --refresh-bls` with a new output directory. Refreshes need no new secrets and do not commit files or trigger a Vercel deployment.
 
 If BLS is unreachable or its tables are incomplete, the job keeps the newest verified schedule from Pages or the bundle with its original timestamp. To rebuild the bundle, run `uv run --locked python -m scripts.build_bls_calendar --output data/bls-calendar.json` and check its dates before publishing.
@@ -66,7 +68,7 @@ Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeplo
 | `/api/cron/refresh` | 23, Monday–Friday | Market indicators, sectors, earnings, economic calendar |
 | `/api/cron/settle` | 04, daily | Completed Bitcoin candles and daily crypto sentiment. Tuesday–Saturday it also retries missed publications and saves late market readings. |
 
-The summary reports the most recent regular close as `expected_session`. Starting 15 minutes after the close, including short trading days, requests check lagging daily series and share the result across charts. Vane retains the original observation dates during outages. EFFR normally trails by one business day. Monthly and quarterly releases follow their publishers’ calendars.
+The summary reports the most recent regular close as `expected_session`. Starting 15 minutes after the close, including short trading days, requests check lagging daily series and share the result across charts. The hosted summary prioritizes SPY, QQQ, SPX, VIX and VXN. Other late readings can finish in the background and appear on the next request. Vane retains the original observation dates during outages. EFFR normally trails by one business day. Monthly and quarterly releases follow their publishers’ calendars.
 
 Signals, Cycles and CTA use the same daily market histories. Options and Technicals request the selected ticker on demand. Technicals checks again after the next session closes and retries delayed bars. Projection uses the user's inputs. The hosted macro, fund and rate responses have a 15-minute CDN lifetime.
 
@@ -76,7 +78,19 @@ The same weekday job saves private SPY, QQQ and SPX histories separately. A cold
 
 Vercel serves `/` from the static `/index.html` and caches files with hashed names in `/assets/` for a year. The stock dashboard requests the summary and intraday prices together. On a first visit, completed five-minute bars can show the **1D** chart and quotes before the summary arrives. A saved overview waits for a fresh summary before showing new prices. Longer ranges and percentiles wait for the full history.
 
-The browser keeps the opening preview in local storage and other eligible chart histories in IndexedDB. Blocked storage falls back to the network. Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
+The **1D** SPY and QQQ charts use intraday bars alone. Selecting a longer range loads daily history. If the stream fails or takes longer than 1.2 seconds after the summary arrives, Vane starts loading daily history as a fallback. The small overview preview stays in local storage. Eligible daily histories use IndexedDB and must match the summary timestamp. Blocked storage falls back to the network.
+
+Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
+
+Technicals, Cycles, Signals and Backtest run calculations in Web Workers. Leaving a tab or changing inputs cancels obsolete work. Browsers that block workers can run the same calculations on the main thread.
+
+## Data health
+
+`GET /api/health` checks that the app is running. `GET /api/health/data` reports `ok`, `degraded` or `idle`. Check `issues` for affected feeds and compare their `as_of` and `expected` dates. The separate `observed` section describes on-demand requests seen by that process. An unused tab cannot trigger a stale-data alert.
+
+Locally, the report starts idle until the first market snapshot. On Vercel, send the existing `CRON_SECRET` as a bearer token from a trusted client. The check reads private snapshots and the Pages report only when requested. It makes no live price requests.
+
+A refresh that saves the market snapshot but fails to write a summary or chart reports `views_partial`. The overnight job checks for those four files and rebuilds missing ones from the saved snapshot. Rerunning the existing refresh endpoint can repair them sooner.
 
 ## Optional background refresh
 
@@ -90,4 +104,4 @@ A long-running FastAPI server can run the same schedule in Eastern time with `VA
 
 - **Port in use** — stop any older Vane process using port 8765 before restarting.
 - **Build fails** — check `node --version` and `npm --version`. If the Python environment is out of sync, run `uv sync --locked --extra dev`.
-- **Missing data** — `GET /api/health` checks the app. Check the affected feed's warnings and timestamps separately.
+- **Missing data** — check [data health](#data-health) and the latest refresh run.

@@ -100,21 +100,33 @@ The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each
 
 ## Technicals
 
-Search for a U.S. stock or ETF to scan up to five years of adjusted daily candles from Yahoo Finance. Vane includes today's bar 15 minutes after the market closes, including on short trading days. The 3Y and 5Y views group long histories into weekly and monthly candles respectively. Select a pattern to see its daily candles. Changing the chart range recalculates trendlines on the displayed candles and leaves the daily scan intact.
+Vane scans up to five years of adjusted U.S. stock and ETF prices from Yahoo Finance. The daily candle becomes eligible 15 minutes after the close, including on short trading days.
+
+| Chart range | Pattern interval |
+| --- | --- |
+| 3M, 6M, 1Y | Daily, last 63, 126 or 252 sessions |
+| 3Y, 5Y | Weekly |
+
+The chart can show a week in progress. The scanner waits for its final trading session. Older bars provide context for pivots and averages. Each setup must fit inside the selected range. The list separates developing setups from the latest five completed results for the selected filter. Selecting a setup highlights it in place. Use **Zoom to setup** for a closer look and **Full range** to restore the original view.
 
 - **Support and resistance** connect at least two swing lows or highs. A swing needs three candles on either side. Dots mark touches and dashes extend the line to the latest candle. The scanner skips stale or broken lines.
-- **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 sessions, followed by four quiet sessions retracing 8–40% of that move.
-- **[Cup and handle](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/cup-with-handle)** requires a prior advance of at least 10%, a rounded 30–160 session base with 8–40% depth, and at least five sessions of shallow pullback.
-
+- **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 bars, followed by four quiet bars retracing 8–40% of that move. A flag expires if its range grows beyond 65% of the pole before the deciding bar.
+- **[Cup and handle](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/cup-with-handle)** requires a prior advance of at least 10%, a rounded 30–160-bar base with 8–40% depth, and at least five bars of shallow pullback.
 - **[Double tops and bottoms](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/double-top-reversal)** need a prior move of at least 5%, two turns within 3% of each other and an intervening pullback or bounce of at least 4%. The intervening extreme sets the neckline.
 - **[Head and shoulders](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/head-and-shoulders-top)** and its inverse use five turns. LS, H and RS mark the left shoulder, head and right shoulder. The two intervening turns define the neckline. The scanner checks the size of the head and shoulders against recent trading ranges.
-- **[Wedges](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/rising-wedge) and [triangles](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/symmetrical-triangle)** use four alternating turns across 15–126 sessions. The gap between boundaries must shrink by at least 25%. Both boundaries slope in the same direction for a wedge. Ascending and descending triangles have one nearly flat boundary. Symmetrical triangles have falling highs and rising lows.
+- **[Wedges](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/rising-wedge) and [triangles](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/symmetrical-triangle)** use at least two independent touches per boundary across 15–126 bars. The gap between boundaries must shrink by at least 25%. Both boundaries slope in the same direction for a wedge. Ascending and descending triangles have one nearly flat boundary. Symmetrical triangles have falling highs and rising lows.
 
-The chart opens on a developing setup when one qualifies. **Early** applies to flags and handles after two qualifying sessions. **Forming** means the shape has met its rules. Reversals, wedges and triangles wait three sessions to confirm the last turn and skip shapes that already broke during that wait.
+The chart opens on a developing setup when one qualifies. **Early** applies to flags and handles after two qualifying bars. **Forming** means the shape has met its rules. Reversals, wedges and triangles wait three bars to confirm the last turn and skip shapes that already broke during that wait.
 
 The first subsequent close beyond a boundary decides the outcome. Triangles can break either way. Rising wedges need a close below the lower boundary and falling wedges need a close above the upper one. A break in the opposite direction counts as a failure for a wedge. Select a level below the chart to see its value at the decision date or the latest close for a developing setup.
 
-Unresolved shapes expire and drop out of the list. The scanner can miss overlapping setups of the same type. These rules use price alone. A breakout records a boundary crossing. The price can reverse immediately afterward.
+Unresolved shapes expire and overlapping setups can be missed. A tentative label marks ambiguous geometry.
+
+**Setup quality** compares volume with the median of 20 earlier usable bars and price with the prior 50-bar average. Weekly volume uses average full-day activity. Missing volume stays unknown. A setup shows contraction when recent median volume falls below 80% of the preceding baseline.
+
+**Strong breakout** requires a clear fit, at least 1.5× normal volume and a close at least 0.25 times the previous 14 bars’ average true range past the boundary. Ambiguous or shallow breaks grade weak. Other breaks grade mixed. Grades describe conditions at the close and do not estimate future returns.
+
+**Follow-through** uses the original breakout level. A close back at or through it in the next five bars marks a failed break. If all five closes hold, a wick within 0.1 average true range of the level or through it counts as a held retest. Later candles never change the original grade.
 
 ## Options
 

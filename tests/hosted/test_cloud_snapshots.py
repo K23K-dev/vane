@@ -1,3 +1,4 @@
+import asyncio
 import gzip
 import json
 import threading
@@ -5,7 +6,7 @@ from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import BackgroundTasks, FastAPI
 from fastapi.testclient import TestClient
 
 from backend.cache import DiskCache
@@ -32,6 +33,9 @@ class PrivateStore:
     def get(self, path):
         self.reads.append(path)
         return self.files.get(path)
+
+    def exists(self, path):
+        return path in self.files
 
     def put(self, path, body):
         if path in self.files:
@@ -187,6 +191,90 @@ def test_overnight_job_updates_only_late_feeds_and_survives_cold_start(deployed,
         assert not summary["warnings"]
         assert client.get("/api/market/history/fear_greed").json()["value"] == 36
     assert calls == ["fear_greed"]
+
+
+@pytest.mark.parametrize("late_price", [False, True])
+def test_secondary_feeds_finish_after_opening_prices_and_share_one_repair(deployed, monkeypatch, late_price):
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 18, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    market = data["market"]
+    spy = market["indicators"][0]
+    if late_price:
+        spy["as_of"] = spy["history"][0]["date"] = "2026-12-17"
+    market["indicators"].append(sentiment("2026-12-17"))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    cloud._memory.clear()
+    store.reads.clear()
+    calls = []
+
+    def refresh(*, only, now):
+        calls.append(only)
+        updated = payloads(clock.now)["market"]
+        latest = updated["indicators"][0] if only == {"spy"} else sentiment("2026-12-18")
+        # Overlap the saved close so the two histories can be safely joined.
+        latest["history"].insert(0, {**latest["history"][0], "date": "2026-12-17"})
+        updated["indicators"] = [latest]
+        updated["as_of"] = now
+        return cloud.MarketSnapshot.model_validate(updated)
+
+    monkeypatch.setattr(cloud, "market_service", lambda: SimpleNamespace(snapshot=refresh))
+    brief = cloud.read_snapshot("summary")
+    tasks = BackgroundTasks()
+    first = cloud.current_market(brief, tasks)
+    assert first.indicators[0].as_of == clock.now.date()
+    assert first.indicators[1].as_of == date(2026, 12, 17)
+    assert calls == ([{"spy"}] if late_price else [])
+    if not late_price:
+        assert store.reads == [cloud._key("summary", clock.now.date())]
+    assert len(tasks.tasks) == 1
+    concurrent = BackgroundTasks()
+    cloud.current_market(brief, concurrent)
+    asyncio.run(tasks())
+    asyncio.run(concurrent())
+    assert cloud.current_market(brief, BackgroundTasks()).indicators[1].as_of == clock.now.date()
+    assert calls.count({"fear_greed"}) == 1
+    assert cloud.read_snapshot("market").indicators[1].as_of == date(2026, 12, 17)
+
+
+def test_inconsistent_chart_does_not_replace_verified_close(deployed):
+    clock, store, data = deployed
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
+    data["market"]["indicators"][0]["value"] = 555
+    assert cloud.refresh_snapshots()["sections"]["market"] == "upstream_partial"
+    assert cloud._key("market", clock.now.date()) not in store.files
+    assert cloud.read_snapshot("market").indicators[0].value == 550
+
+
+def test_data_health_uses_published_dates_without_live_market_calls(deployed, monkeypatch):
+    from backend.hosted import health
+
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 18, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    data["market"]["indicators"].append(sentiment("2026-12-17"))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    store.files.pop(cloud._key("spy", clock.now.date()))
+    clock.now += timedelta(hours=7)
+    monkeypatch.setattr(health, "datetime", cloud.datetime)
+    monkeypatch.setattr(crypto, "_recent", lambda *_: None)
+    monkeypatch.setattr(health, "_pages", lambda _: {"pages": {"status": "ok"}})
+    monkeypatch.setattr(cloud, "market_service", lambda: pytest.fail("Fetched live prices"))
+    monkeypatch.setenv("CRON_SECRET", "health-test")
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        before = store.reads.copy()
+        assert client.get("/api/health/data").status_code == 401
+        assert store.reads == before
+        result = client.get("/api/health/data", headers={"Authorization": "Bearer health-test"})
+    assert result.status_code == 200 and result.headers["cache-control"] == "private, no-store"
+    report = result.json()
+    assert report["status"] == "degraded"
+    assert {"fear_greed", "file.spy", "btc", "qqq"} <= set(report["issues"])
+    assert report["feeds"]["spy"] == {"as_of": "2026-12-18", "expected": "2026-12-18", "status": "ok"}
+    assert report["feeds"]["fear_greed"]["status"] == "stale"
+    assert report["feeds"]["XLK"]["status"] == "ok"
+    assert "history" not in result.text and "health-test" not in result.text
 
 
 def test_market_reuses_validated_histories_until_slot_changes_and_retries_missing_days(deployed, monkeypatch):
@@ -371,9 +459,21 @@ def test_failed_view_write_preserves_other_views_and_full_publication(deployed, 
         put(path, body)
 
     monkeypatch.setattr(store, "put", fail_view)
-    assert cloud.refresh_snapshots()["status"] == "complete"
+    result = cloud.refresh_snapshots()
+    assert result["status"] == "partial" and result["sections"]["market"] == "views_partial"
     for section in ("market", "summary", "spy"):
         assert (cloud._key(section, day) in store.files) == (section != failed)
+    # A new worker can restore just the missing view without refetching any source.
+    cloud._memory.clear()
+    before = store.files.copy()
+    monkeypatch.setattr(store, "put", put)
+    monkeypatch.setattr(cloud, "_fetch", lambda *_: pytest.fail("Refetched an immutable snapshot"))
+    monkeypatch.setattr(crypto, "refresh_crypto", lambda: "already_saved")
+    assert cloud.refresh_snapshots(settle=True)["status"] == "complete"
+    assert store.files.keys() - before.keys() == {cloud._key(failed, day)}
+    assert all(store.files[k] == body for k, body in before.items())
+    assert cloud.refresh_snapshots(settle=True)["status"] == "complete"
+    assert cloud.read_snapshot(failed).as_of == clock.now
 
 
 def test_market_upgrade_rebuilds_only_market_and_keeps_original_blobs(deployed):
@@ -477,6 +577,7 @@ def test_market_keeps_new_closes_and_recent_sentiment_during_a_cnn_outage(deploy
     warning = "CNN Fear & Greed: " + ("source returned an older session." if incoming else "data unavailable.")
     market["warnings"] = [warning]
     market["indicators"][0]["value"] = 555
+    market["indicators"][0]["history"][-1]["value"] = 555
     market["indicators"][1] = sentiment(incoming)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     cloud._memory.clear()
@@ -538,6 +639,7 @@ def test_optional_feed_outage_keeps_equities_fresh_until_saved_reading_expires(d
     market["warnings"] = [f"{info.label}: data unavailable from {info.source}."]
     market["indicators"][1] = {**reading, "as_of": None, "value": None, "history": []}
     market["indicators"][0]["value"] = 555
+    market["indicators"][0]["history"][-1]["value"] = 555
     clock.now = datetime.fromisoformat(f"{day}T23:00:00Z") + timedelta(days=limit)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
     spy, saved = snapshot_data("market")["indicators"]
@@ -719,6 +821,15 @@ def test_official_blob_sdk_sends_scoped_oidc_and_immutable_private_upload(monkey
         calls.append(request.method)
         assert request.headers["authorization"] == "Bearer local-test-token"
         assert request.headers["x-vercel-blob-store-id"] == "example"
+        if "url" in request.url.params:
+            assert request.url.params["url"] == path
+            if "PUT" not in calls:
+                return httpx2.Response(404, json={"error": {"code": "not_found"}})
+            return httpx2.Response(200, json={
+                "url": address, "downloadUrl": address, "pathname": path, "size": 10, "etag": "test",
+                "uploadedAt": "2026-12-10T23:15:00Z", "contentType": "application/gzip",
+                "contentDisposition": "attachment", "cacheControl": "max-age=86400",
+            })
         if request.method == "GET":
             assert str(request.url) == address
             if len(calls) == 1:
@@ -733,9 +844,11 @@ def test_official_blob_sdk_sends_scoped_oidc_and_immutable_private_upload(monkey
 
     with vercel_api.session(httpx_client_factory=lambda: httpx2.Client(transport=httpx2.MockTransport(transport))):
         assert client.get(path) is None
+        assert not client.exists(path)
         client.put(path, b"test bytes")
+        assert client.exists(path)
         assert client.get(path) == b"test bytes"
-    assert calls == ["GET", "PUT", "GET"]
+    assert calls == ["GET", "GET", "PUT", "GET", "GET"]
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown, ListFilter, RotateCcw } from "lucide-react";
 import Dropdown from "../../components/Dropdown";
 import { LoadingChart } from "../../components/Loading";
+import { analysis } from "../../lib/analysis";
 import { formatDate } from "../../lib/format";
 import { useHistory } from "../../lib/useHistory";
 import { useTabCache } from "../../lib/tabCache";
@@ -13,6 +14,7 @@ import MarketPage, { type MarketPageProps } from "../market/MarketPage";
 import "./MarketSignals.css";
 
 const sizedPresets = presets.map(preset => ({...preset, detail:<AddSize tier={preset.tier}/>}));
+const study = analysis("analyzeConditions", analyzeConditions);
 const fields = {
   drawdown: {
     label:"SPX drawdown", unit:"%", category:"Pullback", description:"SPX’s drop from its all-time closing high (ATH) as of each session.",
@@ -144,16 +146,17 @@ function HistoricalConditions(props: Props) {
   const invalid = filters.some(f => f.enabled && problem(f));
   const ready = !invalid && !unavailable && !loading && !!rules.length;
   // Skip partial runs as required feeds arrive, but keep reference ranges while editing.
-  const computed = useMemo(() => !loading && spx.points && rules.length ? analyzeConditions({
-    spx: spx.points, vix:vix.points, vxo,
-  }, rules, skipOverlaps) : null, [loading, spx.points, vix.points, vxo, rules, skipOverlaps]);
+  const query = useMemo(() => !loading && spx.points && rules.length
+    ? [{spx: spx.points, vix: vix.points, vxo}, rules, skipOverlaps] as const : undefined,
+    [loading, spx.points, vix.points, vxo, rules, skipOverlaps]);
+  const computed = study.useResult(query);
   // Never combine fresh SPX data with a previous VIX snapshot.
   const previous = useRef<{rules: Rule[]; skipOverlaps: boolean; result: ReturnType<typeof analyzeConditions>} | null>(null);
   useEffect(() => {
     if (ready && computed) previous.current = {rules, skipOverlaps, result: computed};
   }, [ready, computed, rules, skipOverlaps]);
   const last = previous.current;
-  const fallback = !ready && last?.rules === rules && last.skipOverlaps === skipOverlaps && last.result.episodes.length
+  const fallback = (!ready || !computed) && last?.rules === rules && last.skipOverlaps === skipOverlaps && last.result.episodes.length
     ? last.result : null;
   const result = fallback ?? computed;
   const missing = props.data?.indicators.filter(s => (s.id === "spx" || (volatility && s.id === "vix"))
@@ -195,7 +198,8 @@ function HistoricalConditions(props: Props) {
           {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
         </section>
       : <div className="panel hc-results">
-          <LoadingChart label={!props.data ? "Loading market data…" : loading ? "Loading market history…" : "Loading 1986–89 history…"}/>
+          <LoadingChart label={!props.data ? "Loading market data…" : loading ? "Loading market history…"
+            : !computed ? "Checking historical matches…" : "Loading 1986–89 history…"}/>
         </div>}
   </div>;
 }

@@ -44,6 +44,22 @@ it("rejects a material closing break between pivots even after the price recover
   expect(trendLines(bars, 0, 36)).toEqual([]);
 });
 
+it("does not count clusters of nearby wick lows as extra tests of support", () => {
+  const bars = sessions();
+  for (const i of [6, 10, 26, 30]) bars[i].low = 96;
+  expect(trendLines(bars, 0, 36)).toEqual([
+    {side: "Support", start: 6, end: 36, from: 96, to: 96, anchors: [6, 30]},
+  ]);
+});
+
+it("prefers closer contacts when two support lines have the same number of pivots", () => {
+  const bars = sessions();
+  bars[6].low = bars[30].low = 97;
+  bars[14].low = 95;
+  bars[22].low = 96;
+  expect(trendLines(bars, 0, 36)[0].anchors).toEqual([14, 22, 30]);
+});
+
 it("limits the extension of a two-turn line and never uses a pivot outside the window", () => {
   const bars = sessions(60);
   bars[6].low = 98;

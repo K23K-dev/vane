@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
+from backend.health import observe
 from backend.market.sessions import EASTERN
 from backend.settings import Settings
 
@@ -354,6 +355,7 @@ class EarningsService:
         started = monotonic()
         lease = self.cache.root / "earnings-calendar" / "refresh.sqlite3"
         try:
+            lease.parent.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(lease, timeout=30)) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 current = now + timedelta(seconds=monotonic() - started)
@@ -361,7 +363,7 @@ class EarningsService:
                 if self._fresh(updated, current):
                     return updated
                 return self._fetch(client, now, saved)
-        except sqlite3.Error:
+        except (OSError, sqlite3.Error):
             return self._failed(saved, now, "The earnings refresh is temporarily unavailable.")
 
     def _fetch(self, client: httpx.Client | None, now: datetime, saved: EarningsCalendar | None) -> EarningsCalendar:
@@ -426,4 +428,6 @@ def earnings_service() -> EarningsService:
 
 @router.get("/api/earnings", response_model=EarningsCalendar)
 def earnings_calendar(wait: bool = False) -> EarningsCalendar:
-    return earnings_service().upcoming(None, datetime.now(UTC), wait=wait)
+    schedule = earnings_service().upcoming(None, datetime.now(UTC), wait=wait)
+    observe("earnings", schedule.fetched_at, fallback=schedule.refreshing)
+    return schedule

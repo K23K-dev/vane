@@ -4,14 +4,13 @@ import { exponentialMovingAverage, halvingCycle, halvings, simpleMovingAverage }
 import { formatDate, money } from "../lib/format";
 import { readLocalJson, saveLocal } from "../lib/storage";
 import type { Observation } from "../lib/market";
-import type { Candle } from "./candles";
+import type { CandleChart } from "./candles";
 import { candleX } from "./MarketCandles";
 import "./PriceOverlays.css";
 
 const periods = [50, 200] as const;
 const defaults = { 50: true, 200: true, cycle: false, log: true };
 type Settings = typeof defaults;
-type Chart = {bars: Candle[]; slots: number};
 
 function preferences(key: string): Settings {
   const stored = readLocalJson(key) as Partial<Settings> | null;
@@ -77,7 +76,7 @@ export function OverlayControls({ overlays, lines, index, date, onCycle, symbol 
 }
 
 export const AveragePaths = memo(function AveragePaths({ lines, chart, points, x, y }: {
-  lines: Lines; chart: Chart | null; points: Observation[];
+  lines: Lines; chart: CandleChart | null; points: Observation[];
   x: (point: Observation) => number; y: (value: number) => number;
 }) {
   return <g aria-hidden="true">{lines.map(({days, enabled, values}) => {
@@ -97,7 +96,7 @@ export const AveragePaths = memo(function AveragePaths({ lines, chart, points, x
 });
 
 // Place each anniversary inside its actual candle, even for weekly or monthly bars.
-function position(date: string, chart: Chart, first: string, last: string) {
+function position(date: string, chart: CandleChart, first: string, last: string) {
   if (date <= first) return 0;
   if (date > last) return 100;
   const time = Date.parse(date);
@@ -109,7 +108,7 @@ function position(date: string, chart: Chart, first: string, last: string) {
 }
 
 export const CycleGuide = memo(function CycleGuide({ chart, first, last }: {
-  chart: Chart; first: string; last: string;
+  chart: CandleChart; first: string; last: string;
 }) {
   const years = halvings.flatMap((start, i) => {
     const stops: string[] = [];

@@ -5,8 +5,6 @@
   font-variant-numeric: tabular-nums;
 }
 .pc-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
-.pc-head h2 { display: flex; align-items: center; gap: 9px; }
-.pc-head h2 svg { color: var(--accent); stroke-width: 2; }
 .pc-head .market-segment button { min-height: 30px; padding-inline: 11px; }
 .pc-legend {
   display: grid;

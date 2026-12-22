@@ -1,11 +1,14 @@
-// UTC trading dates. A leap-day anniversary falls on February 28 in a shorter year.
-export function anniversary(start: number, years: number) {
+// Preserve the UTC trading day, clamped to the end of a shorter month.
+export function shiftMonths(start: string | number, months: number) {
   const date = new Date(start);
   const day = date.getUTCDate();
-  date.setUTCFullYear(date.getUTCFullYear() + years);
+  date.setUTCMonth(date.getUTCMonth() + months);
   if (date.getUTCDate() !== day) date.setUTCDate(0);
   return date.getTime();
 }
+
+export const anniversary = (start: number, years: number) => shiftMonths(start, 12 * years);
+export const yearsBefore = (end: string, years: number) => new Date(shiftMonths(end, -12 * years)).toISOString().slice(0, 10);
 
 /** Compound a growth factor (1.1 for a 10% gain) over actual calendar years. */
 export function cagrPct(growth: number, start: number, end: number) {

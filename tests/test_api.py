@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi.testclient import TestClient
 
+from backend import health
 from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.main import create_app
 from backend.prices.models import ChartResponse, SearchResponse
@@ -61,6 +62,27 @@ def test_frontend_revalidates_entry_and_caches_versioned_assets(tmp_path):
     assert entry.text == "Dashboard" and entry.headers["cache-control"] == "no-cache"
     assert "immutable" in client.get("/assets/index-abcd1234.js").headers["cache-control"]
     assert client.get("/", headers={"If-None-Match": entry.headers["etag"]}).headers["cache-control"] == "no-cache"
+
+
+def test_data_health_tracks_observations_separately_from_liveness(tmp_path, monkeypatch):
+    client, _ = client_and_service(tmp_path)
+    monkeypatch.setattr(health, "_local_market", {})
+    monkeypatch.setattr(health, "_observed", {})
+    assert client.get("/api/health/data").json()["status"] == "idle"
+    client.get("/api/chart/ABC")
+    dates = {s.id: date(2026, 11, 11) for s in health.INDICATORS}
+    dates.update(dict.fromkeys(health.SECTORS, date(2026, 11, 11)))
+    dates["effr"] = dates["treasury10y"] = dates["yield_curve"] = date(2026, 11, 10)
+    monkeypatch.setattr(health, "_local_market", dates)
+    report = health.report(datetime(2026, 11, 11, 23, tzinfo=UTC))
+    assert report["status"] == "ok"  # Veterans Day is a federal holiday but equities traded.
+    assert report["observed"]["technicals"]["status"] == "missing"
+    dates["spy"] = date(2000, 1, 1)
+    result = client.get("/api/health/data")
+    assert result.json()["status"] == "degraded"
+    assert result.json()["feeds"]["spy"]["status"] == "stale"
+    assert "ABC" not in result.text
+    assert client.get("/api/health").json()["status"] == "ok"
 
 
 def test_search_empty_results_are_a_successful_state(tmp_path) -> None:

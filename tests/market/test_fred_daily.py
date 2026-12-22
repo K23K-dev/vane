@@ -51,7 +51,9 @@ def test_batch_is_consumed_by_vercel_without_direct_fred_requests(tmp_path, monk
         return httpx.Response(200, content=raw)
 
     with httpx.Client(transport=httpx.MockTransport(build)) as client:
-        assert daily.build_daily(client, NOW, tmp_path)
+        published = daily.build_daily(client, NOW, tmp_path)
+    assert published and not published.fallback
+    assert published.observations == dict.fromkeys(daily._START, NOW.date())
     assert fetched == [list(daily._START)]
 
     monkeypatch.setenv("VANE_SERVERLESS", "1")
@@ -82,7 +84,9 @@ def test_bad_or_truncated_batch_keeps_prior_publication(tmp_path, bad):
     with httpx.Client(transport=httpx.MockTransport(
         lambda request: httpx.Response(200, content=saved if str(request.url) == MIRROR else bad)
     )) as client:
-        assert daily.build_daily(client, NOW, tmp_path)
+        published = daily.build_daily(client, NOW, tmp_path)
+    assert published and published.fallback
+    assert published.observations["DGS3MO"] == NOW.date()
     assert (tmp_path / daily.DAILY_FILE).read_bytes() == saved
 
 

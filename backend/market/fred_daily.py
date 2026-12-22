@@ -8,6 +8,7 @@ import zlib
 from datetime import date, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
+from typing import NamedTuple
 from zipfile import BadZipFile, ZipFile
 
 import httpx
@@ -67,7 +68,12 @@ def daily_history(client: httpx.Client, symbol: str, today: date) -> list[tuple[
     return list(_histories(raw, today, symbol)[symbol].items())
 
 
-def build_daily(client: httpx.Client, now: datetime, output: Path) -> bool:
+class DailyPublication(NamedTuple):
+    observations: dict[str, date]
+    fallback: bool
+
+
+def build_daily(client: httpx.Client, now: datetime, output: Path) -> DailyPublication | None:
     """Publish all six series together, retaining the last good archive on a partial download."""
     today = now.date()
     previous = {}
@@ -76,16 +82,19 @@ def build_daily(client: httpx.Client, now: datetime, output: Path) -> bool:
         previous = _histories(saved, today)
     except (httpx.HTTPError, ValueError) as exc:
         log.info("Daily FRED mirror unavailable (%s).", type(exc).__name__)
+    fallback = False
     try:
         raw = client.get(FRED_CSV, params={"id": ",".join(_START)}, timeout=30).raise_for_status().content
-        if not previous or raw != saved:
+        if previous and raw == saved:
+            current = previous
+        else:
             current = _histories(raw, today)
             if any(not points.keys() <= current[name].keys() for name, points in previous.items()):
                 raise ValueError("Daily FRED archive lost previous observations")
     except (httpx.HTTPError, ValueError) as exc:
         log.warning("Daily FRED backup refresh failed (%s).", type(exc).__name__)
         if not previous:
-            return False
-        raw = saved
+            return None
+        raw, current, fallback = saved, previous, True
     atomic_write(output / DAILY_FILE, raw)
-    return True
+    return DailyPublication({name: next(reversed(points)) for name, points in current.items()}, fallback)

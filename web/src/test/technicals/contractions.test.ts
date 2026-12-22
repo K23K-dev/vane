@@ -1,20 +1,20 @@
 import { expect, it } from "vitest";
 import { contractions } from "../../features/technicals/contractions";
+import { scanPatterns } from "../../features/technicals/patterns";
 import { swingHistory } from "../../features/technicals/trends";
 import type { Bar } from "../../features/technicals/types";
 import { bars } from "./bars";
 
-// Four turns at sessions 4, 12, 20, 28 followed by three confirming bars.
-function turns(a: number, b: number, c: number, d: number) {
+// Turns every eight sessions starting at index 4, then three confirming bars.
+function turns(...pivots: number[]) {
   const prices: number[] = [];
   function leg(start: number, end: number, n: number) {
     for (let i = 0; i < n; i++) prices.push(start + (end - start) * i / n);
   }
-  leg(100, a, 4);
-  leg(a, b, 8);
-  leg(b, c, 8);
-  leg(c, d, 8);
-  leg(d, (d + c) / 2, 4);
+  leg(100, pivots[0], 4);
+  for (let i = 1; i < pivots.length; i++) leg(pivots[i - 1], pivots[i], 8);
+  const last = pivots.at(-1)!;
+  leg(last, (last + pivots.at(-2)!) / 2, 4);
   return prices;
 }
 
@@ -23,6 +23,14 @@ const mirror = (prices: number[]) => prices.map(p => 200 - p);
 const rising = turns(110, 90, 114, 102);
 const ascending = turns(110, 90, 110, 98);
 const symmetrical = turns(110, 90, 106, 94);
+
+it("measures a downward triangle break and the following close against the lower rail", () => {
+  const history = bars([...ascending, 96, 101]);
+  const p = scanPatterns(history).find(p => p.kind === "Ascending triangle")!;
+  const atr = swingHistory(history).ranges[p.end];
+  expect(p.quality?.strength).toBeCloseTo((p.invalidation - 96) / atr);
+  expect(p.quality?.followUp).toEqual({label: "Failed break", index: 33});
+});
 
 it.each([
   {kind: "Rising wedge", setup: rising, upper: 117.75, lower: 103.25, up: "Failed", down: "Breakout"},
@@ -59,6 +67,22 @@ it("uses the projected levels and waits for a strict closing break, ignoring lat
   expect(scan(bars([...inside, 103.6]))[0]).toMatchObject({
     status: "Breakout", end: 34, trigger: 103.5, invalidation: 94.5, detail: "63% narrower",
   });
+});
+
+it("counts independent rail contacts and freezes the fit before the breakout", () => {
+  const prices = turns(110, 90, 110, 93, 110, 96);
+  const expected = {kind: "Ascending triangle", railFit: "Clear", railTouches: [3, 3]};
+  expect(scan(bars(prices))[0]).toMatchObject({...expected, status: "Forming"});
+  expect(scan(bars([...prices, 120, 80]))[0]).toMatchObject({...expected, status: "Breakout"});
+});
+
+it("marks borderline slopes ambiguous and rejects excessive backwards projection on either rail", () => {
+  const borderline = turns(110, 90, 112, 100);
+  const steep = turns(110, 90, 115, 106); // 8 of the opening 30 points never traded.
+  for (const shape of [borderline, mirror(borderline)]) {
+    expect(scan(bars(shape))[0]).toMatchObject({railFit: "Ambiguous", railTouches: [2, 2]});
+  }
+  for (const shape of [steep, mirror(steep)]) expect(scan(bars(shape))).toEqual([]);
 });
 
 it("rejects parallel, expanding, barely narrowing or already breached shapes", () => {

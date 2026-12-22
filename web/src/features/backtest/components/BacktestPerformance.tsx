@@ -42,13 +42,12 @@ export default function BacktestPerformance({result}: {result: Result}) {
       <span>{s.name}</span>
     </span>;
   }
-  const seriesHeaders = series.map((s, i) => <th key={i} scope="col">{name(s, i)}</th>);
   return <section className="panel bt-stats" ref={panel} aria-label="Performance">
     <h2><Table2 size={17} aria-hidden="true"/>Performance</h2>
     <div className="bt-scroll">
       <table aria-label="Portfolio comparison" className={compact ? "bt-transposed" : undefined} data-count={series.length}>
         {compact ? <>
-          <thead><tr><th scope="col">Metric</th>{seriesHeaders}</tr></thead>
+          <thead><tr><th scope="col">Metric</th>{series.map((s, i) => <th key={i} scope="col">{name(s, i)}</th>)}</tr></thead>
           <tbody>{metrics.map(metric => <tr key={metric.label}>
             <th scope="row">{metric.label}</th>
             {series.map((s, i) => <td key={i}>{metric.render(s, ratios?.[i], true)}</td>)}

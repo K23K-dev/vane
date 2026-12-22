@@ -69,6 +69,7 @@ def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashbo
     brief = dashboard.get("/api/market/summary").json()
     spy, qqq, sentiment, debt, spx = brief["indicators"]
     assert brief["partial_history"] == ["spy", "fear_greed", "margin_debt", "spx"]
+    assert brief["history_start"] == {"spy": "2025-01-01"}
     assert brief["warnings"] == ["example"]
     assert [len(item["history"]) for item in brief["indicators"]] == [63, 10, 28, 28, 280]
     assert brief["prior_highs"] == {

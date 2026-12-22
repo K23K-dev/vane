@@ -1,4 +1,5 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { IDBFactory } from "fake-indexeddb";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import App from "../App";
@@ -312,15 +313,18 @@ describe("Vane", () => {
       history: [{date: "2026-12-10", value: 101}]};
     await act(async () => { finishSummary(Response.json({as_of: "2026-12-10T23:00:00Z", partial_history: ["spy"],
       indicators: [spy], sectors: [], warnings: [], intraday_enabled: true})); });
-    expect(load.mock.calls.at(-1)?.[0]).toBe("/api/market/history/spy");
+    expect(load).toHaveBeenCalledTimes(2);
     expect(chart).toHaveTextContent("$105.00+3.96%");
     expect(within(chart).getByRole("img")).toBe(plot);
+    await act(async () => { fireEvent.click(within(chart).getByText("All")); });
+    expect(load.mock.calls.at(-1)?.[0]).toBe("/api/market/history/spy");
+    fireEvent.click(within(chart).getByText("1D"));
     await act(async () => { finishHistory(Response.json(spy)); });
     expect(within(chart).getByRole("img")).toBe(plot);
     expect(within(chart).getByText("1D")).toHaveAttribute("aria-pressed", "true");
     expect(within(chart).getByText("All")).toBeVisible();
     expect(load).toHaveBeenCalledTimes(3);
-    expect(localStorage.getItem("vane.market-spy.v1")).not.toContain("2026-12-11");
+    expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
   });
 
   it("starts hosted prices alongside the summary, then uses the verified close without a second fetch", async () => {
@@ -392,6 +396,7 @@ describe("Vane", () => {
   });
 
   it("restores a recent overview and chart while refreshing, and discards expired data", async () => {
+    vi.stubGlobal("indexedDB", new IDBFactory());
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-11T21:00:00Z"));
     const spy = { id: "spy", label: "SPY", unit: "usd", value: 601, change: 1, change_pct: 0.17,
@@ -417,7 +422,7 @@ describe("Vane", () => {
     expect(screen.getByText("Saved overview")).toBeVisible();
     expect(screen.queryByText("Loading market history…")).toBeNull();
     expect(screen.getByRole("region", {name: "Market indicators"})).toHaveAttribute("aria-busy", "false");
-    expect(screen.getByRole("img", {name: /SPY history/})).toBeVisible();
+    expect(await screen.findByRole("img", {name: /SPY history/})).toBeVisible();
     expect(history).toHaveBeenCalledTimes(1);
     expect(market).toHaveBeenCalledTimes(2);
     next.unmount();

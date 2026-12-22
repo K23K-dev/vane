@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { ChevronDown, CircleAlert, Plus, X } from "lucide-react";
 import Dropdown from "../../../components/Dropdown";
 import { money } from "../../../lib/format";
-import { entryBudget, validateEntry } from "../entry";
+import { entryBudget, usesDipOrders, usesMonthlyOrders, validateEntry } from "../entry";
 import { entryFrom, sizeOrders, type EntryDraft } from "../useBacktest";
 import "./EntryEditor.css";
 
@@ -10,7 +10,6 @@ export const entryLabels = {lump:"Lump sum", dca:"DCA", dip:"Buy the dip", hybri
 const options = (Object.keys(entryLabels) as EntryDraft["mode"][]).map(value => ({value, label:entryLabels[value]}));
 const defaultEntry: EntryDraft = {mode:"lump", months:"12", reservePct:"0", tiers:[]};
 const cents = (n: number) => Math.round(n * 100);
-const isTiered = (mode: EntryDraft["mode"]) => mode === "dip" || mode === "hybrid";
 
 type PlanProps = { entry: EntryDraft; initial: number; prefix: string; change: (next: EntryDraft) => void };
 
@@ -22,7 +21,7 @@ export default function EntryEditor({entry = defaultEntry, initial, prefix, chan
   useLayoutEffect(() => {
     if (expanded) panel.current?.scrollIntoView?.({block:"nearest"});
   }, [expanded, mode]);
-  const duration = mode === "dca" || mode === "hybrid" ? " · " + months + " mo" : "";
+  const duration = usesMonthlyOrders(mode) ? " · " + months + " mo" : "";
   const summary = entryLabels[mode] + duration + " · " + Number(reservePct) + "% cash";
   let invalid = false;
   if (!expanded && initial >= 1 && entry !== defaultEntry) {
@@ -43,8 +42,8 @@ export default function EntryEditor({entry = defaultEntry, initial, prefix, chan
 
 function EntryFields({entry, initial, prefix, change}: PlanProps) {
   const { mode, reservePct, months, tiers } = entry;
-  const tiered = isTiered(mode);
-  const scheduled = mode === "dca" || mode === "hybrid";
+  const tiered = usesDipOrders(mode);
+  const scheduled = usesMonthlyOrders(mode);
   const budget = Math.max(0, entryBudget(initial, Number(reservePct)));
   const ordered = tiered ? tiers.reduce((sum, t) => sum + cents(Number(t.amount)), 0) / 100 : 0;
   const remainder = cents(budget - ordered) / 100;

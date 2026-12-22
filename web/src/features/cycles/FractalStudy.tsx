@@ -4,6 +4,8 @@ import { priceTicks } from "../../charts/axes";
 import { moveCursor, pointerFraction } from "../../charts/interaction";
 import { groupCandles } from "../../charts/candles";
 import { CandleMarks } from "../../charts/MarketCandles";
+import { LoadingChart } from "../../components/Loading";
+import { analysis } from "../../lib/analysis";
 import { formatDate, signedPct } from "../../lib/format";
 import type { Observation } from "../../lib/market";
 import { useMacro } from "../macro/macroData";
@@ -11,6 +13,7 @@ import { findFractals, laterReturn, lookahead, move, type RateDirection } from "
 import "./Fractals.css";
 
 const periods = [[63, "3M"], [126, "6M"], [252, "1Y"]] as const;
+const search = analysis("findFractals", findFractals);
 const current = "var(--accent)", past = "var(--comparison)";
 
 function path(series: Observation[], x: (i: number) => number, y: (v: number) => number,
@@ -149,8 +152,10 @@ export default function FractalStudy({history}: {history: Observation[]}) {
   const [bars, setBars] = useState(true);
   const [preferRates, setPreferRates] = useState(true);
   const fedFunds = useMacro().data?.series.fedfunds;
-  const {matches, candles, currentRates} = useMemo(() =>
-    findFractals(history, sessions, fedFunds, preferRates), [history, sessions, fedFunds, preferRates]);
+  const query = useMemo(() => [history, sessions, fedFunds, preferRates] as const,
+    [history, sessions, fedFunds, preferRates]);
+  const result = search.useResult(query);
+  const {matches = [], candles = false, currentRates} = result ?? {};
   const usingRates = preferRates && !!currentRates;
   const closest = matches.slice(0, 5);
   const rank = Math.max(0, closest.findIndex(m => history[m.end].date === choice));
@@ -168,13 +173,14 @@ export default function FractalStudy({history}: {history: Observation[]}) {
   const horizons = sessions === 252 ? [63, 126] : [21, 63];
   return <section className="market-panel fractals" aria-label="Historical pattern search">
     <header>
-      <h2 title={candles ? undefined : "Incomplete candles. Matching daily closes only."}>SPX fractals</h2>
+      <h2 title={result && !candles ? "Incomplete candles. Matching daily closes only." : undefined}>SPX fractals</h2>
       <div className="market-range" role="group" aria-label="Lookback">
         {periods.map(([n, name]) => <button key={n} type="button" aria-pressed={n === sessions}
           onClick={() => {if (n !== sessions) select(n);}}>{name}</button>)}
       </div>
     </header>
-    {!match ? <p role="status">No earlier {sessions}-session pattern fits this search.</p> :
+    {!result ? <LoadingChart label="Finding matching periods…"/> :
+      !match ? <p role="status">No earlier {sessions}-session pattern fits this search.</p> :
       <div className="fractal-columns">
         <div className="fractal-main">
           <Overlay key={history[match.end].date + "-" + sessions + bars} history={history} end={match.end} sessions={sessions}

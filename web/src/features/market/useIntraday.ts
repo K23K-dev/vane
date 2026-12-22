@@ -177,7 +177,7 @@ function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
 
 // The intraday feed stays in the visible dashboard and never enters the daily cache.
 export function useIntraday(enabled: boolean, revision?: number) {
-  const [session, setSession] = useState<{feed?: Feed; warning?: string | null}>({});
+  const [session, setSession] = useState<{feed?: Feed; warning?: string | null; settled?: boolean}>({});
   useEffect(() => {
     if (!enabled) {
       setSession({});
@@ -187,22 +187,23 @@ export function useIntraday(enabled: boolean, revision?: number) {
       let received: Feed | undefined;
       function receive(frame: Frame) {
         if (frame.configured === false && frame.done === true) {
-          setSession({});
+          setSession({settled: true});
           return;
         }
         const feed = merge(received, validatedPrices(frame));
         received = feed;
         setSession(previous => {
           const latest = merge(previous.feed, feed, frame.done);
-          return {feed: latest, warning: frame.done ? latest.warning : previous.warning};
+          return {feed: latest, warning: frame.done ? latest.warning : previous.warning,
+            settled: previous.settled || frame.done};
         });
       }
       try {
         await fetchStream("/api/market/intraday?stream=1", signal, (response, request) =>
           readFrames(response, request, receive));
       } catch {
-        if (!signal.aborted) setSession(previous => previous.feed ? {...previous, warning: incomplete}
-          : {warning: "Intraday prices unavailable. Showing daily closes."});
+        if (!signal.aborted) setSession(previous => ({...previous, settled: true,
+          warning: previous.feed ? incomplete : "Intraday prices unavailable. Showing daily closes."}));
       }
     });
   }, [enabled, revision]);

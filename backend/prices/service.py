@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 from backend.errors import SecurityNotFoundError, UpstreamDataError
-from backend.market.sessions import CLOSE_GRACE, latest_close, next_close
+from backend.market.sessions import CLOSE_GRACE, latest_close, next_close, regular_close
 from backend.prices.models import (
     ChartRange,
     ChartResponse,
@@ -71,9 +71,15 @@ class ChartService:
         history = self.prices.history(security.ticker, chart_range)
         through = history.bars[-1].date if history.bars else None
         completed, refresh = chart_schedule(requested_at, through)
+        # Adjacent trading sessions tell the scanner when a week or month is
+        # complete, including Friday holidays and a partial candle at the end.
+        last = next((bar.date for bar in reversed(history.bars) if bar.date <= completed), None)
+        first = history.bars[0].date if last else None
         return ChartResponse(
             ticker=security.ticker, company_name=security.company_name, exchange=security.exchange,
             currency=history.currency, as_of=through, completed_session=completed, refresh_at=refresh,
+            previous_session=latest_close(regular_close(first) - CLOSE_GRACE).date() if first else None,
+            next_session=next_close(regular_close(last)).date() if last else None,
             fetched_at=datetime.now(UTC), sources={"prices": history.source},
             warnings=list(history.warnings), prices=list(history.bars),
         )

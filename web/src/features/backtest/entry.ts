@@ -16,6 +16,9 @@ export type EntrySummary = {
   fills: (Order & {date: string})[];
 };
 
+export const usesDipOrders = (mode: EntryPlan["mode"]) => mode === "dip" || mode === "hybrid";
+export const usesMonthlyOrders = (mode: EntryPlan["mode"]) => mode === "dca" || mode === "hybrid";
+
 export function entryBudget(initial: number, reservePct: number) {
   return Math.round(initial * (100 - reservePct) + 1e-8) / 100;
 }
@@ -31,13 +34,13 @@ export function validateEntry(plan: EntryPlan, initial: number, name: string) {
   const budget = entryBudget(initial, reservePct);
   if (!budget) throw new Error("Leave at least one cent to invest in " + name + ".");
   const available = Math.round(budget * 100);
-  if ((mode === "dca" || mode === "hybrid") && (!Number.isInteger(months) || months < 2 || months > 120)) {
+  if (usesMonthlyOrders(mode) && (!Number.isInteger(months) || months < 2 || months > 120)) {
     throw new Error("Choose 2 to 120 whole months for " + name + ".");
   }
   if (mode === "dca" && available < months) {
     throw new Error("Leave at least one cent per scheduled purchase in " + name + ".");
   }
-  if (mode !== "dip" && mode !== "hybrid") return;
+  if (!usesDipOrders(mode)) return;
   if (!Array.isArray(tiers) || !tiers.length || tiers.length > 10) {
     throw new Error("Use one to ten dip tiers in " + name + ".");
   }
@@ -105,32 +108,29 @@ export function entryOrders(portfolio: Portfolio, initial: number, dates: string
     fills.push({amount, drop});
     orders.set(index, fills);
   }
-  if (!plan || plan.mode === "lump") {
-    place(0, budget);
-  } else {
-    const tiers = plan.mode === "dca" ? [] : plan.tiers;
-    if (plan.mode !== "dip") {
-      // Split whole cents evenly, putting rounding remainders in earlier months.
-      let cents = Math.round(budget * 100) - tiers.reduce((sum, t) => sum + Math.round(t.amount * 100), 0);
-      let remaining = plan.months;
-      for (let i = 0; i < dates.length && cents > 0; i++) {
-        if (i && months[i] === months[i - 1]) continue;
-        const purchase = Math.ceil(cents / remaining);
-        place(i, purchase / 100);
-        cents -= purchase;
-        remaining--;
-      }
+  const tiers = plan && usesDipOrders(plan.mode) ? plan.tiers : [];
+  if (!plan || plan.mode === "lump") place(0, budget);
+  else if (usesMonthlyOrders(plan.mode)) {
+    // Split whole cents evenly, putting rounding remainders in earlier months.
+    let cents = Math.round(budget * 100) - tiers.reduce((sum, t) => sum + Math.round(t.amount * 100), 0);
+    let remaining = plan.months;
+    for (let i = 0; i < dates.length && cents > 0; i++) {
+      if (i && months[i] === months[i - 1]) continue;
+      const purchase = Math.ceil(cents / remaining);
+      place(i, purchase / 100);
+      cents -= purchase;
+      remaining--;
     }
-    if (tiers.length) {
-      const drops = basketDrops(portfolio, histories, dates[dates.length - 2]);
-      let next = 0;
-      for (let i = 1; i < dates.length && next < tiers.length; i++) {
-        // Even when already in a dip at entry, trade one shared close after observing it.
-        const signal = drops.get(dates[i - 1])!;
-        while (next < tiers.length && signal + 1e-10 >= tiers[next].drop) {
-          const tier = tiers[next++];
-          place(i, tier.amount, tier.drop);
-        }
+  }
+  if (tiers.length) {
+    const drops = basketDrops(portfolio, histories, dates[dates.length - 2]);
+    let next = 0;
+    for (let i = 1; i < dates.length && next < tiers.length; i++) {
+      // Even when already in a dip at entry, trade one shared close after observing it.
+      const signal = drops.get(dates[i - 1])!;
+      while (next < tiers.length && signal + 1e-10 >= tiers[next].drop) {
+        const tier = tiers[next++];
+        place(i, tier.amount, tier.drop);
       }
     }
   }

@@ -4,6 +4,7 @@ import { changeLabel, level, observationDate, sentimentLabel, type Indicator, ty
 import { drawdownLabel, type Drawdown, type DrawdownPoint } from "./drawdown";
 import type { CtaPoint } from "./cta";
 import { formatDate, money, signedPct } from "../lib/format";
+import { shiftMonths } from "../lib/returns";
 import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
@@ -14,6 +15,7 @@ import { useForwardArchive } from "./useForwardArchive";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
+const chartMonths = [1, 3, 12, 24, 60, 120, 360];
 
 // Keep each original observation selectable, even when several share a pixel.
 function firstAtOrAfter(points: Observation[], target: number) {
@@ -27,22 +29,14 @@ function firstAtOrAfter(points: Observation[], target: number) {
   return low;
 }
 
-function monthsBefore(date: string, months: number) {
-  const cutoff = new Date(date);
-  const day = cutoff.getUTCDate();
-  cutoff.setUTCMonth(cutoff.getUTCMonth() - months);
-  if (cutoff.getUTCDate() !== day) cutoff.setUTCDate(0); // Clamp to the last day of a shorter month.
-  return cutoff.getTime();
-}
-
 function rangeStarts(history: Observation[], shortRanges: boolean) {
   const starts = new Map<number, number>();
   const latest = history.at(-1);
   if (!latest) return starts;
   let previous = history.length - 1;
-  const periods = shortRanges || latest.open != null ? [1, 3, 12, 24, 60, 120, 360] : [12, 24, 60, 120, 360];
+  const periods = shortRanges || latest.open != null ? chartMonths : chartMonths.slice(2);
   for (const months of periods) {
-    const start = firstAtOrAfter(history, monthsBefore(latest.date, months));
+    const start = firstAtOrAfter(history, shiftMonths(latest.date, -months));
     if (!start) break; // The entire history is already available under All.
     if (start < previous) {
       starts.set(months, start);
@@ -81,7 +75,7 @@ export function historicalRanks(history: Observation[], current: Observation, ki
   let cursor = end;
   let below = 0;
   return periods.map(years => {
-    const cutoff = years ? monthsBefore(date, years * 12) : 0;
+    const cutoff = years ? shiftMonths(date, -12 * years) : 0;
     const start = years ? firstAtOrAfter(history, cutoff) : 0;
     while (cursor > start) {
       cursor--;
@@ -168,9 +162,11 @@ type Props = {
   notice?: string;
   intraday?: Intraday;
   intradayOnly?: boolean;
+  historyStart?: string;
+  requestDaily?: () => void;
 };
 
-export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly }: Props) {
+export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly, historyStart, requestDaily }: Props) {
   const isCape = indicator.id === "cape";
   const isForwardPE = indicator.id === "forward_pe";
   const isCta = indicator.id === "cta";
@@ -201,6 +197,14 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   }, [archive, indicator.history, compare, margin]);
   const end = Date.parse(all.at(-1)?.date ?? "");
   const ranges = useMemo(() => rangeStarts(all, isForwardPE || isCta), [all, isForwardPE, isCta]);
+  const periods = useMemo(() => {
+    if (!intradayOnly) return [...ranges.keys(), null];
+    if (!requestDaily || !intraday) return [];
+    // Older summaries lack the start date. Actual ranges take over as soon as daily data arrives.
+    const available = chartMonths.filter(n => !historyStart || shiftMonths(intraday.day, -n) > Date.parse(historyStart));
+    return [...available, null];
+  }, [ranges, intradayOnly, requestDaily, intraday, historyStart]);
+  const loadingDaily = requestDaily && period !== undefined && period !== "1D" && !notice;
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
   const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
@@ -307,7 +311,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const reading = debt?.balance ?? current?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
     data-chart={isCta ? "cta" : margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
-    {notice && <p className="chart-notice" role="status">{notice}</p>}
+    {(notice || loadingDaily) && <p className="chart-notice" role="status">{notice ?? "Loading daily history…"}</p>}
     <div className="market-history-top">
       <div className="market-history-heading">
         <h2>{isCape ? "Shiller P/E" : indicator.label}
@@ -322,8 +326,12 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       </div>
       {(ranges.size > 0 || intraday) && <div className="market-range" role="group" aria-label="Chart period">
         {intraday && <button type="button" aria-pressed={!!day} onClick={() => {setPeriod("1D"); setHover(null);}}>1D</button>}
-        {!intradayOnly && [...ranges.keys(), null].map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
-          onClick={() => { if (cycle) setCyclePeriod(n); else setPeriod(n); setHover(null); }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
+        {periods.map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
+          aria-busy={loadingDaily && period === n}
+          onClick={() => {
+            if (cycle) setCyclePeriod(n); else setPeriod(n);
+            if (requestDaily) requestDaily(); else setHover(null);
+          }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
       </div>}
     </div>
     <div className="market-reading">

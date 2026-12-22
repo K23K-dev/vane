@@ -44,6 +44,19 @@ def trading_day(day: date) -> bool:
     return True
 
 
+def federal_session_on_or_before(day: date) -> date:
+    """Last day common to equity and federal feeds, inclusive."""
+    while True:
+        # Federal holidays when equities can still trade.
+        columbus = day.month == 10 and day.weekday() == 0 and 8 <= day.day <= 14
+        veterans = date(day.year, 11, 11)
+        observed = veterans + {5: -DAY, 6: DAY}.get(veterans.weekday(), timedelta())
+        new_year_eve = (day.month, day.day, day.weekday()) == (12, 31, 4)
+        if trading_day(day) and not (columbus or day == observed or new_year_eve):
+            return day
+        day -= DAY
+
+
 def session(now: datetime) -> tuple[datetime, datetime]:
     local = now.astimezone(EASTERN)
     day = local.date() if local.time() >= time(9, 30) else local.date() - DAY

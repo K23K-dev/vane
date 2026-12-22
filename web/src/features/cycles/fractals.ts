@@ -1,7 +1,7 @@
 import { hasPrices } from "../../charts/candles";
 import { monthIndex } from "../../lib/format";
 import type { Observation } from "../../lib/market";
-import { anniversary } from "../../lib/returns";
+import { yearsBefore } from "../../lib/returns";
 
 export type RateDirection = "rising" | "steady" | "falling";
 type Match = { end: number; gap: number; rates?: RateDirection };
@@ -57,7 +57,7 @@ export function findFractals(history: Observation[], sessions: number,
   if (start <= sessions) return {matches, candles, currentRates};
 
   // The starting close and every session in the pattern must fit the last 30 years.
-  const cutoff = new Date(anniversary(Date.parse(history[latest].date), -30)).toISOString().slice(0, 10);
+  const cutoff = yearsBefore(history[latest].date, 30);
   const first = history.findIndex(point => point.date >= cutoff);
   let fullBars = 0;
   for (let end = first + 1; end < start; end++) {

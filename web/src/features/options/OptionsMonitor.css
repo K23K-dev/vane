@@ -345,7 +345,7 @@
   .pm-quote-strip { display: grid; grid-template-columns: minmax(0, 1fr); }
   .pm-selected-quote { grid-template-columns: 1fr 1fr 1.25fr; }
   .pm-page .dropdown-inline { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .pm-payoff-reading { width: 100%; gap: 12px; }
+  .pm-payoff-reading { width: 100%; }
   .pm-payoff-reading > div { flex: 1; }
   .pm-plot { column-gap: 9px; }
   .pm-plot-axis, .pm-plot-prices { font-size: 10px; }

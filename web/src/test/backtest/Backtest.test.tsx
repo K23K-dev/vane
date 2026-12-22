@@ -1,7 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import App from "../../App";
-import { equalWeights, example, yearsBefore } from "../../features/backtest/useBacktest";
+import { equalWeights, example } from "../../features/backtest/useBacktest";
+import { yearsBefore } from "../../lib/returns";
 import Backtest from "../../features/backtest/Backtest";
 
 beforeEach(() => {

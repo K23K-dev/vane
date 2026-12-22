@@ -1,6 +1,8 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { IDBFactory } from "fake-indexeddb";
 import { expect, it, vi } from "vitest";
 import type { Indicator, MarketSnapshot, Observation } from "../../lib/market";
+import { readHistory, rememberHistory } from "../../lib/historyStore";
 import { TabCacheProvider } from "../../lib/tabCache";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
@@ -205,39 +207,92 @@ it("uses completed five-minute closes on ETF charts and 1D sectors until officia
   expect(screen.queryByText("5 min")).toBeNull();
 });
 
-it("opens the 1D chart before SPY history arrives and preserves the cursor as longer periods unlock", async () => {
+it("fetches SPY history on demand, keeping the current session usable until the selected range is ready", async () => {
   const history = weekdayHistory("2018-01-01", "2026-12-15").map(({date}) => ({
     date, open: 100, low: 99, high: 101, value: 100,
   }));
   const preview = series(history.slice(-63).map(({date, value}) => ({date, value})));
-  const data = {...marketData(preview), intraday_enabled: true, partial_history: ["spy"]};
+  const data = {...marketData(preview), intraday_enabled: true, partial_history: ["spy"], history_start: {spy: history[0].date}};
   const bars = [
     {date: "2026-12-16T14:30:00Z", open: 100, low: 99, high: 103, value: 102},
     {date: "2026-12-16T14:35:00Z", open: 102, low: 101, high: 106, value: 105},
   ];
   let resolve!: (response: Response) => void;
   const pending = new Promise<Response>(done => { resolve = done; });
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/market/history/spy" ? pending
-    : Response.json({configured: true, session: "2026-12-16", bars: {spy: bars, qqq: []}})));
+  const fetch = vi.fn(async (path: string) => path === "/api/market/history/spy" ? pending
+    : Response.json({configured: true, session: "2026-12-16", bars: {spy: bars, qqq: []}}));
+  vi.stubGlobal("fetch", fetch);
   render(<MarketOverview {...marketProps} data={data}/>);
   const panel = await screen.findByRole("region", {name: "S&P 500 history"});
   const chart = within(panel);
   const candles = panel.querySelector(".chart-series");
   expect(chart.getByText("$105.00")).toBeVisible();
   expect(chart.getByText("1D")).toHaveAttribute("aria-pressed", "true");
-  expect(chart.queryByText("All")).toBeNull();
-  expect(chart.queryByText("1M")).toBeNull();
+  expect(chart.getByText("All")).toBeVisible();
+  expect(chart.getByText("1M")).toBeVisible();
+  expect(chart.queryByText("10Y")).toBeNull();
   expect(chart.queryByLabelText("SPY chart overlays")).toBeNull();
   expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
   fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
   expect(chart.getByText("$102.00")).toBeVisible();
-  await act(async () => resolve(Response.json(series(history))));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(chart.getByText("1M"));
+  await act(async () => { fireEvent.click(chart.getByText("5Y")); });
+  expect(chart.getByText("5Y")).toHaveAttribute("aria-busy", "true");
+  expect(fetch).toHaveBeenCalledTimes(2);
   expect(panel.querySelector(".chart-series")).toBe(candles);
   expect(chart.getByText("$102.00")).toBeVisible();
   expect(chart.getByText("1D")).toHaveAttribute("aria-pressed", "true");
-  fireEvent.click(chart.getByText("5Y"));
+  await act(async () => resolve(Response.json(series(history))));
+  expect(chart.getByText("5Y")).toHaveAttribute("aria-pressed", "true");
   expect(chart.getByLabelText("SPY chart overlays")).toBeVisible();
   expect(chart.getByText("$105.00")).toBeVisible();
+});
+
+it.each(["empty", "failed", "stalled"])("falls back to daily SPY when the quote stream is %s", async reason => {
+  vi.useFakeTimers();
+  const spy = series([{date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}]);
+  const data = {...marketData(spy), intraday_enabled: true, partial_history: ["spy"]};
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/api/market/history/spy") return Response.json(spy);
+    if (reason === "failed") throw new Error("Offline");
+    if (reason === "stalled") return new Promise(() => {});
+    return Response.json({configured: true, session: "2026-12-16", bars: {}});
+  });
+  vi.stubGlobal("fetch", fetch);
+  await act(async () => { render(<MarketOverview {...marketProps} data={data}/>); });
+  if (reason === "stalled") {
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(1500));
+  }
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/market/intraday?stream=1", "/api/market/history/spy"]);
+  expect(screen.getByRole("region", {name: "S&P 500 history"})).toHaveTextContent("$100.00");
+});
+
+it("keeps both ETF histories idle on a saved visit and retries a longer range without losing 1D", async () => {
+  vi.stubEnv("VITE_HOSTED_RESEARCH", "1");
+  const prices = [{date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}];
+  const qqq = {...series(prices, "qqq"), unit: "usd" as const};
+  const data = {...marketData(series(prices), qqq), intraday_enabled: true, partial_history: ["spy","qqq"]};
+  const bar = {date: "2026-12-16T14:30:00Z", open: 100, low: 99, high: 106, value: 105};
+  const history = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(Response.json(qqq));
+  const fetch = vi.fn(async (path: string) => path === "/api/market/history/qqq" ? history()
+    : Response.json({configured: true, session: "2026-12-16", bars: {spy:[bar], qqq:[bar]}}));
+  vi.stubGlobal("fetch", fetch);
+  const view = render(<MarketOverview {...marketProps} saved data={data}/>);
+  await act(async () => { await fetch.mock.results[0].value; });
+  expect(screen.queryByText("$105.00")).toBeNull();
+  view.rerender(<MarketOverview {...marketProps} data={data}/>);
+  fireEvent.click(screen.getByRole("button", {name: "View Nasdaq-100 history"}));
+  const panel = within(screen.getByRole("region", {name: "Nasdaq-100 history"}));
+  expect(panel.getByText("$105.00")).toBeVisible();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(panel.getByText("All"));
+  expect(await panel.findByText(/Daily history unavailable/)).toBeVisible();
+  expect(panel.getByText("1D")).toHaveAttribute("aria-pressed", "true");
+  await act(async () => { fireEvent.click(panel.getByText("All")); });
+  expect(panel.getByText("All")).toHaveAttribute("aria-pressed", "true");
+  expect(history).toHaveBeenCalledTimes(2);
 });
 
 it("keeps delayed bars usable without claiming percentiles when daily history fails", async () => {
@@ -265,7 +320,9 @@ it("keeps the latest session on screen while a new daily snapshot loads", async 
     : Response.json({configured: true, session: "2026-12-16", bars: {spy: [bar]}})));
   const {rerender} = render(<MarketOverview {...marketProps} data={data}/>);
   const panel = within(await screen.findByRole("region", {name: "S&P 500 history"}));
-  await panel.findByText("All");
+  fireEvent.click(panel.getByText("All"));
+  await act(async () => { fireEvent.click(panel.getByText("1D")); });
+  expect(history).toHaveBeenCalledTimes(1);
   expect(panel.getByText("$105.00")).toBeVisible();
   rerender(<MarketOverview {...marketProps} data={{...data, as_of: "2026-12-16T21:01:00Z"}}/>);
   expect(await panel.findByText("Updating chart…")).toBeVisible();
@@ -274,7 +331,8 @@ it("keeps the latest session on screen while a new daily snapshot loads", async 
 });
 
 it("updates a selected 5Y chart, quotes and drawdowns without changing cached closes", async () => {
-  vi.useFakeTimers();
+  vi.useFakeTimers({toFake:["Date", "setInterval", "clearInterval"]});
+  vi.stubGlobal("indexedDB", new IDBFactory());
   vi.setSystemTime(new Date("2026-12-16T14:40:00Z"));
   const history = weekdayHistory("2018-01-01", "2026-12-15").map(({date}, i) => ({
     date, open: 100, high: i ? 101 : 125, low: 99, value: i ? 100 : 125,
@@ -283,8 +341,7 @@ it("updates a selected 5Y chart, quotes and drawdowns without changing cached cl
     ...marketData(series(history.slice(-63))), as_of: "2026-12-15T21:00:00Z",
     intraday_enabled: true, partial_history: ["spy"], prior_highs: {spy: history[0]},
   };
-  const saved = JSON.stringify({snapshot: data.as_of, series: series(history)});
-  localStorage.setItem("vane.market-spy.v1", saved);
+  await rememberHistory({snapshot: data.as_of, series: series(history)});
   const bars = [
     {date: "2026-12-16T14:30:00Z", open: 101, low: 98, high: 130, value: 104},
     {date: "2026-12-16T14:35:00Z", open: 104, low: 102, high: 106, value: 105},
@@ -293,11 +350,12 @@ it("updates a selected 5Y chart, quotes and drawdowns without changing cached cl
     source: "Yahoo Finance", configured: true, session: "2026-12-16", bars: {spy: bars, qqq: []},
   }));
   vi.stubGlobal("fetch", requests);
-  await act(async () => { render(<MarketOverview {...marketProps} data={data}/>); });
+  await act(async () => { render(<MarketOverview {...marketProps} data={data}/>, {wrapper: TabCacheProvider}); });
   const chart = within(screen.getByRole("region", {name: "S&P 500 history"}));
   expect(chart.getByRole("link", {name: "Yahoo Finance"})).toBeVisible();
   expect(chart.queryByText("Tiingo")).toBeNull();
   fireEvent.click(chart.getByText("1M"));
+  await chart.findByLabelText("SPY chart overlays");
   expect(chart.getByLabelText("Candle prices")).toHaveTextContent("DailyO101.00H130.00L98.00C105.00");
   fireEvent.click(chart.getByText("5Y"));
   expect(chart.getByText("$105.00")).toBeVisible();
@@ -323,7 +381,7 @@ it("updates a selected 5Y chart, quotes and drawdowns without changing cached cl
   expect(dip.getByLabelText("Drawdown details")).toHaveTextContent("Close$100.00");
   expect(dip.queryByText(/09:45 ET/)).toBeNull();
   expect(requests).toHaveBeenCalledTimes(2);
-  expect(localStorage.getItem("vane.market-spy.v1")).toBe(saved);
+  expect((await readHistory("spy", data.as_of))?.history).toEqual(history);
   expect(data.indicators[0].history).toHaveLength(63);
 });
 

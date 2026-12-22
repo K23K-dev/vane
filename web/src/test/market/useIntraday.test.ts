@@ -80,7 +80,7 @@ it("clears quotes quietly when a local feed becomes unconfigured", async () => {
   expect(result.current.feed?.bars.spy).toEqual([bar]);
   rerender(2);
   await act(async () => feed.send(event({configured: false, session: null, done: true})));
-  expect(result.current).toEqual({});
+  expect(result.current).toEqual({settled: true});
   expect(load).toHaveBeenCalledTimes(2);
 });
 

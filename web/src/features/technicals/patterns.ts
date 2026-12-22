@@ -1,7 +1,8 @@
 import type { Bar, Pattern, Segment } from "./types";
 import { contractions } from "./contractions";
+import { assessPattern } from "./quality";
 import { reversals } from "./reversals";
-import { swingHistory } from "./trends";
+import { swingHistory, type SwingHistory } from "./trends";
 
 const percent = (ratio: number) => Math.round(ratio * 100) + "%";
 
@@ -113,8 +114,16 @@ function flag(bars: Bar[], pivot: number, earliest: number, matches: Pattern[]) 
   const trigger = direction > 0 ? bars[pivot].high : bars[pivot].low;
   const invalidation = peak - direction * pole * .4;
   const {end, status} = resolve(bars, ready, pivot + 15, trigger, invalidation);
+  // The flag must stay tight until the deciding candle. Retire it on the
+  // first excessive swing, even if a later close crosses the original pole.
+  const last = status === "Breakout" || status === "Failed" ? end - 1 : end;
+  for (let i = ready + 1; i <= last; i++) {
+    high = Math.max(high, bars[i].high);
+    low = Math.min(low, bars[i].low);
+    if (high - low > pole * .65) return i;
+  }
   if (status) {
-    const rails = channel(bars, pivot, status === "Breakout" || status === "Failed" ? end - 1 : end, direction);
+    const rails = channel(bars, pivot, last, direction);
     matches.push({kind: direction > 0 ? "Bull flag" : "Bear flag", start, pivot, end, status, trigger, invalidation, rails,
       detail: status === "Early" ? (end - pivot) + " of 4 consolidation days" : `${percent(pole / base)} pole · ${pivot - start} sessions`});
   }
@@ -195,8 +204,8 @@ function cup(bars: Bar[], right: number, earliest: number, matches: Pattern[]) {
   return end;
 }
 
-export function scanPatterns(bars: Bar[]): Pattern[] {
-  const history = swingHistory(bars);
+export function detectPatterns(history: SwingHistory): Pattern[] {
+  const {bars} = history;
   const matches: Pattern[] = [...reversals(history), ...contractions(history)];
   // First qualifying setup owns its interval, including when it times out.
   // A later, cleaner fit can never replace an already published outcome.
@@ -206,4 +215,11 @@ export function scanPatterns(bars: Bar[]): Pattern[] {
     if (pivot >= nextCup + 30) nextCup = cup(bars, pivot, nextCup, matches);
   }
   return matches.sort((a, b) => b.end - a.end || b.start - a.start);
+}
+
+export function scanPatterns(bars: Bar[], visibleBars = bars.length): Pattern[] {
+  const history = swingHistory(bars);
+  const patterns = detectPatterns(history).filter(p => p.start >= bars.length - visibleBars);
+  for (const p of patterns) p.quality = assessPattern(bars, p, history.ranges[p.end]);
+  return patterns;
 }

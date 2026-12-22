@@ -13,6 +13,9 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import copy_context
 from datetime import UTC, date, datetime, timedelta
 from itertools import islice
+from typing import NamedTuple
+
+from starlette.background import BackgroundTasks
 
 from backend.calendars.backup import supplement_bls
 from backend.calendars.earnings import EarningsCalendar, earnings_calendar
@@ -23,6 +26,7 @@ from backend.calendars.economic import (
     economic_calendar,
 )
 from backend.feed_http import calendar_client
+from backend.health import expected_day
 from backend.market.api import (
     CHART_PREVIEWS,
     MarketSummary,
@@ -48,6 +52,16 @@ class _Chart(MarketSnapshot):
     slot: date
 
 
+class _Repair(NamedTuple):
+    source: datetime
+    session: date
+    retry_at: datetime
+    market: MarketSnapshot
+
+    def matches(self, saved: MarketSnapshot, day: date) -> bool:
+        return self.source == saved.as_of and self.session == day
+
+
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
 # Fixed views of a single successful publication, never additional scheduled jobs.
 CHARTS = tuple(CHART_PREVIEWS)
@@ -68,7 +82,8 @@ log = logging.getLogger(__name__)
 
 # One worker shares a repair across summary, chart and full-history requests.
 _repair_lock = threading.Lock()
-_repair: tuple[datetime, date, datetime, MarketSnapshot] | None = None
+_repair: _Repair | None = None
+_OPENING_QUOTES = {"spy", "qqq", "spx", "vix", "vxn"}
 
 
 def _configured() -> bool:
@@ -103,6 +118,15 @@ def _slot(now: datetime) -> date:
 
 
 class _PrivateBlobs:
+    def exists(self, path: str) -> bool:
+        from vercel.blob import BlobNotFoundError
+        from vercel.blob.sync import head_blob
+        try:
+            head_blob(path)
+            return True
+        except BlobNotFoundError:
+            return False
+
     def get(self, path: str) -> bytes | None:
         from vercel.blob import BlobNotFoundError
         from vercel.blob.sync import get_blob
@@ -388,6 +412,9 @@ def _market_usable(current: MarketSnapshot, previous: MarketSnapshot | None) -> 
     # A missing reading or duplicate key must not replace a verified snapshot.
     if not indicators or len(indicators) != len(required):
         return False
+    if any(not s.history or (s.history[-1].date, s.history[-1].value) != (s.as_of, s.value)
+           for s in required if s.id in CHARTS):
+        return False
     if not sectors or len(sectors) != len(current.sectors):
         return False
     if not previous:
@@ -413,16 +440,16 @@ def _pending(market: MarketSnapshot, day: date) -> set[str]:
     for series in market.indicators:
         if series.id in {"cape", "margin_debt"}:
             continue
-        due = _previous_weekday(day) if series.id == "effr" else day
-        if not series.as_of or series.as_of < due:
+        if series.value is None or not series.as_of or series.as_of < expected_day(series.id, day):
             pending.add(series.id)
     if any(not s.as_of or s.as_of < day for s in market.sectors):
         pending.add("sector_breadth")
     return pending
 
 
-def _update_closes(saved: MarketSnapshot, now: datetime, day: date) -> MarketSnapshot:
-    pending = _pending(saved, day)
+def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set[str] | None = None) -> MarketSnapshot:
+    if pending is None:
+        pending = _pending(saved, day)
     if not pending:
         return saved
     fresh = market_service().snapshot(only=pending, now=now)
@@ -431,7 +458,8 @@ def _update_closes(saved: MarketSnapshot, now: datetime, day: date) -> MarketSna
     for series in fresh.indicators:
         old = previous.get(series.id)
         if (not old or not series.as_of or series.as_of > day or series.value is None
-                or (old.as_of and series.as_of <= old.as_of) or not series.history):
+                or (old.as_of and series.as_of <= old.as_of) or not series.history
+                or (series.history[-1].date, series.history[-1].value) != (series.as_of, series.value)):
             continue
         merged = _preserve_history(series, old)
         if merged is not None:
@@ -447,38 +475,73 @@ def _update_closes(saved: MarketSnapshot, now: datetime, day: date) -> MarketSna
     )
 
 
-def current_market(saved: MarketSnapshot) -> MarketSnapshot:
-    """Skip all IO for current views. Repair a late feed even before the evening job."""
+def current_market(saved: MarketSnapshot, background: BackgroundTasks | None = None) -> MarketSnapshot:
+    """Bring prices up to date first. Slow secondary sources can finish after the summary is sent."""
     global _repair
     now = datetime.now(UTC)
     day = latest_close_check(now).date()
     if not _pending(saved, day) or not _configured():
         return saved
-    with _repair_lock:
+    # Concurrent requests can use a verified snapshot while a worker repairs it.
+    if not _repair_lock.acquire(blocking=False):
+        cached = _repair
+        return cached.market if cached and cached.matches(saved, day) else saved
+    try:
         cached = _repair
         full = saved
-        if cached and cached[:2] == (saved.as_of, day):
-            if cached[3].as_of <= now < cached[2]:
-                return cached[3]
-            full = cached[3]
+        if cached and cached.matches(saved, day):
+            if cached.market.as_of <= now < cached.retry_at:
+                return cached.market
+            full = cached.market
         try:
-            if _slot(now) == day and _pending(full, day):
+            # The overnight job cannot publish before 04:00 UTC the following day.
+            if _slot(now) == day and (now - timedelta(hours=4)).date() > day:
                 settled = _read_valid("settlement", _key("settlement", day))
                 if isinstance(settled, MarketSnapshot) and _market_usable(settled, full):
                     full = settled
         except Exception as exc:
             log.warning("Settlement read failed (%s)", type(exc).__name__)
+        pending = _pending(full, day)
+        if background is not None and pending and pending.isdisjoint(_OPENING_QUOTES):
+            background.add_task(_finish_secondary, saved.as_of, full, day, cached)
+            return full
         if isinstance(full, (MarketSummary, _Chart)):
             full = read_snapshot("market")
             if not isinstance(full, MarketSnapshot):
                 return saved
+            pending = _pending(full, day)
+        if background is not None:
+            pending &= _OPENING_QUOTES
         try:
-            full = _update_closes(full, now, day)
+            full = _update_closes(full, now, day, pending)
         except Exception as exc:
             log.warning("Close check failed (%s)", type(exc).__name__)
-        ttl = timedelta(minutes=5) if _pending(full, day) else timedelta(days=1)
-        _repair = (saved.as_of, day, now + ttl, full)
+        remaining = _pending(full, day)
+        ttl = timedelta(minutes=5) if remaining else timedelta(days=1)
+        _repair = _Repair(saved.as_of, day, now + ttl, full)
+        if background is not None and remaining - _OPENING_QUOTES:
+            background.add_task(_finish_secondary, saved.as_of, full, day, _repair)
         return full
+    finally:
+        _repair_lock.release()
+
+
+def _finish_secondary(source: datetime, full: MarketSnapshot, day: date, prior: _Repair | None) -> None:
+    global _repair
+    with _repair_lock:
+        now = datetime.now(UTC)
+        # Another request may have finished the same work after this task was queued.
+        if _repair is not prior or latest_close_check(now).date() != day:
+            return
+        if isinstance(full, MarketSummary):
+            full = read_snapshot("market")
+            if not isinstance(full, MarketSnapshot) or full.as_of != source:
+                return
+        try:
+            full = _update_closes(full, now, day, _pending(full, day) - _OPENING_QUOTES)
+        except Exception as exc:
+            log.warning("Secondary feed refresh failed (%s)", type(exc).__name__)
+        _repair = _Repair(source, day, now + timedelta(minutes=5), full)
 
 
 def _prune(section: str) -> None:
@@ -494,41 +557,58 @@ def _prune(section: str) -> None:
         _blobs.delete(old)
 
 
-def _save_views(market: MarketSnapshot, today: date, deadline: float) -> None:
+def _save_views(market: MarketSnapshot, today: date, deadline: float, *, repair: bool = False) -> bool:
+    complete = True
+    written = set()
     for section in _MARKET_VIEWS:
         if time.monotonic() >= deadline:
-            return
+            return False
         try:
             view = _market_view(section, today, market)
-            if view is None or (section in CHARTS and not _valid_chart(section, today, view)):
+            if view is None:
+                continue
+            path = _key(section, today)
+            if repair and _blobs.exists(path):
+                continue
+            if section in CHARTS and not _valid_chart(section, today, view):
+                complete = False
                 continue
             body = view.model_dump_json().encode()
-            _blobs.put(_key(section, today), gzip.compress(body, compresslevel=5))
+            _blobs.put(path, gzip.compress(body, compresslevel=5))
+            written.add("summary" if section == "summary" else "charts")
+            with _locks[section]:
+                _memory.pop(section, None)
         except Exception as exc:
+            complete = False
             log.warning("Could not save %s (%s)", section, type(exc).__name__)
-    for section in ("summary", "charts"):
+    for section in written:
         if time.monotonic() >= deadline:
-            return
+            break
         try:
             _prune(section)
         except Exception as exc:
             log.warning("Could not prune %s (%s)", section, type(exc).__name__)
+    return complete
 
 
 def _capture(section: str, today: date, deadline: float, settle: bool = False) -> str:
     saved = _load(section, today)
     previous = saved[1] if saved else None
+    views_ok = True
     if saved and saved[0] == today:
-        if not settle or section != "market":
+        if section != "market":
             return "already_saved"
+        # A previous run can have committed the immutable market file before timing out.
+        views_ok = _save_views(previous, today, deadline, repair=True)
+        existing = "already_saved" if views_ok else "views_partial"
         # The second job can extend the evening snapshot, never overwrite it.
         now = datetime.now(UTC)
         day = latest_close_check(now).date()
-        if day != today or not _pending(previous, day):
-            return "already_saved"
+        if not settle or day != today or not _pending(previous, day):
+            return existing
         section = "settlement"
         if _read_valid(section, _key(section, today)) is not None:
-            return "already_saved"
+            return existing
         result = _update_closes(previous, now, day)
         if result is previous or not _market_usable(result, previous):
             return "upstream_partial"
@@ -561,10 +641,9 @@ def _capture(section: str, today: date, deadline: float, settle: bool = False) -
     with _locks[section]:
         _memory[section] = (time.monotonic() + 300, today, (today, result))
     _prune(section)
-    if section == "market" and time.monotonic() < deadline:
-        # Only the winner of the immutable full write may publish derived views.
-        _save_views(result, today, deadline)
-    return "saved"
+    if section == "market":
+        views_ok = _save_views(result, today, deadline)
+    return "saved" if views_ok else "views_partial"
 
 
 def refresh_snapshots(*, settle: bool = False) -> dict:

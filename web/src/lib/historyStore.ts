@@ -1,13 +1,10 @@
 import { hasPrices } from "../charts/candles";
 import type { Indicator } from "./market";
 import { recentlyLoaded } from "./refresh";
-import { readLocalJson, saveLocal } from "./storage";
+import { saveLocal } from "./storage";
 
-// The opening chart loads synchronously from local storage. Other histories use IndexedDB.
-export const openingIndicator = "spy";
-const openingKey = `vane.market-${openingIndicator}.v1`;
 const eligible = new Set([
-  "spx", "vix", "cape", "forward_pe", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
+  "spy", "spx", "vix", "cape", "forward_pe", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
 ]);
 const store = "histories";
 export type HistoryEntry = { snapshot: string; series: Indicator };
@@ -15,12 +12,6 @@ type Stored = HistoryEntry & { savedAt: number };
 
 export function recentSnapshot(stamp: string) {
   return recentlyLoaded(Date.parse(stamp), 86_400_000);
-}
-
-export function savedOpeningHistory(snapshot: string): HistoryEntry | undefined {
-  if (!recentSnapshot(snapshot)) return;
-  const saved = readLocalJson(openingKey) as HistoryEntry | null;
-  if (saved?.snapshot === snapshot && validSeries(saved.series, openingIndicator)) return saved;
 }
 
 function canStore(id: string, snapshot: string) {
@@ -78,9 +69,9 @@ export async function readHistory(id: string, snapshot: string) {
 
 export async function rememberHistory(entry: HistoryEntry) {
   const id = entry.series.id;
-  if (id === openingIndicator) {
-    saveLocal(openingKey, entry);
-  } else if (canStore(id, entry.snapshot)) {
+  if (canStore(id, entry.snapshot)) {
     await access(id, {...entry, savedAt: Date.now()});
+    // Reclaim the old synchronous cache without reading it on startup.
+    if (id === "spy") saveLocal("vane.market-spy.v1", null);
   }
 }

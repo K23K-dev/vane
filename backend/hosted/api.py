@@ -7,7 +7,7 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, Request
+from fastapi import BackgroundTasks, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -68,15 +68,28 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         }.get(view, "/")
         return RedirectResponse(target, status_code=303)
 
-    @app.get("/api/cron/settle", include_in_schema=False)
-    @app.get("/api/cron/refresh", include_in_schema=False)
-    def cron_refresh(request: Request) -> JSONResponse:
+    def require_cron_secret(request: Request) -> JSONResponse | None:
         secret = os.environ.get("CRON_SECRET")
         if not secret:
             return JSONResponse({"detail": "Scheduled refresh is not configured."}, status_code=503)
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
         if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
             return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
+        return None
+
+    @app.get("/api/health/data", include_in_schema=False)
+    def data_health(request: Request):
+        # Detailed checks read private storage. Keep ordinary liveness probes free.
+        if denied := require_cron_secret(request):
+            return denied
+        from backend.hosted.health import data_health as inspect_data
+        return inspect_data()
+
+    @app.get("/api/cron/settle", include_in_schema=False)
+    @app.get("/api/cron/refresh", include_in_schema=False)
+    def cron_refresh(request: Request) -> JSONResponse:
+        if denied := require_cron_secret(request):
+            return denied
         if request.url.path.endswith("/settle"):
             result = snapshots.refresh_snapshots(settle=True)
         else:
@@ -84,18 +97,19 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         code = {"complete": 200, "busy": 409}.get(result.get("status"), 503)
         return JSONResponse(jsonable_encoder(result), status_code=code)
 
-    def hosted_market(request: Request) -> MarketSnapshot:
-        if request.url.path.endswith("/api/market/summary"):
+    def hosted_market(request: Request, background: BackgroundTasks) -> MarketSnapshot:
+        summary = request.url.path.endswith("/api/market/summary")
+        if summary:
             brief = snapshots.read_snapshot("summary")
             if isinstance(brief, MarketSummary):
-                return snapshots.current_market(brief)
+                return snapshots.current_market(brief, background)
         ticker = request.path_params.get("indicator_id")
         saved = snapshots.read_snapshot(ticker) if ticker in snapshots.CHARTS else None
         if saved is None:
             saved = snapshots.read_snapshot("market")
         if not isinstance(saved, MarketSnapshot):
             return market_service().snapshot()
-        saved = snapshots.current_market(saved)
+        saved = snapshots.current_market(saved, background if summary else None)
         # Keep the summary and unrelated charts independent of Yahoo.
         if ticker == "spx" or request.url.path.endswith("/api/market"):
             indicators = [market_service().restore_spx(s) if s.id == "spx" else s for s in saved.indicators]

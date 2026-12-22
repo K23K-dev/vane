@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import AfterValidator
 
 from backend.cache import DiskCache
+from backend.health import observe
 from backend.options.chain import CallSnapshot, PutSnapshot, Side, normalize_ticker
 from backend.options.monitor import CallMonitor, OptionMonitor, PutMonitor, SnapshotT
 from backend.settings import Settings, is_hosted
@@ -25,6 +26,8 @@ def get_puts(ticker: str, expiry: date | None = None, refresh: bool = False) -> 
 
 
 def _public_snapshot(snapshot: SnapshotT) -> SnapshotT:
+    observe("options." + snapshot.side, snapshot.quote_as_of or snapshot.quote_date,
+            fallback=snapshot.quote_cached or snapshot.quote_fallback)
     # Only the desktop user can configure a provider key.
     if snapshot.quote_setup_required and is_hosted():
         return snapshot.model_copy(update={"quote_setup_required": False})

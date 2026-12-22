@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { analysis } from "../../lib/analysis";
 import { fetchJson } from "../../lib/api";
 import {
   backtest, needsCashRates, portfolioSymbols, sharpeRatios, validateConfig,
@@ -6,12 +7,14 @@ import {
 } from "./simulate";
 import { todayEastern } from "../../lib/format";
 import { recentlyLoaded } from "../../lib/refresh";
-import { anniversary } from "../../lib/returns";
+import { yearsBefore } from "../../lib/returns";
 import { readLocalJson, saveLocal } from "../../lib/storage";
 import { yahooTicker } from "../../lib/ticker";
 import { useTabCache } from "../../lib/tabCache";
-import { entryBudget } from "./entry";
+import { entryBudget, usesDipOrders } from "./entry";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
+
+const simulation = analysis("backtest", backtest);
 
 export type Allocation = { symbol: string; weight: string };
 export type EntryDraft = {
@@ -30,8 +33,7 @@ export type BacktestSession = { draft: Draft; run?: Run };
 
 // Only resize the suggested purchases. Typed dollar amounts always stay fixed.
 export function sizeOrders(entry: EntryDraft, initial: number): EntryDraft {
-  if (entry.mode !== "dip" && entry.mode !== "hybrid") return entry;
-  if (entry.tiers.length && !entry.autoAmounts) return entry;
+  if (!usesDipOrders(entry.mode) || (entry.tiers.length && !entry.autoAmounts)) return entry;
   const budget = Math.max(0, entryBudget(initial, Number(entry.reservePct)));
   const total = Math.round(budget * (entry.mode === "hybrid" ? 20 : 100));
   const first = Math.floor(total * .2), second = Math.floor(total * .3);
@@ -42,10 +44,6 @@ export function sizeOrders(entry: EntryDraft, initial: number): EntryDraft {
 }
 
 const storageKey = hosted ? "vane.backtest.public.v1" : "vane.backtest.v1";
-
-export function yearsBefore(end: string, years: number) {
-  return new Date(anniversary(Date.parse(end), -years)).toISOString().slice(0, 10);
-}
 
 export function example(): Draft {
   const end = todayEastern();
@@ -194,7 +192,8 @@ export function useBacktest() {
           needsCashRates(config) ? loadRates(cache, signal) : undefined,
         ]);
         if (signal.aborted) return;
-        const result = backtest(config, histories, rates);
+        const result = await simulation.run([config, histories, rates], signal);
+        if (signal.aborted) return;
         setRun({draft: next, result});
         if (!Object.keys(histories).some(symbol => imports.has(symbol))) {
           saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});

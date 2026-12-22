@@ -22,13 +22,16 @@ beforeEach(() => {
 });
 it("waits for a matching summary before using stored SPY history on a 1D visit", async () => {
   const spy = {...series, id: "spy"};
+  localStorage.setItem("vane.market-spy.v1", "obsolete");
   await rememberHistory({snapshot, series: spy});
+  expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
+  expect(await readHistory("spy", snapshot)).toEqual(spy);
   const load = vi.fn();
   vi.stubGlobal("fetch", load);
   const {result, rerender} = renderHook((stamp?: string) => useHistory("spy", stamp));
   expect(result.current.entry).toBeUndefined();
   rerender(snapshot);
-  expect(result.current.entry?.series).toEqual(spy);
+  await waitFor(() => expect(result.current.entry?.series).toEqual(spy));
   expect(load).not.toHaveBeenCalled();
 });
 

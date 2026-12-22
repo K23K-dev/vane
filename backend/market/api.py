@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
+from backend.health import observe, observe_market
 from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import (
@@ -41,7 +42,9 @@ def market_service() -> MarketService:
 def market_snapshot(
     service: Annotated[MarketService, Depends(market_service)],
 ) -> MarketSnapshot:
-    return service.snapshot()
+    snapshot = service.snapshot()
+    observe_market(snapshot)
+    return snapshot
 
 
 Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
@@ -50,6 +53,7 @@ Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
 class MarketSummary(MarketSnapshot):
     partial_history: list[str]
     prior_highs: dict[str, Observation]
+    history_start: dict[str, date] = Field(default_factory=dict, exclude_if=lambda value: not value)
     expected_session: date | None = Field(default=None, exclude_if=lambda value: value is None)
     intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
 
@@ -109,7 +113,16 @@ def intraday(request: Request, response: Response, stream: bool = False) -> Intr
     feed = _feed(request)
     if feed is None:
         raise HTTPException(status_code=404)
-    read = feed.read if isinstance(feed, YahooFeed) else partial(feed.read, tiingo_token())
+    fetch = feed.read if isinstance(feed, YahooFeed) else partial(feed.read, tiingo_token())
+
+    def read(**kwargs):
+        batch = fetch(**kwargs)
+        for symbol in ("spy", "qqq", "vix", "vxn"):
+            bars = batch.bars.get(symbol)
+            observe("intraday." + symbol, bars[-1].date if bars else None)
+        observe("intraday.sectors", batch.sector_as_of)
+        return batch
+
     if stream:
         return StreamingResponse(_quote_events(read), media_type="text/event-stream",
                                  headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
@@ -119,6 +132,7 @@ def intraday(request: Request, response: Response, stream: bool = False) -> Intr
 @router.get("/api/macro")
 def macro(service: Annotated[MarketService, Depends(market_service)]) -> MacroSnapshot:
     snapshot = macro_snapshot(service.cache)
+    observe("macro", snapshot.as_of if snapshot else None, fallback=bool(snapshot and snapshot.stale))
     if snapshot is None:
         raise HTTPException(status_code=503, detail="Macro data unavailable", headers={"Retry-After": "300"})
     return snapshot
@@ -134,12 +148,16 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
     indicators = []
     partial = []
     prior_highs = {}
+    history_start = {}
     for series in snapshot.indicators:
         limit = CHART_PREVIEWS.get(series.id, 28)
         if len(series.history) <= limit:
             indicators.append(series)
             continue
         partial.append(series.id)
+        # Let the 1D chart offer only supported ranges before downloading the daily candles.
+        if series.id in {"spy", "qqq"}:
+            history_start[series.id] = series.history[0].date
         # Seed the first visible drawdown with only the omitted closes. A record
         # inside the sparkline must not change the drawdowns before it.
         if series.id in CHART_PREVIEWS:
@@ -151,7 +169,7 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
         indicators.append(series.model_copy(update={"history": tail}))
     return MarketSummary(
         as_of=snapshot.as_of, indicators=indicators, sectors=snapshot.sectors,
-        warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs,
+        warnings=snapshot.warnings, partial_history=partial, prior_highs=prior_highs, history_start=history_start,
     )
 
 
@@ -197,7 +215,9 @@ def crypto_history(
     else:
         raise HTTPException(status_code=404, detail="Unknown crypto indicator")
     fallback = getattr(request.app.state, "crypto_fallback", None)
-    return fallback(series) if fallback else series
+    result = fallback(series) if fallback else series
+    observe(indicator_id, result.as_of, fallback=result is not series or result.value is None)
+    return result
 
 
 class CryptoPreview(BaseModel):

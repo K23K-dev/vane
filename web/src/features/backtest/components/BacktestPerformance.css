@@ -1,9 +1,8 @@
-.bt-stats h2 { display: flex; align-items: center; gap: 9px; padding: 21px 24px; }
-.bt-stats h2 svg { color: var(--accent); stroke-width: 1.8; }
+.bt-stats h2 { padding: 21px 24px; }
 .bt-scroll { overflow: auto; scrollbar-width: thin; }
 .bt-stats table { width: 100%; border-spacing: 0; text-align: right; }
 .bt-stats th, .bt-stats td { padding: 15px 12px; border-top: 1px solid var(--row-line); white-space: nowrap; font-weight: 490; }
-.bt-stats thead th { color: var(--muted); background: var(--surface-soft); font-size: 12px; font-weight: 490; padding-block: 12px; }
+.bt-stats thead th { color: var(--muted); background: var(--surface-soft); font-size: 12px; padding-block: 12px; }
 .bt-stats tbody tr:hover { background: #ffffff06; }
 .bt-stats th:first-child { text-align: left; padding-left: 24px; }
 .bt-stats tr > :last-child { padding-right: 24px; }

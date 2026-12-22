@@ -5,21 +5,26 @@ import { revealChart } from "../../charts/interaction";
 import Dropdown from "../../components/Dropdown";
 import { LoadingChart } from "../../components/Loading";
 import { TickerSearch } from "../../components/TickerInput";
+import { analysis } from "../../lib/analysis";
 import { fetchJson } from "../../lib/api";
 import { formatDate, validDate } from "../../lib/format";
 import { pollVisible } from "../../lib/refresh";
-import { anniversary } from "../../lib/returns";
+import { yearsBefore } from "../../lib/returns";
 import { useTabCache } from "../../lib/tabCache";
 import { displayTicker } from "../../lib/ticker";
-import { developing, flagPole, outcome, scanPatterns } from "./patterns";
+import { dailyRanges, scanTimeframes } from "./intervals";
+import { developing, flagPole, outcome } from "./patterns";
 import TechnicalChart from "./TechnicalChart";
-import type { Bar, DailyChart, Pattern } from "./types";
+import type { Bar, DailyChart, Interval, Pattern, ScannedChart } from "./types";
 import "./Technicals.css";
 
+const scan = analysis("scanTimeframes", scanTimeframes);
+const recentLimit = 5;
+
 function chartRanges(prices: Bar[]) {
-  const from = new Date(anniversary(Date.parse(prices.at(-1)!.date), -3)).toISOString().slice(0, 10);
+  const from = yearsBefore(prices.at(-1)!.date, 3);
   const threeYears = prices.length - prices.findIndex(bar => bar.date >= from);
-  return { "3M": 63, "6M": 126, "1Y": 252, "3Y": threeYears, "5Y": prices.length };
+  return { ...dailyRanges, "3Y": threeYears, "5Y": prices.length };
 }
 
 const shapes: Record<Pattern["kind"], string> = {
@@ -58,34 +63,38 @@ async function loadChart(ticker: string, signal: AbortSignal) {
     if (!valid) throw new Error("The daily candles for " + displayTicker(ticker) + " have gaps or invalid prices.");
     return {...bar, low: Math.min(low, bottom), high: Math.max(high, top)};
   });
-  return { ...data, prices };
+  const scans = await scan.run([prices, data.previous_session, data.next_session], signal);
+  return {...data, prices, scans};
 }
 
-function patternGroups(patterns: Pattern[], filter: Filter) {
+function patternGroups(patterns: Pattern[], filter: Filter, first: number) {
   const counts = new Map<Pattern["kind"], number>();
   const forming: Pattern[] = [], past: Pattern[] = [];
   for (const pattern of patterns) {
+    if (pattern.start < first) continue;
     const {kind} = pattern;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
     if (filter !== "All patterns" && kind !== filter) continue;
     if (developing(pattern)) forming.push(pattern);
-    else past.push(pattern);
+    else if (past.length < recentLimit) past.push(pattern);
   }
   const options = kinds.map(value => ({
     value, label: value, detail: value === "All patterns" ? undefined : String(counts.get(value) ?? 0),
   }));
-  return {options, forming, past};
+  return {options, forming, past, first};
 }
 
-function PatternList({bars, groups, selected, onSelect, filter, onFilter}: {
+function PatternList({bars, interval, groups, selected, onSelect, filter, onFilter}: {
+  interval: Interval;
   bars: Bar[]; groups: ReturnType<typeof patternGroups>; selected?: Pattern; onSelect: (pattern?: Pattern) => void;
   filter: Filter; onFilter: (kind: Filter) => void;
 }) {
   const {options, forming, past} = groups;
-  const move = !forming.length && flagPole(bars);
+  const move = !forming.length && flagPole(bars, bars.length - 1, groups.first);
   const showMove = move && (filter === "All patterns" || filter === (move.direction > 0 ? "Bull flag" : "Bear flag"));
   function row(p: Pattern) {
-    const start = bars[p.start].date, end = bars[p.end].date;
+    const start = bars[p.start].startDate ?? bars[p.start].date, end = bars[p.end].date;
+    const grade = p.quality?.fit === "Ambiguous" ? "Tentative" : p.status === "Breakout" ? p.quality?.grade : undefined;
     return <button type="button" key={p.kind + start + end} aria-pressed={p === selected}
       onClick={() => onSelect(p === selected ? undefined : p)}>
       <svg width="21" height="18" viewBox="0 0 24 20" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -93,6 +102,7 @@ function PatternList({bars, groups, selected, onSelect, filter, onFilter}: {
       <strong>{p.kind}</strong>
       <span data-status={p.status}>{outcome(p)}</span>
       <time dateTime={end}>{formatDate(start, end)} – {formatDate(end)}</time>
+      {grade && p.status !== "Failed" && <span data-grade={grade}>{grade}</span>}
     </button>;
   }
   return <aside className="ta-list" aria-label="Chart patterns">
@@ -100,24 +110,31 @@ function PatternList({bars, groups, selected, onSelect, filter, onFilter}: {
       <h2>Patterns</h2>
       <Dropdown label="Filter patterns" hideLabel value={filter} options={options} onChange={onFilter}/>
     </header>
-    <h3>Developing setups</h3>
+    <h3>Developing setups <span>{interval}</span></h3>
     {forming.length ? <div className="ta-forming">{forming.map(row)}</div> : showMove
-      ? <p>{move.direction > 0 ? "Up " : "Down "}{(100 * move.pole / move.base).toFixed(1)}% in {bars.length - 1 - move.start} sessions. No consolidation yet.</p>
-      : <p>No matching setup at the latest close.</p>}
-    <h3>History <span>{past.length} since {formatDate(bars[0].date)}</span></h3>
+      ? <p>{move.direction > 0 ? "Up " : "Down "}{(100 * move.pole / move.base).toFixed(1)}% in {bars.length - 1 - move.start} bars. No consolidation yet.</p>
+      : <p>No matching setup at the last {interval.toLowerCase()} close.</p>}
+    <h3>Recent setups</h3>
     <div className="ta-past" key={filter}>
       {past.length ? past.map(row) : <p>No matching setups in this history.</p>}
     </div>
   </aside>;
 }
 
-function Study({chart}: {chart: DailyChart}) {
-  const {prices, ticker, company_name} = chart;
+function Study({chart}: {chart: ScannedChart}) {
+  const {prices, ticker, company_name, scans} = chart;
   const periods = useMemo(() => chartRanges(prices), [prices]);
   const [period, setPeriod] = useState<keyof typeof periods>("6M");
   const [filter, setFilter] = useState<Filter>("All patterns");
-  const patterns = useMemo(() => scanPatterns(prices), [prices]);
-  const groups = useMemo(() => patternGroups(patterns, filter), [patterns, filter]);
+  const interval = period === "3Y" || period === "5Y" ? "Weekly" : "Daily";
+  const bars = interval === "Daily" ? prices : scans.Weekly.bars;
+  const {patterns} = scans[interval];
+  // Use earlier bars for baselines and confirmed turns. Every listed shape
+  // must fit entirely inside the selected range, even after filtering.
+  const from = prices[Math.max(0, prices.length - periods[period])].date;
+  const first = bars.findIndex(bar => (bar.startDate ?? bar.date) >= from);
+  const groups = useMemo(() => patternGroups(patterns, filter, first < 0 ? bars.length : first),
+    [patterns, filter, first, bars.length]);
   const latest = groups.forming.find(p => p.status === "Forming") ?? groups.forming[0];
   const [focus, setFocus] = useState<Pattern | "trendlines">();
   const selected = focus === "trendlines" ? undefined : focus ?? latest;
@@ -134,17 +151,18 @@ function Study({chart}: {chart: DailyChart}) {
           {developing(selected) ? "Trendlines" : "Latest chart"}</button>}
         <div className="market-segment" role="group" aria-label="Chart range">
           {(Object.keys(periods) as (keyof typeof periods)[]).map(p =>
-            <button key={p} aria-pressed={!selected && period === p}
+            <button key={p} aria-pressed={period === p}
               onClick={() => { setPeriod(p); setFocus("trendlines"); }}>{p}</button>)}
         </div>
       </header>
       {prices.at(-1)!.date < chart.completed_session && <p role="status" className="chart-notice">
         Latest available close {formatDate(prices.at(-1)!.date)}. Missing data through {formatDate(chart.completed_session)}.
       </p>}
-      <TechnicalChart bars={prices} ticker={ticker} pattern={selected} sessions={periods[period]}
-        key={selected ? selected.kind + selected.start + "-" + selected.end : period}/>
+      <TechnicalChart bars={prices} scanBars={bars} ticker={ticker} pattern={selected}
+        interval={interval} visibleBars={periods[period]}
+        key={selected ? period + selected.kind + selected.start + "-" + selected.end : period}/>
     </section>
-    <PatternList bars={prices} selected={selected} groups={groups} onSelect={select}
+    <PatternList bars={bars} interval={interval} selected={selected} groups={groups} onSelect={select}
       filter={filter} onFilter={kind => { setFilter(kind); setFocus(undefined); }}/>
   </div>;
 }

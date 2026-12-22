@@ -176,6 +176,8 @@ def test_pages_retains_complete_funds_and_yields_on_partial_update(tmp_path, mon
         return httpx.Response(200, text="Date,3 Mo\n01/02/2026,4.0\n01/06/2026,4.2\n")
 
     with httpx.Client(transport=httpx.MockTransport(fetch)) as client:
-        build_backtest(client, datetime(2026, 1, 6, 22, tzinfo=UTC), tmp_path, tsp)
+        feeds = build_backtest(client, datetime(2026, 1, 6, 22, tzinfo=UTC), tmp_path, tsp)
+    assert feeds["tsp"]["status"] == "stale" and feeds["tsp"]["as_of"] == date(2024, 7, 5)
+    assert feeds["treasury"]["status"] == "fallback" and feeds["treasury"]["as_of"] == date(2026, 1, 5)
     assert (tmp_path / feed.TSP_FILE).read_text() == prior
     assert (tmp_path / feed.YIELD_FILE).read_text() == yields

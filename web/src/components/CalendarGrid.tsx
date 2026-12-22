@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { validDate } from "../lib/format";
+import { shiftMonths } from "../lib/returns";
 import "./CalendarGrid.css";
 
 type View = "day" | "month" | "year";
@@ -35,9 +36,7 @@ export default function CalendarGrid({value, min, max, onChange}: Props) {
     setCursor(next < min ? min : next > max ? max : next);
   }
   function shift(count: number) {
-    // Clamp to the target month's last day so January 31 advances to February.
-    const last = new Date(Date.UTC(year, month + count + 1, 0)).getUTCDate();
-    move(iso(year, month + count, Math.min(last, day)));
+    move(new Date(shiftMonths(cursor, count)).toISOString().slice(0, 10));
   }
   function navigate(event: KeyboardEvent) {
     const start = days ? date.getUTCDay() : years ? year - firstYear : month;

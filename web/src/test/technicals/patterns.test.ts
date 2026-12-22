@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { developing, flagPole, scanPatterns } from "../../features/technicals/patterns";
+import type { Pattern } from "../../features/technicals/types";
 import { bars } from "./bars";
 
 const bull = [100, 104, 108, 112, 116, 120, 118, 117, 115, 116];
@@ -24,7 +25,8 @@ it.each([
   const confirmed = scanPatterns(bars([...setup, trigger, breakout, failure]));
   expect(confirmed).toHaveLength(1);
   expect(confirmed[0]).toMatchObject({kind, status: "Breakout", end: 11});
-  expect(confirmed[0]).toMatchObject({...forming[0], status: "Breakout", end: 11});
+  expect(confirmed[0]).toMatchObject({...forming[0], quality: expect.any(Object), status: "Breakout", end: 11});
+  expect(confirmed[0].quality?.followUp).toEqual({label: "Failed break", index: 12});
   expect(scanPatterns(bars([...setup, failure, breakout]))[0]).toMatchObject({kind, status: "Failed", end: 10});
 });
 
@@ -43,6 +45,7 @@ it("shows a partial handle after two days and locks in its breakout level after 
 });
 
 it("returns distinct results newest first and never revises confirmed history as bars arrive", () => {
+  const atDecision = (p: Pattern) => ({...p, quality: {...p.quality, followUp: undefined}});
   const history = bars([...cup, 103, ...Array(30).fill(100), ...bull, 111, ...Array(30).fill(120), ...bear, 98]);
   const all = scanPatterns(history);
   expect(all.map(p => [p.kind, p.status])).toEqual([
@@ -50,7 +53,7 @@ it("returns distinct results newest first and never revises confirmed history as
   ]);
   for (let i = 0; i < history.length; i++) {
     const seen = scanPatterns(history.slice(0, i + 1));
-    expect(seen.filter(p => !developing(p))).toEqual(all.filter(p => p.end <= i));
+    expect(seen.filter(p => !developing(p)).map(atDecision)).toEqual(all.filter(p => p.end <= i).map(atDecision));
     for (const p of seen) {
       if (developing(p)) expect(p.end).toBe(i);
       expect(p.start < p.pivot && p.pivot < p.end).toBe(true);
@@ -82,6 +85,48 @@ it("requires a tight consolidation even if the closes alone look like a flag", (
   const wide = bars(bull);
   wide[7].low = 100;
   expect(scanPatterns(wide)).toEqual([]);
+});
+
+it("retires a flag that widens after qualification but excludes the deciding candle", () => {
+  const history = bars([...bull, 116, 125]);
+  history[10].low = 100;
+  expect(scanPatterns(history.slice(0, 10))[0].status).toBe("Forming");
+  expect(scanPatterns(history.slice(0, 11))).toEqual([]);
+  expect(scanPatterns(history)).toEqual([]);
+  history[10].low = 115;
+  history[11].low = 100;
+  expect(scanPatterns(history)[0].status).toBe("Breakout");
+});
+
+it("measures setup volume and strength without using the breakout to set its own baseline", () => {
+  const history = bars([...Array(60).fill(100), ...bull, 125]);
+  history.forEach((b, i) => { b.volume = i < 66 ? 100 : i === 70 ? 150 : 50; });
+  expect(scanPatterns(history.slice(0, -1))[0].quality).toMatchObject({
+    grade: "Strong", aligned: true, contraction: .5, relativeVolume: .5,
+  });
+  const result = scanPatterns(history)[0].quality!;
+  expect(result).toMatchObject({grade: "Strong", fit: "Clear", relativeVolume: 1.5, contraction: .5});
+  // The whole flag fits in 11 bars but its volume baseline needs earlier history.
+  expect(scanPatterns(history, 11)[0].quality).toEqual(result);
+  expect(scanPatterns(history, 10)).toEqual([]);
+  history[70].high = 160;
+  expect(scanPatterns(history)[0].quality?.strength).toBe(result.strength);
+  for (const v of [0, null, undefined, NaN]) {
+    history[70].volume = v;
+    expect(scanPatterns(history)[0].quality).toMatchObject({grade: "Mixed", relativeVolume: undefined});
+  }
+  history[70].volume = 300;
+  history[70].short_session = true;
+  expect(scanPatterns(history)[0].quality?.relativeVolume).toBeUndefined();
+});
+
+it("waits five closes to confirm a retest and never upgrades a failed break", () => {
+  const setup = [...bull, 125];
+  const follow = (...after: number[]) => scanPatterns(bars([...setup, ...after]))[0].quality?.followUp;
+  expect(follow(122, 123, 124, 126)).toEqual({label: "Pending"});
+  expect(follow(122, 123, 124, 126, 128)).toEqual({label: "Retest held", index: 11});
+  expect(follow(125, 125, 125, 125, 125, 119)).toEqual({label: "Held 5 days", index: 15});
+  expect(follow(122, 121, 130, 130, 130)).toEqual({label: "Failed break", index: 12});
 });
 
 it("rejects cups without a prior advance, V reversals and deep handles", () => {

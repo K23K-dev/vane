@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { LoadingChart } from "../components/Loading";
 import { useHistory } from "../lib/useHistory";
 import { drawdownSeries } from "./drawdown";
@@ -13,11 +13,27 @@ export function LoadingHistory({ focus, label = "Loading history…" }: { focus:
   </section>;
 }
 
-export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison, intraday }: {
+export default function FullHistory({ id, snapshot, focus, revision, crypto, preview, comparison, intraday,
+  quotePending, historyStart }: {
   id: string; snapshot?: string; focus: string; revision?: number; crypto?: Indicator;
   preview?: Indicator; comparison?: Indicator; intraday?: Intraday;
+  quotePending?: boolean; historyStart?: string;
 }) {
-  const { entry, failed } = useHistory(id, snapshot, revision, preview);
+  // The ETF session chart is self-contained. Drawdowns and volatility percentiles need daily data.
+  const etf = id === focus && (id === "spy" || id === "qqq");
+  const [requests, setRequests] = useState(0);
+  const deferred = etf && !requests;
+  useEffect(() => {
+    if (!deferred || !snapshot || intraday) return;
+    if (!quotePending) {
+      setRequests(1);
+      return;
+    }
+    // Fall back even if the stream hangs before its first usable price.
+    const timer = window.setTimeout(() => setRequests(1), 1200);
+    return () => window.clearTimeout(timer);
+  }, [deferred, snapshot, intraday, quotePending]);
+  const { entry, failed } = useHistory(deferred ? undefined : id, snapshot, (revision ?? 0) + requests, preview);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
   const spy = useHistory(id === "margin_debt" ? "spy" : undefined, snapshot, revision, comparison);
   // A newer summary can arrive before its history. Keep the current session
@@ -37,10 +53,11 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
     if (focus === "cta") return ctaSeries(series);
     return focus === id ? series : drawdownSeries(series);
   }, [entry, focus, id, crypto, snapshot, session]);
-  // A verified session can stand alone while the full daily history downloads.
-  // Keep the same chart mounted when the remaining periods become available.
+  // Keep the 1D cursor and any requested range while a longer history downloads.
   if (!entry && id === focus && intraday && preview) {
     return <MarketHistory key={focus} indicator={preview} intraday={intraday} intradayOnly
+      historyStart={historyStart}
+      requestDaily={etf && snapshot ? () => { if (deferred || failed) setRequests(n => n + 1); } : undefined}
       notice={failed ? "Daily history unavailable. Showing the latest session." : undefined}/>;
   }
   const missing = !indicator && entry?.snapshot === snapshot;

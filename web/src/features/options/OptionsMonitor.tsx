@@ -21,7 +21,7 @@ type Observation = { kind: "bid" | "last trade"; premium: number; iv: number | n
 type Pin = { symbol: string; expiry: string; strike: number; baseline?: Observation };
 const tickerKey = "disclosed.put-ticker.v1";
 const pinKey = (ticker: string, side: OptionSide) => "disclosed." + ticker.toLowerCase() + ".pinned-" + side + ".v1";
-const ivText = (iv?: number | null) => positive(iv) ? (iv * 100).toFixed(1) + "%" : "—";
+const ivText = (iv: number) => (iv * 100).toFixed(1) + "%";
 function lastTicker() {
   return normalizeTicker(readLocal(tickerKey) ?? "") || "QQQ";
 }
@@ -155,7 +155,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
   const covered = side === "call";
   const index = ticker === "QQQ" ? "VXN" : ticker === "SPY" ? "VIX" : null;
   const volatility = index === "VXN" ? vxn : vix;
-  const chart = ticker === "QQQ" || ticker === "SPY" ? tradingViewChart(ticker.toLowerCase()) : tradingViewStockChart(ticker);
+  const chart = index ? tradingViewChart(ticker.toLowerCase()) : tradingViewStockChart(ticker);
   const cboeChain = "https://www.cboe.com/data/quotes/" + ticker.replace("-", ".") + "/options";
   const today = todayEastern();
   const [pin, setPin] = useState<Pin | null>(() => readPin(ticker, side));
@@ -253,7 +253,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
       ? { kind: "last trade", premium: contract.last_price, iv: contract.trade_iv_estimate ?? null, observedAt: contract.last_trade_at }
       : undefined;
   const historical = observation?.kind === "last trade";
-  const indicativePrice = hasQuote && fillChoice === "mid" ? midpoint : observation?.premium;
+  const indicativePrice = midpoint != null && fillChoice === "mid" ? midpoint : observation?.premium;
   const fill = positive(strike) && positive(indicativePrice) && (covered || indicativePrice <= strike)
     ? indicativePrice : null;
   const cost = covered ? parseCost(customCost ?? spot?.toFixed(2) ?? "") : strike;
@@ -379,7 +379,7 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
             <div>
               <dt>{historical ? "Scenario credit" : "Gross credit"}</dt>
               <dd>{placeholder ?? money(fill === null ? null : fill * 100)}</dd>
-              {positive(fill) && positive(cost) && <small>{(100 * fill / cost).toFixed(2)}% of {covered ? "share cost" : "reserved cash"}</small>}
+              {fill !== null && positive(cost) && <small>{(100 * fill / cost).toFixed(2)}% of {covered ? "share cost" : "reserved cash"}</small>}
             </div>
             {covered ? <div>
               <dt>{position && position.bestPnl < 0 ? "Best P&L at expiry" : "Max profit"}</dt>

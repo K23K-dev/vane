@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
 import { changeLabel, level, type Indicator, type Sector } from "../../lib/market";
-import { openingIndicator } from "../../lib/historyStore";
 import { useHistory } from "../../lib/useHistory";
 import { tradingViewChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
@@ -108,7 +107,7 @@ type Props = OverviewProps & {
 };
 
 export default function MarketOverview({cryptoOpen = false, onCryptoChange, ...stocks}: Props) {
-  const [focus, setFocus] = useState<string>(openingIndicator);
+  const [focus, setFocus] = useState("spy");
   const bitcoin = useCrypto("btc", cryptoOpen, stocks.revision);
   const sentiment = useCrypto("crypto_fear_greed", cryptoOpen, stocks.revision);
   const selector = <div className="market-segment market-view" role="group" aria-label="Market view">
@@ -145,6 +144,8 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
   const enabled = !status.saved && !!data?.intraday_enabled;
   const opening = import.meta.env.VITE_HOSTED_RESEARCH === "1" && (!data || (!!status.saved && !status.error));
   const quotes = useIntraday(enabled || opening, revision);
+  const quotePending = opening || (enabled && !quotes.settled)
+    || (!!status.saved && !status.error && !!data?.intraday_enabled);
   const {feed, warning} = enabled || !data ? quotes : {};
   const sessionDay = feed?.session;
   const sectorsCovered = warning === "Intraday sector prices unavailable." && sessionDay
@@ -236,6 +237,7 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
       {focus === "cta" && shortPreview && !spxHistory && !spxFailed ? <LoadingHistory focus={focus}/> :
         (selected || (focus === "cta" && daily.has("spx"))) && (!data || data.partial_history?.includes(sourceId)) ?
         <FullHistory key={focus} id={sourceId} snapshot={data?.as_of} focus={focus} revision={revision}
+          quotePending={quotePending} historyStart={data?.history_start?.[sourceId]}
           preview={daily.get(sourceId) ?? indicators.get(sourceId)} comparison={daily.get("spy")} intraday={intraday}/> :
         initial ? <LoadingHistory focus={focus} label="Loading market history…"/> :
         selected && (selected.value !== null || selected.history.length > 0) ? <MarketHistory indicator={selected} key={selected.id}

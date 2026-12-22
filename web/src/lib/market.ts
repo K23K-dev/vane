@@ -33,6 +33,7 @@ export type MarketSnapshot = {
   sectors: Sector[];
   warnings: string[];
   partial_history?: string[];
+  history_start?: Record<string, string>;
   prior_highs?: Record<string, Observation>;
   intraday_enabled?: boolean;
 };

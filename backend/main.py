@@ -21,6 +21,7 @@ from backend.calendars.earnings import router as earnings_router
 from backend.calendars.economic import router as calendar_router
 from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.feed_http import close_feed_clients
+from backend.health import observe, report
 from backend.market.api import router as market_router
 from backend.options.api import router as options_router
 from backend.prices.models import ChartRange, ChartResponse, SearchResponse
@@ -52,10 +53,10 @@ def create_app(
     settings: Settings | None = None,
     web_dist: Path | None = None,
 ) -> FastAPI:
-    resolved_settings = settings or Settings.from_env()
+    settings = settings or Settings.from_env()
+    cache = DiskCache(settings.cache_dir)
     if service is None:
-        prices = YahooPriceProvider(DiskCache(resolved_settings.cache_dir), cache_seconds=resolved_settings.price_cache_seconds)
-        service = ChartService(prices)
+        service = ChartService(YahooPriceProvider(cache, cache_seconds=settings.price_cache_seconds))
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -63,7 +64,7 @@ def create_app(
         stop = asyncio.Event()
         if is_hosted() and not is_serverless():
             from backend.daily_refresh import maintain_hosted_cache
-            refresh_task = asyncio.create_task(maintain_hosted_cache(resolved_settings.cache_dir, stop))
+            refresh_task = asyncio.create_task(maintain_hosted_cache(settings.cache_dir, stop))
         try:
             yield
         finally:
@@ -80,7 +81,6 @@ def create_app(
         description="Market indicators, earnings calendars, cash-secured puts and covered calls.",
         lifespan=lifespan,
     )
-    application.state.service = service
     if not is_hosted():
         from backend.market.intraday import TiingoFeed
 
@@ -92,7 +92,7 @@ def create_app(
     if not is_serverless():
         from backend.backtest.api import backtest_router
 
-        application.include_router(backtest_router(DiskCache(resolved_settings.cache_dir)))
+        application.include_router(backtest_router(cache))
     application.add_middleware(GZipMiddleware, minimum_size=32 * 1024, compresslevel=4)
     application.add_middleware(
         CORSMiddleware,
@@ -119,13 +119,19 @@ def create_app(
     def health() -> HealthResponse:
         return HealthResponse(version=__version__, time=datetime.now(UTC))
 
+    @application.get("/api/health/data")
+    def data_health() -> dict:
+        return report(datetime.now(UTC))
+
     @application.get("/api/search", response_model=SearchResponse)
     def search(q: Annotated[str, Query(min_length=1, max_length=100)]) -> SearchResponse:
-        return application.state.service.search(q)
+        return service.search(q)
 
     @application.get("/api/chart/{ticker}", response_model=ChartResponse)
     def chart(ticker: str, range: ChartRange = "5y") -> ChartResponse:
-        return application.state.service.chart(ticker, range)
+        result = service.chart(ticker, range)
+        observe("technicals", result.as_of)
+        return result
 
     distribution = web_dist or PROJECT_ROOT / "web" / "dist"
     if distribution.is_dir() and (distribution / "index.html").is_file():

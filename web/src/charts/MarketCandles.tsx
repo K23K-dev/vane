@@ -1,12 +1,11 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChartArea, ChartCandlestick } from "lucide-react";
-import { groupCandles, hasPrices, intradayIntervalMs, type Candle } from "./candles";
+import { groupCandles, hasPrices, intradayIntervalMs, type Candle, type CandleChart } from "./candles";
 import { formatDate, shortDate, shortMonth, timeEastern, yearOnly } from "../lib/format";
 import { readLocal, saveLocal } from "../lib/storage";
 import type { Observation } from "../lib/market";
 
 const preferenceKey = "disclosed.market-chart.v1";
-type Chart = { bars: Candle[]; slots: number; interval: string };
 
 function candleLabels(dates: (string | undefined)[], limit: number, points: Observation[]) {
   const days = (Date.parse(points.at(-1)!.date) - Date.parse(points[0].date)) / 86_400_000;
@@ -102,7 +101,7 @@ export function candleX(bar: Candle, slots: number) {
   return (bar.slot + 0.5) * 1000 / slots;
 }
 
-export const CandleMarks = memo(function CandleMarks({ chart, y }: { chart: Chart; y: (price: number) => number }) {
+export const CandleMarks = memo(function CandleMarks({ chart, y }: { chart: CandleChart; y: (price: number) => number }) {
   const width = Math.min(32, 690 / chart.slots);
   return <g className="market-candles">{chart.bars.map(bar => {
     const x = candleX(bar, chart.slots);

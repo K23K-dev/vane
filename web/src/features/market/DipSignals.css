@@ -30,7 +30,7 @@
 .dip-preset:is(:hover, :focus-visible) :is(.dip-name, svg) { color: var(--accent); }
 @container market (max-width: 875px) {
   .dip-signals { padding-inline: 16px; }
-  .dip-summary { min-height: 60px; padding-block: 12px; }
+  .dip-summary { min-height: 60px; }
   .dip-preset { min-height: 64px; row-gap: 2px; padding-block: 9px; }
 }
 @container market (max-width: 355px) {

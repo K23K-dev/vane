@@ -14,15 +14,17 @@ function plotData(data: MacroSnapshot, id: Metric, years: number, peer?: Metric)
   const step = id === "gdp" ? 3 : 1;
   const start = years ? end - 12 * years : history.keys().next().value!;
   const points = [...history].filter(([month]) => month >= start);
+  if (!points.length) return;
   const comparison = peer ? [...series[peer]].filter(([month]) => month >= start && month <= end) : [];
   const values = points.map(([, value]) => value).sort((a, b) => a - b);
+  const min = values[0], max = values.at(-1)!;
   const middle = Math.floor(values.length / 2);
-  const median = values.length ? (values[middle] + values[Math.floor((values.length - 1) / 2)]) / 2 : undefined;
+  const median = values.length % 2 ? values[middle] : (values[middle - 1] + values[middle]) / 2;
   const bars = id === "payrolls" || id === "gdp";
   const threshold = id === "sahm" ? .5 : id === "spread" ? 0 : undefined;
   const peerValues = comparison.map(([, v]) => v);
-  const floor = Math.min(values[0] ?? 0, bars ? 0 : threshold ?? Infinity, ...peerValues);
-  const ceiling = Math.max(values.at(-1) ?? 1, bars ? 0 : threshold ?? -Infinity, ...peerValues);
+  const floor = Math.min(min, bars ? 0 : threshold ?? min, ...peerValues);
+  const ceiling = Math.max(max, bars ? 0 : threshold ?? max, ...peerValues);
   const pad = Math.max((ceiling - floor) * .09, .05);
   const low = floor - pad, high = ceiling + pad;
   const span = Math.max(1, end - start);
@@ -62,8 +64,8 @@ function plotData(data: MacroSnapshot, id: Metric, years: number, peer?: Metric)
   const peerLine = comparison.map(([month, value], i) =>
     (comparison[i - 1]?.[0] === month - 1 ? "L" : "M") + x(month).toFixed(3) + "," + y(value).toFixed(3) + "h0").join("");
   const barWidth = Math.min(4, 70 * step / span);
-  return {history, start, end, step, points, x, y, bars, threshold, ticks, times, bands, line, area, median,
-    positive, negative, barWidth, peerLine, min: values[0], max: values.at(-1)!};
+  return {history, start, end, step, firstMonth: points[0][0], x, y, bars, threshold, ticks, times, bands,
+    line, area, median, positive, negative, barWidth, peerLine, min, max};
 }
 
 type Props = {
@@ -77,8 +79,8 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
   const [compare, setCompare] = useState(true);
   const peer = peers[id];
   const plot = useMemo(() => plotData(data, id, years, compare ? peer : undefined), [data, id, years, compare, peer]);
-  const {history, start, end, step, points, x, y, bars, threshold} = plot;
-  if (!points.length) return <p role="status">No readings for this period.</p>;
+  if (!plot) return <p role="status">No readings for this period.</p>;
+  const {history, start, end, step, firstMonth, x, y, bars, threshold} = plot;
   const quarterly = step === 3;
   const month = observationMonth(id, hover ?? end);
   const current = history.get(month);
@@ -90,7 +92,7 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
   const delta = changeLabel(id, current, previous);
   const peerValue = peer && data.series[peer].get(month);
   const marker = current != null && plot.max !== plot.min ? (current - plot.min) / (plot.max - plot.min) * 100 : undefined;
-  const unit = years ? years + "Y" : "All";
+  const unit = years ? years + "Y" : "Historical";
 
   function point(event: PointerEvent<HTMLDivElement>) {
     const fraction = pointerFraction(event);
@@ -98,7 +100,7 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
   }
   function move(event: KeyboardEvent) {
     if (event.key === "Escape") return select(null);
-    const next = moveCursor(event, month, { min: points[0][0], max: end, step });
+    const next = moveCursor(event, month, { min: firstMonth, max: end, step });
     if (next != null) select(next);
   }
   return <>
@@ -159,11 +161,11 @@ export default function MacroChart({data, id, years, hover, select}: Props) {
     <dl className="market-context">
       <div><dt>Previous {quarterly ? "quarter" : "month"}</dt><dd>{displayValue(id, previous)}</dd></div>
       <div><dt>Year ago</dt><dd>{displayValue(id, history.get(month - 12))}</dd></div>
-      <div>{threshold == null ? <><dt>{years ? unit : "Historical"} median</dt><dd>{displayValue(id, plot.median)}</dd></>
+      <div>{threshold == null ? <><dt>{unit} median</dt><dd>{displayValue(id, plot.median)}</dd></>
         : <><dt>{id === "sahm" ? "Rule threshold" : "Inversion below"}</dt><dd>{displayValue(id, threshold)}</dd></>}</div>
     </dl>
     <div className="macro-range">
-      <span>{years ? unit : "Historical"} range</span>
+      <span>{unit} range</span>
       <strong>{displayValue(id, plot.min)}</strong>
       <div>{marker != null && <i style={{left: marker + "%"}}/>}</div>
       <strong>{displayValue(id, plot.max)}</strong>

@@ -8,7 +8,7 @@ function chart(ticker: string, prices: Bar[], completed_session = prices.at(-1)?
   return Response.json({ticker, company_name: "Fund", prices, completed_session, refresh_at});
 }
 
-// Deliberately include more than 5 × 252 weekdays and two partial months.
+// Deliberately include more than 5 × 252 weekdays and two partial weeks.
 function history() {
   const bars: Bar[] = [];
   for (let day = Date.parse("2020-01-15"); day <= Date.parse("2025-01-14"); day += 86_400_000) {
@@ -90,20 +90,65 @@ it.each([{low: 100.000001}, {high: 99.999999}])("rejects a wick inside the body 
   expect(screen.queryByRole("img")).toBeNull();
 });
 
-it("opens the full history from a developing setup and weekly candles from an old daily setup", async () => {
+it("keeps the original breakout assessment separate from its later failure", async () => {
+  const prices = history().slice(-80);
+  for (const bar of prices) bar.volume = 1000;
+  const closes = [100,104,108,112,116,120,118,117,115,116,125,118];
+  closes.forEach((close, i) => Object.assign(prices[prices.length - closes.length + i], {
+    open: close, close, high: close + 1, low: close - 1, volume: i === 10 ? 1850 : i >= 6 ? 600 : 1000,
+  }));
+  vi.stubGlobal("fetch", async () => chart("QQQ", prices));
+  render(<Technicals onSymbolChange={() => {}}/>);
+  fireEvent.click(await screen.findByRole("button", {name: /Bull flag Breakout.*Strong/}));
+  const quality = within(screen.getByRole("group", {name: "Setup quality"}));
+  expect(quality.getByText("Strong breakout")).toBeVisible();
+  expect(quality.getByText("Clear fit")).toBeVisible();
+  expect(quality.getByText("1.85×")).toBeVisible();
+  expect(quality.getByText("0.60×")).toHaveTextContent("Contracted");
+  expect(quality.getByText("Aligned")).toBeVisible();
+  expect(quality.getByText(/ ATR$/)).toBeVisible();
+  expect(quality.getByText("Failed break")).toBeVisible();
+  expect(quality.getByText("Jan 14, 2025")).toHaveAttribute("datetime", "2025-01-14");
+});
+
+function flagHistory(...breakouts: number[]) {
   const prices = history();
   const flag = [100,104,108,112,116,120,118,117,115,116];
-  function place(index: number, closes: number[]) {
-    closes.forEach((close, i) => Object.assign(prices[index + i], {open: close, close, high: close + 1, low: close - 1}));
+  function place(offset: number, closes: number[]) {
+    closes.forEach((close, i) => Object.assign(prices[prices.length - offset + i], {
+      open: close, close, high: close + 1, low: close - 1,
+    }));
   }
-  place(55, [...flag, 122]);
-  place(prices.length - flag.length, flag);
+  for (const offset of breakouts) place(offset, [...flag, 122]);
+  place(flag.length, flag);
+  return prices;
+}
+
+it("shows five recent results after filtering and keeps developing setups separate", async () => {
+  const prices = flagHistory(240, 208, 176, 144, 112, 80, 48);
+  vi.stubGlobal("fetch", async () => chart("QQQ", prices));
+  render(<Technicals onSymbolChange={() => {}}/>);
+  fireEvent.click(await screen.findByRole("button", {name: "1Y"}));
+  fireEvent.click(screen.getByRole("combobox", {name: "Filter patterns"}));
+  fireEvent.click(screen.getByRole("option", {name: "Bull flag"}));
+  expect(screen.getByRole("button", {name: /Bull flag Forming/})).toBeVisible();
+  const past = screen.getAllByRole("button", {name: /Bull flag Breakout/});
+  expect(past).toHaveLength(5);
+  expect(past[0].querySelector("time")).toHaveAttribute("datetime", prices.at(-38)!.date);
+});
+
+it("matches setups to the active chart window and candle interval", async () => {
+  const prices = flagHistory(90);
   const request = vi.fn(async () => chart("QQQ", prices));
   vi.stubGlobal("fetch", request);
   render(<Technicals onSymbolChange={() => {}}/>);
   const ranges = within(await screen.findByRole("group", {name: "Chart range"}));
   expect(screen.getByRole("img", {name: /daily candlesticks with Bull flag/})).toBeVisible();
-  expect(ranges.queryByRole("button", {pressed: true})).toBeNull();
+  const quality = within(screen.getByRole("group", {name: "Setup quality"}));
+  expect(quality.getByText("Volume vs 20D").nextElementSibling).toHaveTextContent("—");
+  expect(quality.getByText("Setup volume").nextElementSibling).toHaveTextContent("—");
+  expect(quality.queryByText("Break distance")).toBeNull();
+  expect(ranges.getByRole("button", {pressed: true})).toHaveTextContent("6M");
   const filter = screen.getByRole("combobox", {name: "Filter patterns"});
   fireEvent.click(filter);
   fireEvent.click(screen.getByRole("option", {name: "Double top"}));
@@ -114,14 +159,22 @@ it("opens the full history from a developing setup and weekly candles from an ol
   fireEvent.click(flags);
   expect(screen.getByRole("button", {name: /Bull flag Forming/, pressed: true})).toBeVisible();
   fireEvent.click(ranges.getByText("5Y"));
+  expect(screen.queryByRole("group", {name: "Setup quality"})).toBeNull();
   expect(ranges.getByText("5Y")).toHaveAttribute("aria-pressed", "true");
-  const monthly = screen.getByRole("img", {name: /monthly candlesticks with trendlines/});
-  expect(monthly.querySelectorAll(".market-candles rect")).toHaveLength(61);
+  const fiveYears = screen.getByRole("img", {name: /weekly candlesticks with trendlines/});
+  expect(fiveYears.querySelectorAll(".market-candles rect")).toHaveLength(262);
   expect(screen.getByText("Jan 2020")).toBeVisible();
   expect(screen.getByText("Jan 2025")).toBeVisible();
+  expect(screen.queryByRole("button", {name: /Bull flag Breakout/})).toBeNull();
+  fireEvent.click(ranges.getByText("3M"));
+  expect(screen.queryByRole("button", {name: /Bull flag Breakout/})).toBeNull();
+  fireEvent.click(ranges.getByText("6M"));
   fireEvent.click(screen.getByRole("button", {name: /Bull flag Breakout/}));
-  expect(screen.getByRole("img", {name: /daily candlesticks with Bull flag/})).toBeVisible();
+  const daily = screen.getByRole("img", {name: /daily candlesticks with Bull flag/});
+  expect(daily.querySelectorAll(".market-candles rect")).toHaveLength(126);
   expect(screen.getByText("$122.00")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "Zoom to setup"}));
+  expect(daily.querySelectorAll(".market-candles rect")).toHaveLength(38);
   fireEvent.click(ranges.getByText("3Y"));
   const weekly = screen.getByRole("img", {name: /weekly candlesticks with trendlines/});
   expect(screen.getByText("Weekly · adj.")).toBeVisible();
@@ -137,37 +190,79 @@ it("opens the full history from a developing setup and weekly candles from an ol
   expect(request).toHaveBeenCalledTimes(1);
 });
 
-it("aligns grouped OHLC, changes, crosshair and trendline contacts with the displayed months", () => {
+it("keeps the weekly range and partial last week until explicitly zooming into a setup", async () => {
+  const prices = history();
+  // A weekly flag outside the last three years and another inside that range.
+  const closes = [100,104,108,112,116,120,118,117,115,116,125];
+  for (const week of [45, 225]) {
+    closes.forEach((close, i) => {
+      const monday = (week + i) * 5 - 2;
+      for (const bar of prices.slice(monday, monday + 5)) {
+        Object.assign(bar, {open: close, high: close + 1, low: close - 1, close});
+      }
+    });
+  }
+  vi.stubGlobal("fetch", async () => chart("QQQ", prices));
+  render(<Technicals onSymbolChange={() => {}}/>);
+  const ranges = within(await screen.findByRole("group", {name: "Chart range"}));
+  const candles = () => screen.getByRole("img").querySelectorAll(".market-candles rect");
+  const results = () => screen.getAllByRole("button", {name: /Bull flag Breakout/});
+  fireEvent.click(ranges.getByText("3Y"));
+  expect(results()).toHaveLength(1);
+  fireEvent.click(ranges.getByText("5Y"));
+  expect(results()).toHaveLength(2);
+  const positions = () => Array.from(candles(), candle => [candle.getAttribute("x"), candle.getAttribute("y")]);
+  const overview = positions();
+  fireEvent.click(results()[0]);
+  const plot = screen.getByRole("img", {name: /weekly candlesticks with Bull flag/});
+  expect(positions()).toEqual(overview);
+  expect(screen.getByText("$125.00")).toBeVisible();
+  fireEvent.keyDown(plot, {key: "End"});
+  expect(screen.getByText("Jan 13 – Jan 14, 2025", {selector: ".market-cursor time"})).toBeVisible();
+  const zoom = () => fireEvent.click(screen.getByRole("button", {name: "Zoom to setup"}));
+  zoom();
+  expect(candles().length).toBeLessThan(262);
+  expect(screen.getByText("Weekly · adj.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "Full range"}));
+  expect(candles()).toHaveLength(262);
+  expect(results()[0]).toHaveAttribute("aria-pressed", "true");
+  zoom();
+  fireEvent.click(results()[1]);
+  expect(results()[1]).toHaveAttribute("aria-pressed", "true");
+  expect(candles()).toHaveLength(262);
+  expect(ranges.getByText("5Y")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("aligns grouped OHLC, changes, crosshair and trendline contacts with the displayed weeks", () => {
   const bars = history();
   bars[0].open = 95;
   bars[0].low = 94;
   bars[1].low = 88;
   bars[2].high = 112;
-  bars[32].high = 111;
-  bars[32].close = 110;
-  for (const date of ["2022-07-08", "2023-07-10", "2024-07-11"]) {
-    bars.find(b => b.date === date)!.low = 95;
-  }
-  const {container} = render(<TechnicalChart bars={bars} ticker="QQQ" sessions={bars.length}/>);
+  bars[7].high = 111;
+  bars[7].close = 110;
+  // The first bar is a Wednesday. Every fifth bar is a Wednesday in the next week.
+  for (const week of [201, 226, 251]) bars[week * 5].low = 95;
+  const {container} = render(<TechnicalChart bars={bars} ticker="QQQ" visibleBars={bars.length} interval="Weekly"/>);
   const chart = screen.getByRole("img");
   const wicks = chart.querySelectorAll(".market-candles line");
   const cursor = () => parseFloat(container.querySelector<HTMLElement>(".market-crosshair")!.style.left);
   vi.stubGlobal("PointerEvent", MouseEvent);
   vi.spyOn(chart, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 610, 400));
   fireEvent.pointerMove(chart, {clientX: 10});
-  expect(screen.getByText("Jan 15 – Jan 31, 2020", {selector: "time"})).toBeVisible();
-  expect(screen.getByRole("group", {name: "Candle prices"})).toHaveTextContent("Monthly · adj.O95.00H112.00L88.00C100.00");
+  expect(screen.getByText("Jan 15 – Jan 17, 2020", {selector: "time"})).toBeVisible();
+  expect(screen.getByRole("group", {name: "Candle prices"})).toHaveTextContent("Weekly · adj.O95.00H112.00L88.00C100.00");
   expect(cursor()).toBeCloseTo(Number(wicks[0].getAttribute("x1")) / 10);
   fireEvent.keyDown(chart, {key: "ArrowRight"});
-  expect(screen.getByText("Feb 3 – Feb 28, 2020", {selector: "time"})).toBeVisible();
+  expect(screen.getByText("Jan 20 – Jan 24, 2020", {selector: "time"})).toBeVisible();
   expect(screen.getByText("+10.00%")).toBeVisible();
   expect(cursor()).toBeCloseTo(Number(wicks[1].getAttribute("x1")) / 10);
   fireEvent.pointerMove(chart, {clientX: 620});
-  expect(screen.getByText("Jan 1 – Jan 14, 2025", {selector: "time"})).toBeVisible();
-  expect(cursor()).toBeCloseTo(Number(wicks[60].getAttribute("x1")) / 10);
+  expect(screen.getByText("Jan 13 – Jan 14, 2025", {selector: "time"})).toBeVisible();
+  expect(cursor()).toBeCloseTo(Number(wicks[261].getAttribute("x1")) / 10);
   const touches = container.querySelectorAll<HTMLElement>(".ta-touch");
   expect(touches).toHaveLength(3);
-  expect(parseFloat(touches[0].style.left)).toBeCloseTo(Number(wicks[30].getAttribute("x1")) / 10);
-  expect(parseFloat(touches[0].style.top)).toBeCloseTo(Number(wicks[30].getAttribute("y2")) / 4);
-  expect(chart.querySelector(".ta-line line")).toHaveAttribute("x1", wicks[30].getAttribute("x1"));
+  expect(parseFloat(touches[0].style.left)).toBeCloseTo(Number(wicks[201].getAttribute("x1")) / 10);
+  expect(parseFloat(touches[0].style.top)).toBeCloseTo(Number(wicks[201].getAttribute("y2")) / 4);
+  expect(chart.querySelector(".ta-line line")).toHaveAttribute("x1", wicks[201].getAttribute("x1"));
 });

@@ -31,22 +31,15 @@ def atomic_write(path: Path, payload: bytes) -> None:
 
 
 class DiskCache:
-    """Small, process-safe-enough cache for public upstream responses.
-
-    Cache entries are content files whose modification time is their fetch time.
-    Writes use atomic replacement so readers only see complete responses.
-    """
+    """File cache with atomic writes and modification times for freshness."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
-        self.root.mkdir(parents=True, exist_ok=True)
         self._write_lock = threading.Lock()
 
     def _path(self, namespace: str, key: str) -> Path:
         digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-        directory = self.root / namespace
-        directory.mkdir(parents=True, exist_ok=True)
-        return directory / f"{digest}.cache"
+        return self.root / namespace / f"{digest}.cache"
 
     def get_bytes(
         self, namespace: str, key: str, *, max_age_seconds: float | None
@@ -64,6 +57,7 @@ class DiskCache:
     def put_bytes(self, namespace: str, key: str, payload: bytes) -> None:
         path = self._path(namespace, key)
         with self._write_lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write(path, payload)
 
     def get_json(
@@ -78,10 +72,5 @@ class DiskCache:
             return None
 
     def put_json(self, namespace: str, key: str, payload: Any) -> None:
-        self.put_bytes(
-            namespace,
-            key,
-            json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode(
-                "utf-8"
-            ),
-        )
+        body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
+        self.put_bytes(namespace, key, body.encode("utf-8"))

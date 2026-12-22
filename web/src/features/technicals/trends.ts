@@ -1,8 +1,8 @@
 import type { Bar, Swing, Trend } from "./types";
 
-// Scale each test by the previous 14 sessions' average true range. A gap
+// Scale each test by the previous 14 bars' average true range. A gap
 // through a line shouldn't inflate its own allowance for a breach.
-function dailyRanges(bars: Bar[], start: number, end: number) {
+function averageTrueRanges(bars: Bar[], start: number, end: number) {
   const ranges: number[] = [], averages: number[] = [];
   let sum = 0;
   for (let i = start; i <= end; i++) {
@@ -36,16 +36,16 @@ function swingPivots(start: number, end: number, ranges: number[], wick: (i: num
   return pivots;
 }
 
-// A pivot becomes observable three sessions after its wick. Keep earlier
+// A pivot becomes observable three bars after its wick. Keep earlier
 // pivots intact, even when the next one is on the same side.
 export function swingHistory(bars: Bar[]) {
   const end = bars.length - 1;
-  const ranges = dailyRanges(bars, 0, end);
+  const ranges = averageTrueRanges(bars, 0, end);
   const highs = new Set(swingPivots(0, end, ranges, i => bars[i].high, -1));
   const lows = new Set(swingPivots(0, end, ranges, i => bars[i].low, 1));
   const points: Swing[] = [];
   for (let index = 3; index <= end - 3; index++) {
-    // Daily candles can't tell us the order of two extremes on the same bar.
+    // Candles can't tell us the order of two extremes on the same bar.
     if (highs.has(index) === lows.has(index)) continue;
     const side = highs.has(index) ? "high" : "low";
     points.push({index, side, price: bars[index][side]});
@@ -72,18 +72,26 @@ function bestLine(bars: Bar[], start: number, end: number, ranges: number[], sid
       const to = line(end), gap = sign * (bars[end].close - to);
       if (to <= 0 || gap < 0 || gap > maxGap) continue;
 
+      // A cluster of nearby pivots is one test of the line. Leave at least
+      // five bars between contacts, scaling up for longer trends.
+      const spacing = Math.max(5, span / 12);
       const anchors = [first];
+      let error = 0;
       for (let k = a + 1; k < b; k++) {
         const i = pivots[k];
-        if (Math.abs(wick(i) - line(i)) <= .3 * ranges[i]) anchors.push(i);
+        if (i - anchors.at(-1)! < spacing || last - i < spacing || !(ranges[i] > 0)) continue;
+        const distance = Math.abs(wick(i) - line(i)) / ranges[i];
+        if (distance > .3) continue;
+        anchors.push(i);
+        error += distance;
       }
       anchors.push(last);
-      // A pair of turns must span a month and only justifies a short extension.
+      // A pair of turns must span 21 bars and only justifies a short extension.
       if (anchors.length === 2 && (span < 21 || age > Math.min(21, span / 3))) continue;
       if (best && anchors.length < best.anchors.length) continue;
 
       // Allow a small wick through the line, but reject a deep spike or
-      // closes that collectively break it by a fifth of a daily range.
+      // closes that collectively break it by a fifth of an average range.
       let breach = 0;
       for (let i = first; i <= end; i++) {
         const price = line(i);
@@ -97,7 +105,7 @@ function bestLine(bars: Bar[], start: number, end: number, ranges: number[], sid
       }
       if (breach > .2) continue;
       // Break ties in the touch count by span, recency, proximity and fit.
-      const score = span / (span + 42) - age / 63 - gap / maxGap - breach / .2;
+      const score = span / (span + 42) - age / 63 - gap / maxGap - breach / .2 - error / anchors.length;
       if (!best || anchors.length > best.anchors.length || score > bestScore) {
         bestScore = score;
         best = {side, start: first, end, from, to, anchors};
@@ -109,7 +117,7 @@ function bestLine(bars: Bar[], start: number, end: number, ranges: number[], sid
 
 export function trendLines(bars: Bar[], start: number, end: number): Trend[] {
   if (start < 0 || end >= bars.length || end - start < 18) return [];
-  const ranges = dailyRanges(bars, start, end);
+  const ranges = averageTrueRanges(bars, start, end);
   if (!(ranges[end] > 0)) return [];
   const support = bestLine(bars, start, end, ranges, "Support");
   const resistance = bestLine(bars, start, end, ranges, "Resistance");
