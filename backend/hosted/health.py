@@ -13,7 +13,7 @@ from backend.feed_http import market_client
 from backend.health import market_dates, market_feeds, reading, report
 from backend.hosted import crypto, snapshots
 from backend.market.indicators import MarketSnapshot
-from backend.market.sessions import DAY, latest_close_check
+from backend.market.sessions import DAY
 from backend.settings import PAGES_URL
 
 _PAGES = ("bls", "claims", "macro", "vxo", "fred_daily", "tsp", "treasury")
@@ -46,7 +46,6 @@ def _pages(now: datetime) -> dict:
 
 
 def _publication(now: datetime) -> dict:
-    day = latest_close_check(now).date()
     # Allow the scheduled hour to complete before declaring a publication missing.
     due = snapshots._slot(now - timedelta(hours=1))
     latest = snapshots._slot(now)
@@ -60,13 +59,6 @@ def _publication(now: datetime) -> dict:
         feeds["file." + section] = reading(stamp, due)
 
     market = snapshots.read_snapshot("summary") or snapshots.read_snapshot("market")
-    if isinstance(market, MarketSnapshot) and snapshots._pending(market, day):
-        try:
-            settled = snapshots._read_valid("settlement", snapshots._key("settlement", day))
-            if isinstance(settled, MarketSnapshot) and snapshots._market_usable(settled, market):
-                market = settled
-        except Exception:
-            feeds["settlement"] = reading(None, day)
     feeds.update(market_feeds(market_dates(market) if isinstance(market, MarketSnapshot) else {}, now))
 
     earnings = snapshots.read_snapshot("earnings")

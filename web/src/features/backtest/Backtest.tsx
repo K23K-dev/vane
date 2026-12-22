@@ -157,7 +157,7 @@ function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof use
   }
   return <>
     <Settings draft={draft} change={change} reset={reset}/>
-    {hosted && <PriceImport onImport={addImports} reserved={[...funds.keys()]}/>}
+    {hosted && <PriceImport onImport={addImports}/>}
     <section ref={list} className="bt-allocations" aria-label="Portfolios">
       <div className="bt-section-head">
         <h2><Layers3 size={17} aria-hidden="true"/>Portfolios</h2>

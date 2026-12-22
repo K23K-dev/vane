@@ -160,11 +160,12 @@ def test_exchange_survives_missing_earnings_metadata(metadata, expected, monkeyp
     assert result[0].source_url == item.source_url and result[0].status == "Estimated"
 
 
-def test_refreshes_previous_cache_schema_and_retains_legacy_fallback(tmp_path, monkeypatch):
+def test_serves_yesterdays_calendar_during_outage_then_retries(tmp_path, monkeypatch):
     cache = DiskCache(tmp_path)
-    old = earnings.EarningsCalendar(events=earnings._events(calendar([row()]), START, END), fetched_at=NOW, end_date=END)
-    cache.put_json("earnings-calendar", earnings.PREVIOUS_CACHE_KEY,
-                   old.model_dump(mode="json", exclude_none=True))
+    old = earnings.EarningsCalendar(
+        events=earnings._events(calendar([row()]), START, END), fetched_at=NOW - timedelta(days=1), end_date=END,
+    )
+    cache.put_json("earnings-calendar", earnings.CACHE_KEY, old.model_dump(mode="json"))
     service = earnings.EarningsService(cache)
     calls = []
     def fetch(request):
@@ -178,7 +179,7 @@ def test_refreshes_previous_cache_schema_and_retains_legacy_fallback(tmp_path, m
         stale = service.upcoming(client, NOW + timedelta(minutes=1))
         assert len(calls) == 1 and stale.warnings and stale.events[0].exchange is None
         assert stale.events[0].market_cap is None and stale.events[0].expected_eps is None
-        assert stale.events[0].source_url == old.events[0].source_url and stale.fetched_at == NOW
+        assert stale.events[0].source_url == old.events[0].source_url and stale.fetched_at == old.fetched_at
         current = service.upcoming(client, NOW + timedelta(minutes=7))
         assert not current.warnings and current.events[0].exchange == "NYSE"
         assert current.events[0].market_cap == 500_000_000_000 and current.events[0].expected_eps == 1.88

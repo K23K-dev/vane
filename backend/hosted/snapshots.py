@@ -35,7 +35,8 @@ from backend.market.api import (
 )
 from backend.market.indicators import (
     FEAR_GREED,
-    FORWARD_PE,
+    INDICATORS,
+    MONTHLY_INDICATORS,
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
     SPX,
@@ -65,6 +66,7 @@ class _Repair(NamedTuple):
 MODELS = {"market": MarketSnapshot, "earnings": EarningsCalendar, "calendar": EconomicCalendar}
 # Fixed views of a single successful publication, never additional scheduled jobs.
 CHARTS = tuple(CHART_PREVIEWS)
+_MARKET_IDS = frozenset(info.id for info in INDICATORS)
 _MARKET_VIEWS = {"summary": MarketSummary, **dict.fromkeys(CHARTS, _Chart)}
 _READ_MODELS = {**MODELS, **_MARKET_VIEWS, "settlement": MarketSnapshot, "crypto": MarketSnapshot}
 PREFIX = "disclosed-dashboard"
@@ -160,7 +162,16 @@ def _decode(section: str, raw: bytes) -> SnapshotBody:
         body = compressed.read(MAX_BYTES + 1)
     if len(body) > MAX_BYTES:
         raise ValueError("Oversized snapshot")
-    return _READ_MODELS[section].model_validate_json(body)
+    data = _READ_MODELS[section].model_validate_json(body)
+    # Retired feeds in immutable snapshots must not become required for the next publication.
+    if isinstance(data, MarketSnapshot) and section != "crypto":
+        retired = tuple(s.label + ": " for s in data.indicators if s.id not in _MARKET_IDS)
+        if retired:
+            data.indicators = [s for s in data.indicators if s.id in _MARKET_IDS]
+            data.warnings = [w for w in data.warnings if not w.startswith(retired)]
+            if isinstance(data, MarketSummary):
+                data.partial_history = [key for key in data.partial_history if key in _MARKET_IDS]
+    return data
 
 
 def _read_valid(section: str, path: str) -> SnapshotBody | None:
@@ -188,10 +199,7 @@ def _valid_chart(section: str, today: date, data: SnapshotBody) -> bool:
     if not isinstance(data, _Chart) or data.slot != today or len(data.indicators) != 1:
         return False
     series = data.indicators[0]
-    if series.id != section or not series.history:
-        return False
-    last = series.history[-1]
-    if last.date != series.as_of or last.value != series.value:
+    if series.id != section or not series.history_matches_latest:
         return False
     # Compare against the overview if this worker already has it. A direct
     # chart request should never have to download a second file to do so.
@@ -216,8 +224,10 @@ def _load(section: str, today: date) -> SavedSnapshot | None:
                 return (today, view) if view is not None else None
             if retry_at > time.monotonic():
                 return None
-        view = _read_valid(section, _key(section, today))
-        return (today, view) if view is not None else None
+    if section == "settlement" or section in _MARKET_VIEWS:
+        # Charts and overnight updates only apply to their own evening publication.
+        data = _read_valid(section, _key(section, today))
+        return (today, data) if data is not None else None
     # Most warm requests use memory; most cold requests need just one cheap
     # private GET. Only a missed publication needs the more expensive list API.
     tried = set()
@@ -239,17 +249,12 @@ def _load(section: str, today: date) -> SavedSnapshot | None:
     return None
 
 
-def read_snapshot(section: str) -> SnapshotBody | None:
-    """Return a request-specific view of the validated feed, ready for FastAPI."""
-    if section not in _READ_MODELS or not _configured():
-        return None
-    now = datetime.now(EASTERN)
-    slot = _slot(now)
+def _cached(section: str, slot: date) -> SavedSnapshot | None:
     with _locks[section]:
         cached = _memory.get(section)
         # A completed daily market blob cannot change. Keep checking for a
         # missing publication when we've only found an older day (or nothing).
-        immutable = section == "market" or section in _MARKET_VIEWS
+        immutable = section in {"market", "settlement"} or section in _MARKET_VIEWS
         complete = immutable and cached and cached[2] and cached[2][0] == slot
         if cached and cached[1] == slot and (complete or cached[0] > time.monotonic()):
             found = cached[2]
@@ -259,13 +264,39 @@ def read_snapshot(section: str) -> SnapshotBody | None:
             except Exception as exc:
                 # A warm instance can reuse the last snapshot during a storage outage.
                 log.warning("Snapshot read failed for %s (%s)", section, type(exc).__name__)
-                found = cached[2] if cached and section not in _MARKET_VIEWS else None
-            _memory[section] = (time.monotonic() + (300 if found else 30), slot, found)
+                found = cached[2] if cached and section not in _MARKET_VIEWS and section != "settlement" else None
+            ttl = 300 if found or section == "settlement" else 30
+            _memory[section] = (time.monotonic() + ttl, slot, found)
+    return found
+
+
+def _with_settlement(market: MarketSnapshot, slot: date, now: datetime) -> MarketSnapshot:
+    # Use the publication slot, including on holidays. Check before daily repair
+    # so a complete set of closing prices cannot hide a late monthly release.
+    if (now.astimezone(UTC) - timedelta(hours=4)).date() <= slot:
+        return market
+    if not _monthly_pending(market, slot) and not _pending(market, slot):
+        return market
+    found = _cached("settlement", slot)
+    if found and isinstance(found[1], MarketSnapshot) and _market_usable(found[1], market):
+        return market_summary(found[1]) if isinstance(market, MarketSummary) else found[1]
+    return market
+
+
+def read_snapshot(section: str) -> SnapshotBody | None:
+    """Return a request-specific view of the validated feed, ready for FastAPI."""
+    if section not in _READ_MODELS or not _configured():
+        return None
+    now = datetime.now(EASTERN)
+    slot = _slot(now)
+    found = _cached(section, slot)
     if not found:
         return None
     saved, body = found
     if section in CHARTS and not _valid_chart(section, slot, body):
         return None
+    if isinstance(body, MarketSnapshot) and section not in {"crypto", "settlement"}:
+        body = _with_settlement(body, saved, now)
     warnings = body.warnings.copy()
     if saved < slot:
         warnings.append(f"Showing the dashboard snapshot from {saved.isoformat()}.")
@@ -353,13 +384,11 @@ def _calendar_snapshot(
 
 def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketIndicator | None:
     """Keep earlier history when a cold worker receives only a short update."""
-    if fresh.id == FORWARD_PE.id:
+    if fresh.id in MONTHLY_INDICATORS:
+        # Publishers can revise prior months. Keep omitted months and recompute the change.
         values = {p.date: p.value for p in saved.history}
         values.update((p.date, p.value) for p in fresh.history)
-        if len(values) > len(fresh.history):
-            return _indicator(FORWARD_PE, sorted(values.items())).model_copy(
-                update={"attribution": fresh.attribution})
-        return fresh
+        return _indicator(MONTHLY_INDICATORS[fresh.id], sorted(values.items()))
     if fresh.id == SPX.id:
         fresh = supplement_spx(fresh, saved.history)
     if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
@@ -379,7 +408,7 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
     warnings = current.warnings.copy()
     for saved in previous.indicators:
         info = OPTIONAL_INDICATORS.get(saved.id)
-        if info is None or saved.value is None or not info.is_current(saved.as_of, today):
+        if info is None or saved.value is None or not info.can_fallback(saved.as_of, today):
             continue
         if info == FEAR_GREED:
             if not 0 <= saved.value <= 100:
@@ -392,7 +421,7 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
-                if info in (SPX, FORWARD_PE):
+                if info == SPX or info.monthly:
                     indicators[index] = _preserve_history(fresh, saved) or fresh
                 continue
             indicators[index] = saved
@@ -412,8 +441,7 @@ def _market_usable(current: MarketSnapshot, previous: MarketSnapshot | None) -> 
     # A missing reading or duplicate key must not replace a verified snapshot.
     if not indicators or len(indicators) != len(required):
         return False
-    if any(not s.history or (s.history[-1].date, s.history[-1].value) != (s.as_of, s.value)
-           for s in required if s.id in CHARTS):
+    if any(not s.history_matches_latest for s in required if s.id in CHARTS):
         return False
     if not sectors or len(sectors) != len(current.sectors):
         return False
@@ -434,11 +462,19 @@ def _earnings_usable(current: EarningsCalendar, previous: EarningsCalendar | Non
     )
 
 
+def _monthly_pending(market: MarketSnapshot, slot: date) -> set[str]:
+    # Retry as soon as a release is possible, even during its reporting grace period.
+    return {
+        s.id for s in market.indicators if s.id in MONTHLY_INDICATORS
+        and (s.value is None or not s.as_of or s.as_of < MONTHLY_INDICATORS[s.id].expected_month(slot, grace=False))
+    }
+
+
 def _pending(market: MarketSnapshot, day: date) -> set[str]:
-    # Monthly data has its own release calendar. EFFR is published in arrears.
+    # Visitor requests can repair late daily closes. Only cron retries monthly sources.
     pending = set()
     for series in market.indicators:
-        if series.id in {"cape", "margin_debt"}:
+        if series.id in MONTHLY_INDICATORS:
             continue
         if series.value is None or not series.as_of or series.as_of < expected_day(series.id, day):
             pending.add(series.id)
@@ -447,9 +483,7 @@ def _pending(market: MarketSnapshot, day: date) -> set[str]:
     return pending
 
 
-def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set[str] | None = None) -> MarketSnapshot:
-    if pending is None:
-        pending = _pending(saved, day)
+def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set[str]) -> MarketSnapshot:
     if not pending:
         return saved
     fresh = market_service().snapshot(only=pending, now=now)
@@ -458,8 +492,8 @@ def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set
     for series in fresh.indicators:
         old = previous.get(series.id)
         if (not old or not series.as_of or series.as_of > day or series.value is None
-                or (old.as_of and series.as_of <= old.as_of) or not series.history
-                or (series.history[-1].date, series.history[-1].value) != (series.as_of, series.value)):
+                or (old.as_of and old.value is not None and series.as_of <= old.as_of)
+                or not series.history_matches_latest):
             continue
         merged = _preserve_history(series, old)
         if merged is not None:
@@ -493,14 +527,6 @@ def current_market(saved: MarketSnapshot, background: BackgroundTasks | None = N
             if cached.market.as_of <= now < cached.retry_at:
                 return cached.market
             full = cached.market
-        try:
-            # The overnight job cannot publish before 04:00 UTC the following day.
-            if _slot(now) == day and (now - timedelta(hours=4)).date() > day:
-                settled = _read_valid("settlement", _key("settlement", day))
-                if isinstance(settled, MarketSnapshot) and _market_usable(settled, full):
-                    full = settled
-        except Exception as exc:
-            log.warning("Settlement read failed (%s)", type(exc).__name__)
         pending = _pending(full, day)
         if background is not None and pending and pending.isdisjoint(_OPENING_QUOTES):
             background.add_task(_finish_secondary, saved.as_of, full, day, cached)
@@ -591,7 +617,7 @@ def _save_views(market: MarketSnapshot, today: date, deadline: float, *, repair:
     return complete
 
 
-def _capture(section: str, today: date, deadline: float, settle: bool = False) -> str:
+def _capture(section: str, today: date, deadline: float, settle: bool) -> str:
     saved = _load(section, today)
     previous = saved[1] if saved else None
     views_ok = True
@@ -602,20 +628,29 @@ def _capture(section: str, today: date, deadline: float, settle: bool = False) -
         views_ok = _save_views(previous, today, deadline, repair=True)
         existing = "already_saved" if views_ok else "views_partial"
         # The second job can extend the evening snapshot, never overwrite it.
+        if not settle:
+            return existing
         now = datetime.now(UTC)
-        day = latest_close_check(now).date()
-        if not settle or day != today or not _pending(previous, day):
+        daily = _pending(previous, today) if latest_close_check(now).date() == today else set()
+        pending = daily | _monthly_pending(previous, today)
+        if not pending:
             return existing
         section = "settlement"
         if _read_valid(section, _key(section, today)) is not None:
             return existing
-        result = _update_closes(previous, now, day)
-        if result is previous or not _market_usable(result, previous):
+        result = _update_closes(previous, now, today, pending)
+        if result is previous:
+            # No new monthly release is a normal result, even when we are checking early.
+            return "upstream_partial" if daily else existing
+        if not _market_usable(result, previous):
             return "upstream_partial"
     else:
         result = MODELS[section].model_validate(_fetch(section))
     if section == "market":
         if previous:
+            # An outage tomorrow must not roll back a release recovered overnight.
+            if _monthly_pending(previous, saved[0]):
+                previous = _with_settlement(previous, saved[0], datetime.now(UTC))
             result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
         if not _market_usable(result, previous):
             return "upstream_partial"

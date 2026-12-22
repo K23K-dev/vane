@@ -8,9 +8,8 @@ from dateutil.relativedelta import relativedelta
 from pydantic import AwareDatetime, BaseModel, ValidationError
 
 from backend.cache import DiskCache
-from backend.errors import UpstreamDataError
 from backend.prices.models import ChartRange, PriceBar, PriceHistoryResult
-from backend.prices.service import chart_schedule
+from backend.prices.service import UpstreamDataError, chart_schedule
 
 if TYPE_CHECKING:
     from pandas import DataFrame

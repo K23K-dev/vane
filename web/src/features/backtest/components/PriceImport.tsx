@@ -3,6 +3,7 @@ import { ChevronDown, FileUp } from "lucide-react";
 import Papa from "papaparse";
 import { validDate } from "../../../lib/format";
 import { isPriceTicker, yahooTicker } from "../../../lib/ticker";
+import { funds } from "../publicFunds";
 import type { Price } from "../simulate";
 import "./PriceImport.css";
 
@@ -49,9 +50,9 @@ function pricesFrom(text: string): Price[] {
   return prices.sort((a, b) => a.date < b.date ? -1 : 1);
 }
 
-type Props = {onImport: (histories: Map<string, Price[]>) => void; reserved: string[]};
+type Props = {onImport: (histories: Map<string, Price[]>) => void};
 
-export default function PriceImport({onImport, reserved}: Props) {
+export default function PriceImport({onImport}: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -62,7 +63,6 @@ export default function PriceImport({onImport, reserved}: Props) {
     setMessage("");
     setBusy(true);
     const histories = new Map<string, Price[]>();
-    const blocked = new Set(reserved.map(yahooTicker));
     let name = "";
     try {
       if (files.length > 30 || files.reduce((bytes, file) => bytes + file.size, 0) > 20 * mb) {
@@ -72,7 +72,7 @@ export default function PriceImport({onImport, reserved}: Props) {
         name = file.name;
         const symbol = yahooTicker(name.slice(0, -4));
         if (!/\.csv$/i.test(name) || !isPriceTicker(symbol)) throw new Error("Name the file after a ticker, like NVDA.csv.");
-        if (blocked.has(symbol)) throw new Error(symbol + " is reserved for a TSP fund.");
+        if (funds.has(symbol)) throw new Error(symbol + " is reserved for a TSP fund.");
         if (histories.has(symbol)) throw new Error("Choose just one file for " + symbol + ".");
         if (file.size > 5 * mb) throw new Error("Keep each file under 5 MB.");
         histories.set(symbol, pricesFrom(await readText(file)));

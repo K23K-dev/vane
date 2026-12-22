@@ -1,6 +1,6 @@
 import asyncio
 import json
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from functools import lru_cache, partial
 from itertools import islice
 from operator import attrgetter
@@ -15,6 +15,7 @@ from backend.health import observe, observe_market
 from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import (
+    MONTHLY_INDICATORS,
     VXO,
     MarketIndicator,
     MarketService,
@@ -24,7 +25,7 @@ from backend.market.indicators import (
 )
 from backend.market.intraday import Intraday, TiingoFeed, YahooFeed
 from backend.market.macro import MacroSnapshot, macro_snapshot
-from backend.market.sessions import latest_close
+from backend.market.sessions import EASTERN, latest_close
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
 
@@ -53,6 +54,7 @@ Snapshot = Annotated[MarketSnapshot, Depends(market_snapshot)]
 class MarketSummary(MarketSnapshot):
     partial_history: list[str]
     prior_highs: dict[str, Observation]
+    stale_monthly: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     history_start: dict[str, date] = Field(default_factory=dict, exclude_if=lambda value: not value)
     expected_session: date | None = Field(default=None, exclude_if=lambda value: value is None)
     intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
@@ -138,7 +140,7 @@ def macro(service: Annotated[MarketService, Depends(market_service)]) -> MacroSn
     return snapshot
 
 
-@router.get("/api/market", response_model=MarketSnapshot)
+@router.get("/api/market")
 def market(snapshot: Snapshot) -> MarketSnapshot:
     return snapshot
 
@@ -178,9 +180,15 @@ def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     brief = snapshot if isinstance(snapshot, MarketSummary) else market_summary(snapshot)
     feed = _feed(request)
     enabled = isinstance(feed, YahooFeed) or bool(feed and tiingo_token())
+    now = datetime.now(EASTERN)
+    stale_monthly = [
+        s.id for s in brief.indicators if s.id in MONTHLY_INDICATORS and s.as_of
+        and s.as_of < MONTHLY_INDICATORS[s.id].expected_month(now.date())
+    ]
     return brief.model_copy(update={
         "intraday_enabled": enabled,
-        "expected_session": latest_close(datetime.now(UTC)).date(),
+        "expected_session": latest_close(now).date(),
+        "stale_monthly": stale_monthly,
     })
 
 
@@ -230,8 +238,7 @@ def crypto_preview(series: Annotated[MarketIndicator, Depends(crypto_history)]) 
     # A missing daily high can hide the true peak. Require the full BTC archive.
     points = series.history
     preview = CryptoPreview(series=series.model_copy(update={"history": points[-28:]}))
-    if (series.id == "btc" and series.value is not None and points and points[0].date <= BTC_START
-            and points[-1].date == series.as_of and points[-1].value == series.value):
+    if series.id == "btc" and series.history_matches_latest and points[0].date <= BTC_START:
         peak = 0.0
         for i, point in enumerate(points):
             if point.high is None or point.high < point.value or (point.date - points[0].date).days != i:

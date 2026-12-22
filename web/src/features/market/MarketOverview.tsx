@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
-import { changeLabel, level, type Indicator, type Sector } from "../../lib/market";
+import { changeLabel, level, observationDate, type Indicator, type Sector } from "../../lib/market";
 import { useHistory } from "../../lib/useHistory";
 import { tradingViewChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
@@ -20,7 +20,7 @@ import MarketPage, { type MarketPageProps } from "./MarketPage";
 const metrics = [
   ["spy", "S&P 500", "SPY"], ["qqq", "Nasdaq-100", "QQQ"],
   ["vix", "S&P 500 volatility", "VIX"], ["vxn", "Nasdaq volatility", "VXN"],
-  ["cape", "Shiller P/E", "CAPE"], ["forward_pe", "Forward P/E", "Forward P/E", "Estimated"],
+  ["cape", "Shiller P/E", "CAPE"],
   ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
   ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
   ["cta", "CTA positioning", "CTA model", "S&P 500 · Daily"],
@@ -187,12 +187,10 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
         indicators.set(id, withSession(series, session));
       }
     }
-    // A hosted snapshot can outlive these feeds' seven-day fallback.
-    for (const id of ["fear_greed", "forward_pe"]) {
-      const day = indicators.get(id)?.as_of;
-      if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
-        indicators.delete(id);
-      }
+    // A hosted snapshot can outlive the sentiment feed's seven-day fallback.
+    const day = indicators.get("fear_greed")?.as_of;
+    if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
+      indicators.delete("fear_greed");
     }
     return { indicators, sessions, spy: drawdown(data, indicators.get("spy")), qqq: drawdown(data, indicators.get("qqq")) };
   }, [data, daily, today, feed, cta]);
@@ -213,12 +211,14 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
           const series = indicators.get(id);
           const session = sessions.get(id);
           const bars = session?.candle && session.bars;
-          const stale = series?.as_of && data?.expected_session && series.as_of < data.expected_session
-            && (isIntradayId(id) || id === "sector_breadth" || id === "cta");
+          const monthly = id === "cape" || id === "margin_debt";
+          const stale = series?.as_of && (monthly ? data?.stale_monthly?.includes(id)
+            : data?.expected_session && series.as_of < data.expected_session
+              && (isIntradayId(id) || id === "sector_breadth" || id === "cta"));
           const stamp = bars ? quoteTime(bars.at(-1)!.date)
-            : stale ? "As of " + formatDate(series.as_of, today)
+            : stale ? "As of " + (monthly ? observationDate(series.as_of, true) : formatDate(series.as_of, today))
             : isVolatility(id) && series?.as_of ? formatDate(series.as_of, today) : undefined;
-          const detail = stamp ?? (id === "forward_pe" && series?.as_of ? "Est. · " + formatDate(series.as_of, today) : subtitle);
+          const detail = stamp ?? subtitle;
           const change = series?.unit === "usd" ? series.change_pct : series?.change;
           return <button key={id} className="market-metric" type="button" data-indicator={id}
             aria-label={"View " + label + " history"} aria-pressed={focus === id}

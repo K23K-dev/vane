@@ -6,13 +6,13 @@ import httpx
 import pytest
 
 from backend.cache import DiskCache
+from backend.health import market_feeds
 from backend.market.indicators import (
+    CAPE,
     CBOE_VIX_CSV,
     CBOE_VXN_CSV,
     FEAR_GREED,
     FEAR_GREED_CSV,
-    FORWARD_PE,
-    FORWARD_PE_JSON,
     INDICATORS,
     MARGIN_DEBT,
     NYFED_EFFR_CSV,
@@ -22,7 +22,6 @@ from backend.market.indicators import (
     MarketService,
     _equity,
     _fear_greed,
-    _forward_pe,
     _indicator,
     _sector,
     _sector_breadth,
@@ -31,58 +30,6 @@ from backend.market.indicators import (
     yahoo_closes,
 )
 from backend.market.sessions import EASTERN, latest_close_check
-
-
-def _forward_payload(*points):
-    return {
-        "_license": "Data (/api/**.json): CC BY 4.0.",
-        "_canonical": FORWARD_PE_JSON,
-        "_attribution": "History of Market (historyofmarket.com)",
-        "_terms": "https://historyofmarket.com/license/",
-        "_license_exceptions": {"forward": "Display only"},
-        "forward": [{"date": "2026-12-11", "value": 999}],
-        "current": {"forwardOwn": 777},
-        "forwardOwn": [{"date": day, "value": value, "basis": "dl-blended-fy1fy2"} for day, value in points],
-    }
-
-
-def test_forward_pe_uses_only_dated_own_estimates_and_preserves_credit(tmp_path):
-    now = datetime(2026, 12, 15, 18, tzinfo=EASTERN)
-    payload = _forward_payload(
-        ("2026-12-15", 16.1), ("2026-12-14", 16.30), ("2026-12-15", 16.05),
-        ("2026-12-13", 20), ("2026-12-16", 17), ("invalid", 7),
-        ("2026-12-15", None), ("2026-12-15", 0), ("2026-12-15", True), ("2026-12-15", -1),
-    )
-    payload["forwardOwn"].append({"date": "2026-12-15", "value": 23, "basis": "other"})
-
-    def response(request):
-        assert str(request.url) == FORWARD_PE_JSON
-        return httpx.Response(200, json=payload)
-
-    with httpx.Client(transport=httpx.MockTransport(response)) as client:
-        rows, warning = MarketService(DiskCache(tmp_path))._series(FORWARD_PE, client, now)
-    assert warning is None and rows == [(date(2026, 12, 14), 16.3), (now.date(), 16.05)]
-    reading = _indicator(FORWARD_PE, rows)
-    assert (reading.unit, reading.as_of, reading.value, reading.change) == ("multiple", now.date(), 16.05, -0.25)
-    assert reading.attribution == {k: payload[k] for k in ("_license", "_canonical", "_attribution", "_terms")}
-    assert reading.source == payload["_attribution"]
-    assert reading.source_url == "https://historyofmarket.com/sp500/forward-pe/"
-    gap = _indicator(FORWARD_PE, [(date(2026, 12, 4), 17), rows[-1]])
-    assert gap.change is gap.change_pct is None
-
-
-@pytest.mark.parametrize("payload", [
-    _forward_payload(),
-    _forward_payload(("2026-12-01", 17)),
-    _forward_payload(("2026-12-15", 16.05)) | {"_license_exceptions": {"forwardOwn": "Display only"}},
-    _forward_payload(("2026-12-15", 16.05)) | {"_license": "Restricted"},
-], ids=["absent", "stale", "excluded", "changed-license"])
-def test_forward_pe_rejects_missing_stale_or_restricted_series(tmp_path, payload):
-    now = datetime(2026, 12, 15, 18, tzinfo=EASTERN)
-    service = MarketService(DiskCache(tmp_path))
-    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=payload))) as client:
-        rows, warning = service._series(FORWARD_PE, client, now)
-    assert not rows and warning.startswith("Forward P/E: data unavailable")
 
 
 def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rating():
@@ -148,13 +95,32 @@ def test_cnn_cache_keeps_latest_score_and_history_through_bad_or_partial_downloa
         assert history == [] and "unavailable" in warning
 
 
-@pytest.mark.parametrize("info,limit", [(FEAR_GREED, 7), (FORWARD_PE, 7), (SPX, 7), (MARGIN_DEBT, 70)])
-def test_optional_reading_age_limits(info, limit):
+@pytest.mark.parametrize("info,limit", [(FEAR_GREED, 7), (SPX, 7), (CAPE, 70), (MARGIN_DEBT, 70)])
+def test_optional_backup_age_limits(info, limit):
     today = date(2026, 12, 11)
-    assert info.is_current(today - timedelta(days=limit), today)
-    assert not info.is_current(today - timedelta(days=limit + 1), today)
-    assert not info.is_current(today + timedelta(days=1), today)
-    assert not info.is_current(None, today)
+    assert info.can_fallback(today - timedelta(days=limit), today)
+    assert not info.can_fallback(today - timedelta(days=limit + 1), today)
+    assert not info.can_fallback(today + timedelta(days=1), today)
+    assert not info.can_fallback(None, today)
+
+
+@pytest.mark.parametrize("info,cutoff,prior,due", [
+    (CAPE, date(2027, 1, 8), date(2026, 12, 1), date(2027, 1, 1)),
+    (MARGIN_DEBT, date(2024, 3, 22), date(2024, 1, 31), date(2024, 2, 29)),
+    (MARGIN_DEBT, date(2027, 1, 22), date(2026, 11, 30), date(2026, 12, 31)),
+])
+def test_monthly_publication_grace_uses_eastern_date(tmp_path, info, cutoff, prior, due):
+    midnight = datetime.combine(cutoff, datetime.min.time(), EASTERN).astimezone(UTC)
+    before = midnight - timedelta(minutes=1)
+    readings = {info.id: prior}
+    assert market_feeds(readings, before)[info.id] == {"as_of": prior, "expected": prior, "status": "ok"}
+    assert market_feeds(readings, midnight)[info.id] == {"as_of": prior, "expected": due, "status": "stale"}
+    assert market_feeds({info.id: due}, midnight)[info.id]["status"] == "ok"
+    cache = DiskCache(tmp_path)
+    cache.put_json("market", f"v1:{info.provider}:{info.symbol}", [(prior.isoformat(), 100)])
+    service = MarketService(cache)
+    assert service._series(info, None, before)[1] is None
+    assert str(prior) in service._series(info, None, midnight)[1]
 
 
 @pytest.mark.parametrize("age,visible", [(1, True), (7, True), (8, False)])
@@ -522,8 +488,6 @@ def test_first_snapshot_from_disk_needs_no_http_client(tmp_path, monkeypatch):
     def download(info, *_):
         if info == FEAR_GREED:
             return [(now.date(), 40.0, "fear")]
-        if info == FORWARD_PE:
-            return _forward_pe(_forward_payload((now.date().isoformat(), 16.58)), now.date())
         return [(now.date(), 100.0)]
 
     monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("cache hit initialized HTTPX"))

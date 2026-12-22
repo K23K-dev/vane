@@ -3,9 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.prices.models import PriceBar, PriceHistoryResult
-from backend.prices.service import ChartService, chart_schedule
+from backend.prices.service import ChartService, SecurityNotFoundError, UpstreamDataError, chart_schedule
 
 
 @pytest.mark.parametrize(("hour", "through", "retry"), [

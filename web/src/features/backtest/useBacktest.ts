@@ -132,7 +132,7 @@ export function useSharpe(result: Result) {
 
 // Reuse recent symbols across weight changes without downloading the universe.
 async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string, {at: number; prices: Price[]}>,
-                          imports: Map<string, Price[]>) {
+                          imports: ReadonlyMap<string, Price[]>) {
   const tickers = portfolioSymbols(config);
   const histories: Record<string, Price[]> = {};
   for (const symbol of cache.keys()) {
@@ -172,10 +172,10 @@ export function useBacktest() {
   const [request, setRequest] = useState<{draft: Draft} | null>(() => run ? null : {draft});
   const [error, setError] = useState("");
   const [prices] = useState(() => new Map<string, {at: number; prices: Price[]}>());
-  const [imports, setImports] = useState(() => new Map(cache.importedPrices));
+  const [imports, setImports] = useState(cache.importedPrices);
   function addImports(added: Map<string, Price[]>) {
-    for (const [symbol, rows] of added) cache.importedPrices.set(symbol, rows);
-    setImports(new Map(cache.importedPrices));
+    cache.importedPrices = new Map([...cache.importedPrices, ...added]);
+    setImports(cache.importedPrices);
     setError("");
   }
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);

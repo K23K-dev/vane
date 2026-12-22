@@ -19,13 +19,12 @@ from backend import __version__
 from backend.cache import DiskCache
 from backend.calendars.earnings import router as earnings_router
 from backend.calendars.economic import router as calendar_router
-from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.feed_http import close_feed_clients
 from backend.health import observe, report
 from backend.market.api import router as market_router
 from backend.options.api import router as options_router
 from backend.prices.models import ChartRange, ChartResponse, SearchResponse
-from backend.prices.service import ChartService
+from backend.prices.service import ChartService, SecurityNotFoundError, UpstreamDataError
 from backend.prices.yahoo import YahooPriceProvider
 from backend.settings import PROJECT_ROOT, Settings, is_hosted, is_serverless
 
@@ -50,10 +49,9 @@ class DashboardFiles(StaticFiles):
 def create_app(
     *,
     service: ChartService | None = None,
-    settings: Settings | None = None,
     web_dist: Path | None = None,
 ) -> FastAPI:
-    settings = settings or Settings.from_env()
+    settings = Settings.from_env()
     cache = DiskCache(settings.cache_dir)
     if service is None:
         service = ChartService(YahooPriceProvider(cache, cache_seconds=settings.price_cache_seconds))
@@ -115,7 +113,7 @@ def create_app(
     async def upstream_failure(_, exc: UpstreamDataError) -> JSONResponse:
         return JSONResponse(status_code=502, content={"detail": str(exc)})
 
-    @application.get("/api/health", response_model=HealthResponse)
+    @application.get("/api/health")
     def health() -> HealthResponse:
         return HealthResponse(version=__version__, time=datetime.now(UTC))
 
@@ -123,11 +121,11 @@ def create_app(
     def data_health() -> dict:
         return report(datetime.now(UTC))
 
-    @application.get("/api/search", response_model=SearchResponse)
+    @application.get("/api/search")
     def search(q: Annotated[str, Query(min_length=1, max_length=100)]) -> SearchResponse:
         return service.search(q)
 
-    @application.get("/api/chart/{ticker}", response_model=ChartResponse)
+    @application.get("/api/chart/{ticker}")
     def chart(ticker: str, range: ChartRange = "5y") -> ChartResponse:
         result = service.chart(ticker, range)
         observe("technicals", result.as_of)

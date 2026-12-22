@@ -1,5 +1,4 @@
-import { money, validDate } from "../../lib/format";
-import type { Config, Price } from "./simulate";
+import { money } from "../../lib/format";
 
 export type EntryPlan = {
   mode: "lump" | "dca" | "dip" | "hybrid";
@@ -9,7 +8,7 @@ export type EntryPlan = {
 };
 
 type Order = { amount: number; drop: number | null };
-type Portfolio = Config["portfolios"][number];
+type Asset = { prices: ReadonlyMap<string, number>; target: number };
 export type EntrySummary = {
   interest: number;
   pending: number;
@@ -66,29 +65,16 @@ export function validateEntry(plan: EntryPlan, initial: number, name: string) {
 
 // Track the underlying target-weight basket independently of deposits, cash and
 // trades. Warm up on all available shared history of these holdings only.
-function basketDrops(portfolio: Portfolio, histories: Record<string, Price[]>, end: string) {
-  const total = portfolio.holdings.reduce((sum, h) => sum + h.weight, 0);
-  const assets = portfolio.holdings.map(({symbol, weight}) => {
-    const prices = new Map<string, number>();
-    let last = "";
-    for (const {date, value} of histories[symbol]) {
-      if (date > end) continue;
-      if (date <= last || !validDate(date) || !Number.isFinite(value) || value <= 0) {
-        throw new Error("Invalid adjusted price history for " + symbol + ".");
-      }
-      last = date;
-      prices.set(date, value);
-    }
-    return { prices, weight: weight / total };
-  });
+function basketDrops(assets: Asset[], end: string) {
   const drops = new Map<string, number>();
   let previous = "";
   let relativeToPeak = 1;
   for (const date of assets[0].prices.keys()) {
+    if (date > end) break;
     if (!assets.every(asset => asset.prices.has(date))) continue;
     if (previous) {
       let gain = 0;
-      for (const {prices, weight} of assets) gain += weight * (prices.get(date)! / prices.get(previous)! - 1);
+      for (const {prices, target} of assets) gain += target * (prices.get(date)! / prices.get(previous)! - 1);
       relativeToPeak = Math.min(1, relativeToPeak * (1 + gain));
     }
     drops.set(date, (1 - relativeToPeak) * 100);
@@ -97,9 +83,7 @@ function basketDrops(portfolio: Portfolio, histories: Record<string, Price[]>, e
   return drops;
 }
 
-export function entryOrders(portfolio: Portfolio, initial: number, dates: string[], months: number[],
-  histories: Record<string, Price[]>) {
-  const plan = portfolio.entry;
+export function entryOrders(plan: EntryPlan | undefined, initial: number, dates: string[], months: number[], assets: Asset[]) {
   const reserve = (plan?.reservePct ?? 0) / 100;
   const budget = plan && reserve ? entryBudget(initial, plan.reservePct) : initial;
   const orders = new Map<number, Order[]>();
@@ -123,7 +107,7 @@ export function entryOrders(portfolio: Portfolio, initial: number, dates: string
     }
   }
   if (tiers.length) {
-    const drops = basketDrops(portfolio, histories, dates[dates.length - 2]);
+    const drops = basketDrops(assets, dates[dates.length - 2]);
     let next = 0;
     for (let i = 1; i < dates.length && next < tiers.length; i++) {
       // Even when already in a dip at entry, trade one shared close after observing it.

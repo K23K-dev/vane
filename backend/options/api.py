@@ -34,12 +34,12 @@ def _public_snapshot(snapshot: SnapshotT) -> SnapshotT:
     return snapshot
 
 
-@router.get("/api/puts/{ticker}", response_model=PutSnapshot)
+@router.get("/api/puts/{ticker}")
 def put_chain(ticker: Ticker, expiry: date | None = None, refresh: bool = False) -> PutSnapshot:
     return _public_snapshot(get_puts(ticker, expiry, refresh))
 
 
-@router.get("/api/calls/{ticker}", response_model=CallSnapshot)
+@router.get("/api/calls/{ticker}")
 def call_chain(ticker: Ticker, expiry: date | None = None, refresh: bool = False) -> CallSnapshot:
     return _public_snapshot(_monitor(ticker, "call").snapshot(expiry, refresh=refresh))
 
@@ -53,11 +53,11 @@ def _saved_chain(monitor: OptionMonitor[SnapshotT], expiry: date | None, respons
     return _public_snapshot(snapshot)
 
 
-@router.get("/api/puts/{ticker}/saved", response_model=PutSnapshot)
+@router.get("/api/puts/{ticker}/saved")
 def saved_put_chain(ticker: Ticker, response: Response, expiry: date | None = None) -> PutSnapshot:
     return _saved_chain(_monitor(ticker), expiry, response)
 
 
-@router.get("/api/calls/{ticker}/saved", response_model=CallSnapshot)
+@router.get("/api/calls/{ticker}/saved")
 def saved_call_chain(ticker: Ticker, response: Response, expiry: date | None = None) -> CallSnapshot:
     return _saved_chain(_monitor(ticker, "call"), expiry, response)

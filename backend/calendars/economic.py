@@ -608,7 +608,7 @@ def calendar_service() -> CalendarService:
     return CalendarService(DiskCache(Settings.from_env().cache_dir))
 
 
-@router.get("/api/calendar", response_model=EconomicCalendar)
+@router.get("/api/calendar")
 def economic_calendar() -> EconomicCalendar:
     schedule = calendar_service().upcoming(None, datetime.now(UTC))
     observe("calendar", schedule.fetched_at, fallback=bool(schedule.unavailable_sources))

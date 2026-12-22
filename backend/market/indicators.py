@@ -20,6 +20,7 @@ from backend.market.finra import margin_debt
 from backend.market.fred_daily import FRED_CSV, daily_history
 from backend.market.sessions import (
     CLOSE_GRACE,
+    DAY,
     EASTERN,
     latest_close_check,
     regular_close,
@@ -31,7 +32,6 @@ SPX_START = int(datetime(1928, 1, 1, tzinfo=UTC).timestamp())
 # XLC, the newest of the eleven funds, has no observations before 2018.
 SECTOR_START = int(datetime(2018, 1, 1, tzinfo=UTC).timestamp())
 CAPE_CSV = "https://raw.githubusercontent.com/datasets/s-and-p-500/main/data/data.csv"
-FORWARD_PE_JSON = "https://historyofmarket.com/api/sp500/forward-pe.json"
 FEAR_GREED_CSV = "https://raw.githubusercontent.com/whit3rabbit/fear-greed-data/main/fear-greed.csv"
 FEAR_GREED_START = date(2021, 2, 1)
 RATINGS = ("extreme fear", "fear", "neutral", "greed", "extreme greed")
@@ -102,8 +102,14 @@ class MarketIndicator(BaseModel):
     source: str
     source_url: str
     note: str | None
-    attribution: dict[str, str] | None = Field(default=None, exclude_if=lambda value: value is None)
     rating: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @property
+    def history_matches_latest(self) -> bool:
+        if not self.history:
+            return False
+        last = self.history[-1]
+        return last.date == self.as_of and last.value == self.value
 
     @field_validator("note")
     @classmethod
@@ -136,7 +142,7 @@ class SeriesInfo:
     label: str
     unit: Unit
     provider: Literal[
-        "yahoo", "fred", "shiller", "historyofmarket", "finra", "cboe", "treasury", "nyfed", "cnn", "derived"
+        "yahoo", "fred", "shiller", "finra", "cboe", "treasury", "nyfed", "cnn", "derived"
     ]
     source: str
     source_url: str
@@ -146,13 +152,18 @@ class SeriesInfo:
     def monthly(self) -> bool:
         return self.provider in {"shiller", "finra"}
 
-    @property
-    def max_age(self) -> timedelta:
-        """Local caches and hosted fallbacks use the same observation age limit."""
-        return timedelta(days=70 if self.monthly else 7)
+    def expected_month(self, today: date, *, grace: bool = True) -> date:
+        """CAPE is dated the first of the month, FINRA the preceding month-end."""
+        start = today.replace(day=1)
+        # Allow a week for DataHub, and through the third week for FINRA.
+        if grace and today.day < (8 if self.provider == "shiller" else 22):
+            start = (start - DAY).replace(day=1)
+        return start if self.provider == "shiller" else start - DAY
 
-    def is_current(self, day: date | None, today: date) -> bool:
-        return day is not None and today - self.max_age <= day <= today
+    def can_fallback(self, day: date | None, today: date) -> bool:
+        """Limit outage backups separately from the date a new release is due."""
+        limit = timedelta(days=70 if self.monthly else 7)
+        return day is not None and today - limit <= day <= today
 
 
 def _equity(symbol: str, name: str) -> SeriesInfo:
@@ -215,15 +226,10 @@ VXO = SeriesInfo(
     "Signals uses VXO as a volatility proxy for 1986–1989.",
 )
 
-FORWARD_PE = SeriesInfo(
-    "forward_pe",
-    "forwardOwn",
-    "Forward P/E",
-    "multiple",
-    "historyofmarket",
-    "History of Market (historyofmarket.com)",
-    "https://historyofmarket.com/sp500/forward-pe/",
-    "S&P 500 estimate blending analyst forecasts for the next two fiscal years, weighted by ETF holdings.",
+CAPE = SeriesInfo(
+    "cape", "PE10", "Shiller P/E", "multiple", "shiller",
+    "Robert Shiller via DataHub", "https://datahub.io/core/s-and-p-500",
+    "Monthly observations. The current month's reading is provisional.",
 )
 
 MARGIN_DEBT = SeriesInfo(
@@ -237,7 +243,8 @@ MARGIN_DEBT = SeriesInfo(
 )
 
 # Delayed or missing supplemental feeds should not freeze a day's equity data.
-OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, FORWARD_PE, MARGIN_DEBT, SPX)}
+MONTHLY_INDICATORS = {info.id: info for info in (CAPE, MARGIN_DEBT)}
+OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, SPX, *MONTHLY_INDICATORS.values())}
 OPTIONAL_WARNINGS = tuple(info.label + ": " for info in OPTIONAL_INDICATORS.values())
 
 INDICATORS = (
@@ -275,17 +282,7 @@ INDICATORS = (
         "https://fred.stlouisfed.org/series/EFFR",
         EFFR_NOTICE,
     ),
-    SeriesInfo(
-        "cape",
-        "PE10",
-        "Shiller P/E",
-        "multiple",
-        "shiller",
-        "Robert Shiller via DataHub",
-        "https://datahub.io/core/s-and-p-500",
-        "Monthly observations. The current month's reading is provisional.",
-    ),
-    FORWARD_PE,
+    CAPE,
     MARGIN_DEBT,
     SECTOR_BREADTH,
     FEAR_GREED,
@@ -306,41 +303,6 @@ def read_history_csv(payload: str, date_field: str, value_field: str, today: dat
         if day <= today and math.isfinite(value):
             values[day] = value
     return sorted(values.items())
-
-
-class _ForwardPEHistory(list[Close]):
-    """Keep the publisher's credit attached through cache hits and partial refreshes."""
-
-    def __init__(self, rows: Iterable, metadata: dict, today: date):
-        fields = ("_license", "_attribution", "_canonical", "_terms")
-        if (not isinstance(metadata, dict) or not all(isinstance(metadata.get(k), str) for k in fields)
-                or "CC BY 4.0" not in metadata["_license"] or metadata["_canonical"] != FORWARD_PE_JSON
-                or metadata["_attribution"] != FORWARD_PE.source):
-            raise ValueError("Unrecognized forward P/E data terms")
-        self.attribution = {k: metadata[k] for k in fields}
-        values = {}
-        for row in rows:
-            try:
-                raw_day, value = row
-                day = date.fromisoformat(raw_day)
-            except (TypeError, ValueError):
-                continue
-            if (day.isoformat() == raw_day and day <= today and day.weekday() < 5
-                    and type(value) in (float, int) and value > 0 and math.isfinite(value)):
-                values[day] = value
-        super().__init__(sorted(values.items()))
-        if self and not FORWARD_PE.is_current(self[-1][0], today):
-            raise ValueError("Outdated forward P/E feed")
-
-
-def _forward_pe(payload: dict, today: date) -> History:
-    # Never use the licensed terminal series ("forward"), even to fill a gap.
-    exceptions = payload["_license_exceptions"]
-    if not isinstance(exceptions, dict) or FORWARD_PE.symbol in exceptions:
-        raise ValueError("Restricted forward P/E data")
-    rows = ((r.get("date"), r.get("value")) for r in payload[FORWARD_PE.symbol]
-            if isinstance(r, dict) and r.get("basis") == "dl-blended-fy1fy2")
-    return _ForwardPEHistory(rows, payload, today)
 
 
 def _official_rows(payload: str, date_field: str, columns: set[str], today: date):
@@ -553,10 +515,12 @@ def _sector_breadth(histories: list[History]) -> History:
 def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
     day, value = history[-1][:2] if history else (None, None)
     previous = history[-2][1] if len(history) > 1 else None
-    if info == MARGIN_DEBT and previous is not None and history[-2][0] != day.replace(day=1) - timedelta(days=1):
-        previous = None
+    if info.monthly and previous is not None and day is not None:
+        prior = day.replace(day=1) - DAY
+        if history[-2][0] != (prior.replace(day=1) if info == CAPE else prior):
+            previous = None
     points_only = info.unit == "count" or info.provider == "cnn"
-    if (points_only or info == FORWARD_PE) and previous is not None and day - history[-2][0] > timedelta(days=7):
+    if points_only and previous is not None and day - history[-2][0] > timedelta(days=7):
         previous = None
     change_pct = None
     if not points_only and value is not None:
@@ -581,7 +545,6 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
         source=info.source,
         source_url=info.source_url,
         note=info.note,
-        attribution=history.attribution if isinstance(history, _ForwardPEHistory) else None,
     )
 
 
@@ -634,7 +597,7 @@ class MarketService:
             return repaired
 
     def snapshot(self, *, now: datetime | None = None, only: set[str] | None = None) -> MarketSnapshot:
-        """Fetch a full dashboard, or just the feeds still awaiting a close."""
+        """Fetch the full dashboard or retry specific delayed feeds."""
         with self._lock:
             now = now or datetime.now(UTC)
             if (
@@ -649,10 +612,15 @@ class MarketService:
                        if SECTOR_BREADTH in selected else [])
             sources = [info for info in selected if info.provider != "derived"] + sectors
             self._curves = None
+
+            def load(info: SeriesInfo):
+                # The overnight retry can run less than six hours after the first check.
+                if only is not None and info.monthly:
+                    return info, *self._series(info, None, now, recheck=True)
+                return self._published_series(info, None, now)
+
             with ThreadPoolExecutor(max_workers=6) as workers:
-                results = list(
-                    workers.map(lambda info: self._published_series(info, None, now), sources)
-                )
+                results = list(workers.map(load, sources))
             histories = {info.id: (info, history) for info, history, _ in results}
             warnings = [warning for _, _, warning in results if warning]
             sentiment = histories[FEAR_GREED.id][1] if FEAR_GREED.id in histories else []
@@ -706,7 +674,7 @@ class MarketService:
         return publisher, history, warning
 
     def _series(
-        self, info: SeriesInfo, client: httpx.Client | None, now: datetime
+        self, info: SeriesInfo, client: httpx.Client | None, now: datetime, *, recheck: bool = False
     ) -> tuple[SeriesHistory, str | None]:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
@@ -720,7 +688,7 @@ class MarketService:
         fresh_seconds = 6 * 3600 if monthly else 900
         fallback_seconds = (45 if monthly else 7) * 86400
         close_check = latest_close_check(now)
-        session_bound = equity or info.provider in {"cboe", "cnn", "historyofmarket", "treasury"}
+        session_bound = equity or info.provider in {"cboe", "cnn", "treasury"}
 
         def cached(max_age: float, *, current_window: bool = False, allow_legacy: bool = False) -> SeriesHistory:
             for key in keys if allow_legacy else keys[:1]:
@@ -738,12 +706,8 @@ class MarketService:
                 return []
             if info.provider == "cnn":
                 saved = _sentiment_rows(rows, today)
-                return saved if saved and info.is_current(saved[-1][0], today) else []
+                return saved if saved and info.can_fallback(saved[-1][0], today) else []
             try:
-                if info == FORWARD_PE:
-                    if not isinstance(entry, dict):
-                        return []
-                    return _ForwardPEHistory(rows, entry.get("attribution"), today)
                 if candles:
                     restored = []
                     for raw_day, value, *ohl in rows:
@@ -758,11 +722,11 @@ class MarketService:
         close_age = (now - close_check).total_seconds()
         if equity and today.weekday() >= 5:
             fresh_seconds = 3600
-        history = cached(fresh_seconds, current_window=session_bound)
-        if not history and info == MARGIN_DEBT:
+        history = [] if recheck else cached(fresh_seconds, current_window=session_bound)
+        if not recheck and not history and info == MARGIN_DEBT:
             # Once the latest completed month has arrived, no newer month is possible yet.
             saved = cached(fallback_seconds)
-            if saved and saved[-1][0] == today.replace(day=1) - timedelta(days=1):
+            if saved and saved[-1][0] == info.expected_month(today, grace=False):
                 return saved, None
         if session_bound and history and history[-1][0] < close_check.date() and 300 < close_age <= 7200:
             # Check a lagging daily feed every five minutes around closing time.
@@ -772,11 +736,11 @@ class MarketService:
                 history = self._download(info, client, now)
                 if not history:
                     raise ValueError("No valid observations")
-                if info.provider == "cnn" and not info.is_current(history[-1][0], today):
+                if info.provider == "cnn" and not info.can_fallback(history[-1][0], today):
                     raise ValueError("Outdated sentiment feed")
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, csv.Error):
                 saved = cached(fallback_seconds, allow_legacy=True)
-                if saved:
+                if saved and (not monthly or info.can_fallback(saved[-1][0], today)):
                     return saved, f"{info.label}: source unavailable; showing saved observations."
                 return [], f"{info.label}: data unavailable from {info.source}."
 
@@ -800,14 +764,13 @@ class MarketService:
                     if info == SPX and isinstance(prior, Candle) and prior[:2] == row:
                         continue  # A close-only refresh must not erase a matching candle.
                     by_date[row[0]] = row
-                history[:] = sorted(by_date.values())
+                history = sorted(by_date.values())
             rows = [(row[0].isoformat(), *row[1:]) for row in history]
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
-            if isinstance(history, _ForwardPEHistory):
-                data["attribution"] = history.attribution
             self.cache.put_json("market", keys[0], data)
 
-        if today - history[-1][0] > info.max_age:
+        expected = info.expected_month(today) if monthly else today - 7 * DAY
+        if history[-1][0] < expected:
             return history, f"{info.label}: latest source observation is dated {history[-1][0]}."
         return history, None
 
@@ -819,8 +782,6 @@ class MarketService:
         def csv_text(url: str, **params: str) -> str:
             return client.get(url, params=params).raise_for_status().text
 
-        if info == FORWARD_PE:
-            return _forward_pe(client.get(FORWARD_PE_JSON).raise_for_status().json(), today)
         if info == MARGIN_DEBT:
             return margin_debt(client, today)
         if info.provider == "cnn":

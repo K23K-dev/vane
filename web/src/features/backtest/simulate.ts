@@ -1,7 +1,7 @@
 import { monthIndex, validDate } from "../../lib/format";
 import { cagrPct } from "../../lib/returns";
 import { isPriceTicker } from "../../lib/ticker";
-import { entryOrders, validateEntry, type EntryPlan, type EntrySummary } from "./entry";
+import { entryOrders, usesDipOrders, validateEntry, type EntryPlan, type EntrySummary } from "./entry";
 
 export type { EntryPlan } from "./entry";
 
@@ -87,6 +87,9 @@ export function needsCashRates(config: Config) {
 
 function commonSessions(config: Config, histories: Record<string, Price[]>) {
   const bySymbol = new Map<string, Map<string, number>>();
+  // Dip orders need earlier peaks. Only the selected dates count toward shared coverage.
+  const warmup = new Set(config.portfolios.flatMap(({entry, holdings}) =>
+    entry && usesDipOrders(entry.mode) ? holdings.map(h => h.symbol) : []));
   const coverage: { symbol: string; first: string; last: string }[] = [];
   const union = new Set<string>();
   const warnings: string[] = [];
@@ -94,22 +97,24 @@ function commonSessions(config: Config, histories: Record<string, Price[]>) {
     const history = histories[symbol];
     if (!history?.length) throw new Error("No adjusted prices available for " + symbol + ".");
     const prices = new Map<string, number>();
-    let previous = "";
+    const includeEarlier = warmup.has(symbol);
+    let first = "", previous = "";
     for (const {date, value} of history) {
-      if (date < config.start || date > config.end) continue;
+      if (date > config.end || (!includeEarlier && date < config.start)) continue;
       if (date <= previous || (!union.has(date) && !validDate(date)) || !Number.isFinite(value) || value <= 0) {
         throw new Error("Invalid adjusted price history for " + symbol + ".");
       }
       prices.set(date, value);
       union.add(date);
+      if (!first && date >= config.start) first = date;
       previous = date;
     }
-    if (!prices.size) throw new Error("No prices for " + symbol + " in this date range.");
-    coverage.push({symbol, first: prices.keys().next().value!, last: previous});
+    if (!first) throw new Error("No prices for " + symbol + " in this date range.");
+    coverage.push({symbol, first, last: previous});
     bySymbol.set(symbol, prices);
   }
   const calendars = [...bySymbol.values()];
-  const dates = [...calendars[0].keys()].filter(date => calendars.every(map => map.has(date)));
+  const dates = [...calendars[0].keys()].filter(date => date >= config.start && calendars.every(map => map.has(date)));
   if (dates.length < 2) throw new Error("Choose a period with at least two shared trading dates.");
   const first = dates[0], last = dates[dates.length - 1];
   // A missing session can move the first common date past even the latest listing date.
@@ -125,8 +130,10 @@ function commonSessions(config: Config, histories: Record<string, Price[]>) {
   }
   const skipped = [...union].filter(d => d >= start && d <= end).length - dates.length;
   if (skipped) warnings.push("Skipped " + skipped + (skipped === 1 ? " session" : " sessions") + " with missing prices.");
-  const closes = new Map([...bySymbol].map(([s, prices]) => [s, dates.map(d => prices.get(d)!)]));
-  return { dates, warnings, closes };
+  const assets = new Map([...bySymbol].map(([symbol, prices]) => [
+    symbol, {prices, closes: dates.map(date => prices.get(date)!)},
+  ]));
+  return { dates, warnings, assets };
 }
 
 // The yield is an annual percentage. Accrue it over actual calendar days,
@@ -178,13 +185,16 @@ function excessReturnRatios(series: Series[], cash: (number | null)[]) {
 type Inputs = {
   dates: string[];
   months: number[];
-  closes: Map<string, number[]>;
-  histories: Record<string, Price[]>;
+  assets: Map<string, {prices: Map<string, number>; closes: number[]}>;
   cashReturns: (number | null)[];
 };
 
-function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, histories, cashReturns}: Inputs): Series {
-  const {orders, reserve, budget} = entryOrders(portfolio, config.initial, dates, months, histories);
+function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, cashReturns}: Inputs): Series {
+  const total = portfolio.holdings.reduce((sum, h) => sum + h.weight, 0);
+  const basket = portfolio.holdings.map(({symbol, weight}) => ({
+    ...assets.get(symbol)!, target: weight / total,
+  }));
+  const {orders, reserve, budget} = entryOrders(portfolio.entry, config.initial, dates, months, basket);
   const entrySummary: EntrySummary = {interest: 0, pending: budget, fills: []};
   let cash = config.initial;
   let cashGrowth = 1;
@@ -202,10 +212,7 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
     return invested;
   }
   const upfront = buy(0);
-  const total = portfolio.holdings.reduce((sum, h) => sum + h.weight, 0);
-  const positions = portfolio.holdings.map(({symbol, weight}) => ({
-    prices: closes.get(symbol)!, target: weight / total, value: upfront * (weight / total),
-  }));
+  const positions = basket.map(({closes, target}) => ({closes, target, value: upfront * target}));
   const period = frequency[config.rebalance];
   const balances = [config.initial], cashBalances = [cash];
   const annual: Series["annual"] = [];
@@ -221,7 +228,7 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
     entrySummary.interest += interest;
     let gain = interest;
     for (const asset of positions) {
-      const change = asset.value * (asset.prices[i] / asset.prices[i - 1] - 1);
+      const change = asset.value * (asset.closes[i] / asset.closes[i - 1] - 1);
       asset.value += change;
       gain += change;
     }
@@ -275,7 +282,7 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, closes, 
 
 export function backtest(config: Config, histories: Record<string, Price[]>, rates: Price[] = []): Result {
   validateConfig(config);
-  const {dates, warnings, closes} = commonSessions(config, histories);
+  const {dates, warnings, assets} = commonSessions(config, histories);
   const months = dates.map(monthIndex);
   const contributions = months.filter((m, i) => i > 0 && m !== months[i - 1]).length;
   if (config.monthly && contributions < months[months.length - 1] - months[0]) {
@@ -283,7 +290,7 @@ export function backtest(config: Config, histories: Record<string, Price[]>, rat
   }
   const invested = config.initial + config.monthly * contributions;
   const cashReturns = needsCashRates(config) ? treasuryReturns(dates, rates) : [];
-  const series = config.portfolios.map(p => simulate(p, config, {dates, months, closes, histories, cashReturns}));
+  const series = config.portfolios.map(p => simulate(p, config, {dates, months, assets, cashReturns}));
   if (cashReturns.some((rate, i) => rate == null && series.some(s => s.cashBalances[i] > 0))) {
     warnings.push("Missing Treasury rates. Cash earned no interest for uncovered periods.");
   }

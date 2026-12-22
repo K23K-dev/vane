@@ -5,9 +5,9 @@ from datetime import UTC, date, datetime
 from fastapi.testclient import TestClient
 
 from backend import health
-from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.main import create_app
 from backend.prices.models import ChartResponse, SearchResponse
+from backend.prices.service import SecurityNotFoundError, UpstreamDataError
 
 
 class StubService:

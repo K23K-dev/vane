@@ -1,17 +1,12 @@
 import { useState } from "react";
 import { moveCursor, pointerFraction } from "../../charts/interaction";
 import { formatDate, money } from "../../lib/format";
-import { strikePrice, type ChainAnalytics, type StrikeMetrics } from "./options";
+import { closestStrikeIndex, strikePrice, type ChainAnalytics, type StrikeMetrics } from "./options";
 
 const metrics = { volume: "Volume", oi: "Open interest", iv: "IV skew" };
 type Metric = keyof typeof metrics;
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const sides = ["call", "put"] as const;
-
-function closest(rows: StrikeMetrics[], target: number) {
-  return rows.reduce((best, row, i) =>
-    Math.abs(row.strike - target) < Math.abs(rows[best].strike - target) ? i : best, 0);
-}
 
 function ImpliedMove({ move, expiry, spot }: { move: ChainAnalytics["move"]; expiry: string; spot: number }) {
   return <div className="pm-implied">
@@ -34,7 +29,7 @@ function ImpliedMove({ move, expiry, spot }: { move: ChainAnalytics["move"]; exp
 function StrikeChart({ rows, strike }: { rows: StrikeMetrics[]; strike: number }) {
   const [metric, setMetric] = useState<Metric>("volume");
   const [cursor, setCursor] = useState<number | null>(null);
-  const selected = closest(rows, cursor ?? strike);
+  const selected = closestStrikeIndex(rows, cursor ?? strike);
   const row = rows[selected];
   const iv = metric === "iv";
   const callField = `call_${metric}` as const;

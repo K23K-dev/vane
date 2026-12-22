@@ -75,6 +75,31 @@ it("marks lagging closes and suspends stale dip signals when the session advance
   expect(dip).toHaveTextContent("Triggered");
 });
 
+it("dates only overdue monthly indicators when a release deadline passes between snapshots", async () => {
+  vi.useFakeTimers();
+  const data = marketData(
+    series([{date: "2026-11-01", value: 38.37}], "cape"),
+    {...series([{date: "2026-10-31", value: 1.45e12}]), id: "margin_debt", label: "Margin debt"},
+  );
+  data.expected_session = "2026-12-11";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(data)));
+  function Dashboard() {
+    return <MarketOverview {...useMarket(true)} onCryptoChange={() => {}}/>;
+  }
+  await act(async () => { render(<Dashboard/>); });
+  const cape = screen.getByRole("button", {name: "View Shiller P/E history"});
+  const debt = screen.getByRole("button", {name: "View Margin debt history"});
+  expect(cape).toHaveTextContent("Shiller P/E");
+  data.stale_monthly = ["cape"];
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(cape).toHaveTextContent("As of Nov 2026");
+  expect(debt).toHaveTextContent("FINRA · Monthly");
+  data.stale_monthly = ["margin_debt"];
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
+  expect(debt).toHaveAccessibleDescription("As of Oct 2026");
+  expect(cape).toHaveTextContent("Shiller P/E");
+});
+
 it("shows delayed index bars and point changes without mixing today's VIX into daily dip signals", async () => {
   vi.useFakeTimers({toFake: ["Date"]});
   vi.setSystemTime(new Date("2026-12-16T15:00:00Z"));
@@ -438,9 +463,7 @@ it("shows chart history and source links without captions and opens the exact Tr
   render(<MarketOverview {...marketProps} data={data}/>);
   const metrics = screen.getByRole("region", { name: "Market indicators" });
   expect(within(metrics).queryByRole("button", {name: /10-year Treasury|Yield curve|Fed funds rate/})).toBeNull();
-  const buttons = within(metrics).getAllByRole("button");
-  const shiller = within(metrics).getByRole("button", { name: "View Shiller P/E history" });
-  expect(buttons[buttons.indexOf(shiller) + 1]).toHaveAccessibleName("View Forward P/E history");
+  expect(within(metrics).getAllByRole("button", {name: /P\/E history/})).toHaveLength(1);
   expect(metrics.querySelector("[title], svg title")).toBeNull();
   for (const [id, label, symbol] of indicators) {
     fireEvent.click(screen.getByRole("button", { name: `View ${label} history` }));
@@ -796,70 +819,6 @@ it("defaults daily history to five years with distinct year labels and keeps eac
   fireEvent.click(periods.getByRole("button", {name: "All"}));
   firstPoint();
   expectCursorDate("Dec 11, 2018");
-});
-
-it("keeps the dated forward estimate and daily ranges when the archive is offline", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-12-16T12:00Z"));
-  const fetchArchive = vi.fn().mockRejectedValue(new Error("offline"));
-  vi.stubGlobal("fetch", fetchArchive);
-  const history = weekdayHistory("2026-08-05", "2026-12-15");
-  const pe: Indicator = {
-    ...series(history), id: "forward_pe", label: "Forward P/E", unit: "multiple",
-    source: "History of Market (historyofmarket.com)", source_url: "https://historyofmarket.com/sp500/forward-pe/",
-    value: 16.05, change: -0.25, history: [...history.slice(0, -1), { date: "2026-12-15", value: 16.05 }],
-  };
-  const data = { as_of: "2026-12-16", warnings: [], sectors: [], indicators: [pe] };
-  const {rerender} = render(<MarketOverview {...marketProps} data={data}/>);
-  const button = screen.getByRole("button", {name: "View Forward P/E history"});
-  expect(button).toHaveTextContent("16.05×-0.25×");
-  expect(fetchArchive).not.toHaveBeenCalled();
-  fireEvent.click(button);
-  const chart = within(screen.getByRole("region", {name: "Forward P/E history"}));
-  expect(await chart.findByText(/Earlier readings unavailable/)).toBeVisible();
-  expect(chart.getByText("Dec 15, 2026")).toBeVisible();
-  expect(chart.getByRole("link", {name: pe.source})).toHaveAttribute("href", pe.source_url);
-  expect(chart.getByRole("link", {name: /Daily estimates · CC BY 4.0/})).toHaveAttribute("href", "https://creativecommons.org/licenses/by/4.0/");
-  expect(chart.queryByLabelText("Historical valuation percentiles")).toBeNull();
-  expect(chart.getByRole("button", {name: "All", pressed: true})).toBeVisible();
-  expect(chart.getByRole("button", {name: "3M"})).toBeVisible();
-  fireEvent.click(chart.getByRole("button", {name: "1M"}));
-  expect(chart.getByRole("button", {name: "1M", pressed: true})).toBeVisible();
-  vi.setSystemTime(new Date("2026-12-23T12:00Z"));
-  rerender(<MarketOverview {...marketProps} data={data}/>);
-  expect(button).not.toHaveTextContent("16.05×");
-  expect(screen.queryByRole("img", {name: /Forward P\/E history/})).toBeNull();
-});
-
-it("shows the publisher's archive separately without changing the daily series at the boundary", async () => {
-  const url = "https://historyofmarket.com/api/sp500/forward-pe.json";
-  const load = vi.fn().mockResolvedValue(Response.json({
-    _canonical: url, _license_exceptions: {forward: "Licensed data, display only."},
-    forward: [{date: "1990-01-10", value: 12}, {date: "2009-01-05", value: 13},
-      {date: "2026-08-05", value: 20}, {date: "2026-12-15", value: 88}],
-  }));
-  vi.stubGlobal("fetch", load);
-  const daily = [{date: "2026-08-05", value: 19}, {date: "2026-12-14", value: 17}, {date: "2026-12-15", value: 16}];
-  const pe: Indicator = {...series(daily), id: "forward_pe", label: "Forward P/E", unit: "multiple"};
-  render(<MarketHistory indicator={pe}/>);
-  expect(await screen.findByText("1990")).toBeVisible();
-  expect(load).toHaveBeenCalledWith(url, expect.objectContaining({cache: "no-store", credentials: "omit"}));
-  const chart = screen.getByRole("img");
-  expect(chart.querySelectorAll(".market-chart-line")).toHaveLength(2);
-  expect(screen.getByText("16.00×")).toBeVisible();
-  const left = () => fireEvent.keyDown(chart, {key: "ArrowLeft"});
-  left();
-  left();
-  expect(screen.getByText("19.00×")).toBeVisible();
-  expect(screen.getByText("Daily estimate")).toHaveAttribute("aria-current", "true");
-  left();
-  expect(screen.getByText("20.00×")).toBeVisible();
-  expect(screen.getByText("12M consensus")).toHaveAttribute("aria-current", "true");
-  expectCursorDate("Aug 5, 2026");
-  fireEvent.click(screen.getByRole("button", {name: "1M"}));
-  expect(chart.querySelectorAll(".market-chart-line")).toHaveLength(1);
-  expect(screen.queryByText("12M consensus")).toBeNull();
-  expect(pe.history).toHaveLength(3);
 });
 
 it("starts long monthly CAPE history on All and keeps 10Y and 30Y selectable", () => {

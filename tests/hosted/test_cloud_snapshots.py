@@ -15,11 +15,12 @@ from backend.hosted import crypto
 from backend.hosted import snapshots as cloud
 from backend.market import api as market_api
 from backend.market.indicators import (
-    FORWARD_PE,
+    CAPE,
     MARGIN_DEBT,
     SPX,
     Candle,
     MarketService,
+    _indicator,
 )
 
 
@@ -191,6 +192,123 @@ def test_overnight_job_updates_only_late_feeds_and_survives_cold_start(deployed,
         assert not summary["warnings"]
         assert client.get("/api/market/history/fear_greed").json()["value"] == 36
     assert calls == ["fear_greed"]
+
+
+@pytest.mark.parametrize("info,prior,latest", [
+    (CAPE, date(2026, 11, 1), date(2026, 12, 1)),
+    (MARGIN_DEBT, date(2026, 10, 31), date(2026, 11, 30)),
+])
+def test_overnight_monthly_release_reaches_dashboard_health_and_next_backup(
+    deployed, monkeypatch, tmp_path, info, prior, latest
+):
+    from backend.hosted import health
+
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 22, 23, 45, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    market = data["market"]
+    market["indicators"].append(_indicator(info, [(prior, 100)]).model_dump(mode="json"))
+    market["warnings"] = [f"{info.label}: latest source observation is dated {prior}."]
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    originals = store.files.copy()
+    cache = DiskCache(tmp_path)
+    cache.put_json("market", f"v1:{info.provider}:{info.symbol}", [(prior.isoformat(), 100)])
+    service = MarketService(cache)
+    monkeypatch.setattr(cloud, "market_service", lambda: service)
+    monkeypatch.setattr(crypto, "refresh_crypto", lambda: "saved")
+    monkeypatch.setattr(crypto, "_recent", lambda *_: None)
+    calls = []
+
+    def download(requested, *_):
+        calls.append(requested.id)
+        return [(latest, 110)]
+
+    monkeypatch.setattr(service, "_download", download)
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        before = client.get("/api/market/summary").json()
+        assert before["stale_monthly"] == [info.id] and not calls
+        clock.now = datetime(2026, 12, 23, 4, 5, tzinfo=UTC)
+        assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "saved"
+        assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "already_saved"
+        assert store.files.keys() - originals.keys() == {cloud._key("settlement", date(2026, 12, 22))}
+        assert all(store.files[k] == body for k, body in originals.items())
+        for _ in range(2):
+            after = client.get("/api/market/summary").json()
+            assert "stale_monthly" not in after and not after["warnings"]
+            assert after["indicators"][1]["value"] == 110
+            assert after["as_of"] != before["as_of"]
+            history = client.get("/api/market/history/" + info.id)
+            assert history.headers["x-market-snapshot"] == after["as_of"]
+            assert history.json()["change"] == 10
+            assert health._publication(clock.now)[info.id]["status"] == "ok"
+            cloud._memory.clear()
+            monkeypatch.setattr(cloud, "_repair", None)
+    assert calls == [info.id]
+
+    # A cold worker with a provider outage must keep last night's recovery.
+    clock.now = datetime(2026, 12, 23, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    data["market"]["indicators"].append(_indicator(info, []).model_dump(mode="json"))
+    data["market"]["warnings"] = [f"{info.label}: data unavailable from {info.source}."]
+    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
+    assert snapshot_data("market")["indicators"][1]["as_of"] == str(latest)
+
+
+def test_missing_cape_without_backup_keeps_prices_available_and_recovers_overnight(deployed, monkeypatch, tmp_path):
+    clock, _, data = deployed
+    clock.now = datetime(2026, 12, 25, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    market = data["market"]
+    # The Christmas publication still has Thursday's final equity prices.
+    spy = market["indicators"][0]
+    spy["as_of"] = spy["history"][0]["date"] = market["sectors"][0]["as_of"] = "2026-12-24"
+    market["indicators"].append(_indicator(CAPE, []).model_dump(mode="json"))
+    market["warnings"] = ["Shiller P/E: data unavailable from Robert Shiller via DataHub."]
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    assert snapshot_data("summary")["indicators"][0]["value"] == 550
+    service = MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(cloud, "market_service", lambda: service)
+    monkeypatch.setattr(crypto, "refresh_crypto", lambda: "saved")
+
+    def download(info, *_):
+        assert info == CAPE
+        return [(date(2026, 12, 1), 38.33)]
+
+    monkeypatch.setattr(service, "_download", download)
+    clock.now = datetime(2026, 12, 26, 4, 20, tzinfo=UTC)
+    assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "saved"
+    cloud._memory.clear()
+    summary = snapshot_data("summary")
+    assert summary["indicators"][1]["value"] == 38.33
+    assert not summary["warnings"]
+
+
+def test_overnight_monthly_check_does_not_publish_an_unchanged_release(deployed, monkeypatch, tmp_path):
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 4, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    market = data["market"]
+    market["indicators"].append(_indicator(CAPE, [(date(2026, 12, 1), 38)]).model_dump(mode="json"))
+    market["indicators"].append(_indicator(MARGIN_DEBT, [(date(2026, 10, 31), 100)]).model_dump(mode="json"))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    before = store.files.copy()
+    clock.now = datetime(2026, 12, 5, 4, 15, tzinfo=UTC)
+    monkeypatch.setattr(crypto, "refresh_crypto", lambda: "saved")
+    service = MarketService(DiskCache(tmp_path))
+    monkeypatch.setattr(cloud, "market_service", lambda: service)
+    calls = []
+
+    def download(info, *_):
+        calls.append(info.id)
+        return [(date(2026, 10, 31), 100)]
+
+    monkeypatch.setattr(service, "_download", download)
+    assert cloud.refresh_snapshots(settle=True)["status"] == "complete"
+    assert store.files == before
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        assert "stale_monthly" not in client.get("/api/market/summary").json()
+        assert client.get("/api/market/history/margin_debt").json()["value"] == 100
+    assert calls == ["margin_debt"]
 
 
 @pytest.mark.parametrize("late_price", [False, True])
@@ -625,9 +743,9 @@ def test_daily_refresh_keeps_spx_ranges_only_on_identical_closes(deployed):
 
 @pytest.mark.parametrize(("info", "day", "value", "limit"), [
     (SPX, "2026-12-09", 5500, 7),
-    (FORWARD_PE, "2026-12-09", 16.47, 7),
+    (CAPE, "2026-12-01", 38.33, 70),
     (MARGIN_DEBT, "2026-11-30", 1_360_714_000_000, 70),
-], ids=["spx", "forward_pe", "margin_debt"])
+], ids=["spx", "cape", "margin_debt"])
 def test_optional_feed_outage_keeps_equities_fresh_until_saved_reading_expires(deployed, info, day, value, limit):
     clock, _, data = deployed
     market = data["market"]
@@ -649,22 +767,24 @@ def test_optional_feed_outage_keeps_equities_fresh_until_saved_reading_expires(d
     assert snapshot_data("market")["indicators"][1]["value"] is None
 
 
-def test_forward_pe_keeps_earlier_estimates_on_a_short_refresh(deployed):
-    clock, _, data = deployed
+def test_retired_feeds_in_old_snapshots_do_not_block_publication(deployed):
+    clock, store, data = deployed
     market = data["market"]
-    credit = {"_attribution": FORWARD_PE.source}
-    first = {"date": "2026-12-10", "value": 16.47}
-    latest = {"date": "2026-12-11", "value": 16.58}
-    pe = {**market["indicators"][0], "id": "forward_pe", "label": "Forward P/E", "unit": "multiple",
-          "value": first["value"], "history": [first], "attribution": credit}
-    market["indicators"].append(pe)
+    retired = {**market["indicators"][0], "id": "retired", "label": "Retired"}
+    old = {**market, "indicators": [*market["indicators"], retired],
+           "warnings": ["Retired: data unavailable.", "Other warning."]}
+    day = cloud._slot(clock.now)
+    store.put(cloud._key("market", day), gzip.compress(json.dumps(old).encode()))
+    brief = {**old, "partial_history": ["spy", "retired"], "prior_highs": {}}
+    store.put(cloud._key("summary", day), gzip.compress(json.dumps(brief).encode()))
+    summary = snapshot_data("summary")
+    assert summary["partial_history"] == ["spy"]
+    assert summary["warnings"] == ["Other warning."]
+    assert summary["indicators"] == snapshot_data("market")["indicators"] == market["indicators"]
+
+    clock.now = datetime(2026, 12, 10, 23, tzinfo=UTC)
     assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    clock.now = datetime(2026, 12, 11, 23, tzinfo=UTC)
-    pe.update(value=latest["value"], as_of=latest["date"], history=[latest], change=None)
-    assert cloud.refresh_snapshots()["sections"]["market"] == "saved"
-    saved = snapshot_data("market")["indicators"][1]
-    assert saved["history"] == [first, latest] and saved["change"] == .11
-    assert saved["attribution"] == credit
+    assert snapshot_data("market")["indicators"] == market["indicators"]
 
 
 def test_optional_sentiment_never_weakens_market_health_checks(deployed):

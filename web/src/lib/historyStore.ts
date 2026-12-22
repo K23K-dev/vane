@@ -4,7 +4,7 @@ import { recentlyLoaded } from "./refresh";
 import { saveLocal } from "./storage";
 
 const eligible = new Set([
-  "spy", "spx", "vix", "cape", "forward_pe", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
+  "spy", "spx", "vix", "cape", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
 ]);
 const store = "histories";
 export type HistoryEntry = { snapshot: string; series: Indicator };

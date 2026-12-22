@@ -76,7 +76,12 @@ export function twoSided(quote: Pick<OptionQuote, "bid" | "ask">): quote is { bi
   return positive(quote.bid) && positive(quote.ask) && quote.ask >= quote.bid;
 }
 
-export function selectStrike(rows: OptionQuote[], spot: number | null, symbol: string | null, side: OptionSide = "put") {
+export function closestStrikeIndex(rows: readonly {strike: number}[], target: number) {
+  return rows.reduce((best, row, i) =>
+    Math.abs(row.strike - target) < Math.abs(rows[best].strike - target) ? i : best, 0);
+}
+
+export function selectStrike(rows: OptionQuote[], spot: number | null, symbol: string | null, side: OptionSide = "put"): OptionQuote | undefined {
   const selected = rows.find(quote => quote.symbol === symbol);
   if (selected) return selected;
   const quoted = rows.filter(twoSided);
@@ -84,8 +89,7 @@ export function selectStrike(rows: OptionQuote[], spot: number | null, symbol: s
   const candidates = priced.length ? priced : rows;
   if (!positive(spot)) return candidates[0];
   const target = spot * (side === "call" ? 1.05 : 0.95);
-  return candidates.reduce<OptionQuote | undefined>((best, row) =>
-    !best || Math.abs(row.strike - target) < Math.abs(best.strike - target) ? row : best, undefined);
+  return candidates[closestStrikeIndex(candidates, target)];
 }
 
 export function daysToExpiration(expiry: string, today = todayEastern()) {

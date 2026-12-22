@@ -12,6 +12,7 @@ function isMarketSnapshot(value: unknown): value is MarketSnapshot {
   const data = value as Partial<MarketSnapshot> | null;
   return typeof data?.as_of === "string" && Number.isFinite(Date.parse(data.as_of))
     && (data.expected_session === undefined || validDate(data.expected_session))
+    && (data.stale_monthly === undefined || Array.isArray(data.stale_monthly))
     && Array.isArray(data.indicators) && data.indicators.every(item =>
       typeof item?.id === "string" && Array.isArray(item.history))
     && Array.isArray(data.sectors) && data.sectors.every(item => typeof item?.ticker === "string")
@@ -48,7 +49,7 @@ export function useMarket(active: boolean) {
         const empty = !next.indicators.length && !next.sectors.length;
         if (empty && (previous || preview)) throw new Error("No market data returned.");
         last.current = { received: Date.now(), revision };
-        // The expected trading session can advance before the next snapshot is published.
+        // Session and monthly release deadlines can advance without a new snapshot.
         setLive(next);
         if (!empty) saveLocal(overviewKey, next.partial_history ? next : null);
       } catch (reason) {

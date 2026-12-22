@@ -7,7 +7,7 @@ const file = (name: string, content = csv) => new File([content], name, {type: "
 
 function setup() {
   const onImport = vi.fn();
-  render(<PriceImport reserved={["TSP-C", "TSP-LIN", "TSP2075"]} onImport={onImport}/>);
+  render(<PriceImport onImport={onImport}/>);
   fireEvent.click(screen.getByText("Import price history"));
   const input = screen.getByLabelText("Choose CSV files");
   return {onImport, choose: (...files: File[]) => fireEvent.change(input, {target: {files}})};

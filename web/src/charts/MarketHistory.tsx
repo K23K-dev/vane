@@ -11,7 +11,6 @@ import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlayS
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
 import { dateTicks, logPriceTicks, priceTicks } from "./axes";
 import { moveCursor, pointerFraction } from "./interaction";
-import { useForwardArchive } from "./useForwardArchive";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
@@ -168,9 +167,7 @@ type Props = {
 
 export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly, historyStart, requestDaily }: Props) {
   const isCape = indicator.id === "cape";
-  const isForwardPE = indicator.id === "forward_pe";
   const isCta = indicator.id === "cta";
-  const archive = useForwardArchive(isForwardPE ? indicator.history[0]?.date : undefined);
   const margin = useMemo(() => indicator.id === "margin_debt"
     ? marginSeries(indicator.history, spy?.history) : null, [indicator.id, indicator.history, spy]);
   const [showGrowth, setShowGrowth] = useState(true);
@@ -187,16 +184,13 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const day = intraday && (intradayOnly || period === "1D" || period === undefined) ? intraday : undefined;
   const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
-    : isCape || isForwardPE ? null : isBitcoin ? 3 : isCta ? 12 : 60;
+    : isCape ? null : isBitcoin ? 3 : isCta ? 12 : 60;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
   const cursor = useRef<HTMLDivElement>(null);
-  const all = useMemo(() => {
-    if (archive?.length) return [...archive, ...indicator.history];
-    return compare ? margin.annual : indicator.history;
-  }, [archive, indicator.history, compare, margin]);
+  const all = compare ? margin.annual : indicator.history;
   const end = Date.parse(all.at(-1)?.date ?? "");
-  const ranges = useMemo(() => rangeStarts(all, isForwardPE || isCta), [all, isForwardPE, isCta]);
+  const ranges = useMemo(() => rangeStarts(all, isCta), [all, isCta]);
   const periods = useMemo(() => {
     if (!intradayOnly) return [...ranges.keys(), null];
     if (!requestDaily || !intraday) return [];
@@ -207,18 +201,16 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const loadingDaily = requestDaily && period !== undefined && period !== "1D" && !notice;
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
-  const archiveCount = Math.max(0, (archive?.length ?? 0) - (start ?? 0));
   const points = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
   const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, day ? "intraday" : isBitcoin ? "candles" : "auto");
   useLayoutEffect(() => {
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(null);
-  }, [archive, chart?.interval, day?.day]);
+  }, [chart?.interval, day?.day]);
   const visible = chart?.bars ?? points;
   const lines = useAverageLines(all, visible, {...overlays, enabled: overlays.enabled && !day});
   const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
-  const onArchive = currentIndex < archiveCount;
   const candle = chart?.bars[currentIndex];
   const current = visible[currentIndex];
   const cta = isCta ? current as CtaPoint : undefined;
@@ -234,7 +226,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const externalChart = tradingViewChart(indicator.id);
   const x0 = Date.parse(points[0]?.date ?? "");
   const dx = Math.max(1, end - x0);
-  const {ticks, path, spyPath, archivePath, x, y} = useMemo(() => {
+  const {ticks, path, spyPath, x, y} = useMemo(() => {
     const values = chart ? chart.bars.flatMap(bar => [bar.low, bar.high]) : points.map(point => point.value);
     const spyValue = (point: Observation) => margin?.readings.get(point.date)?.spy;
     if (compare) {
@@ -256,15 +248,11 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     const x = (point: Observation) => 1 + 998 * (Date.parse(point.date) - x0) / dx;
     const y = (value: number) => 133 - 125 * (transform(value) - low) / range;
     const spyPath = compare ? marginPath(points, x, y, spyValue) : "";
-    const line = (rows: Observation[]) => rows.map((point, index) =>
+    const path = chart ? "" : margin ? marginPath(points, x, y, p => p.value) : points.map((point, index) =>
       (index ? "L" : "M") + x(point).toFixed(2) + "," + y(point.value).toFixed(2)
     ).join(" ");
-    // Draw independent paths, including when both feeds cover the transition date.
-    const archivePath = archiveCount ? line(points.slice(0, archiveCount)) : "";
-    const path = chart ? "" : margin ? marginPath(points, x, y, p => p.value)
-      : line(archiveCount ? points.slice(archiveCount) : points);
-    return { ticks, path, spyPath, archivePath, x, y };
-  }, [points, x0, dx, indicator.unit, isCta, isSentiment, chart, lines, logScale, margin, compare, archiveCount]);
+    return { ticks, path, spyPath, x, y };
+  }, [points, x0, dx, indicator.unit, isCta, isSentiment, chart, lines, logScale, margin, compare]);
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
@@ -316,7 +304,6 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       <div className="market-history-heading">
         <h2>{isCape ? "Shiller P/E" : indicator.label}
           {isCape && <span aria-hidden="true">CAPE</span>}
-          {isForwardPE && <span>{archiveCount ? "SPX" : "SPX est."}</span>}
         </h2>
         {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
         {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
@@ -353,13 +340,6 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         {volatility && (day || liveDay) && " · Delayed"}
         {isLatestBTC && " · In progress (UTC)"}</span>}
     </div>
-    {isForwardPE && !archive?.length && <p className="chart-notice" role="status">
-      {archive === null ? "Loading earlier readings…" : "Earlier readings unavailable. Showing daily estimates."}
-    </p>}
-    {archiveCount > 0 && <div className="forward-legend" role="group" aria-label="Forward P/E series">
-      <span className="pe-archive" aria-current={onArchive}>12M consensus</span>
-      <span aria-current={!onArchive}>Daily estimate</span>
-    </div>}
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {cta && <CtaDetails point={cta}/>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
@@ -391,7 +371,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
                 </linearGradient></defs>
                 <path d={path + " L999," + y(0) + " L1," + y(0) + " Z"} opacity=".15" fill={"url(#" + gradient + ")"}/>
               </>}
-              {!isCta && !isSentiment && !margin && !archivePath && <>
+              {!isCta && !isSentiment && !margin && <>
                 <defs><linearGradient id={gradient} x1="0" x2="0" y1={isDrawdown ? 1 : 0} y2={isDrawdown ? 0 : 1}>
                   <stop stopColor="var(--chart-color)" stopOpacity=".4"/>
                   <stop offset=".65" stopColor="var(--chart-color)" stopOpacity=".12"/>
@@ -400,7 +380,6 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
                 <path d={path + (isDrawdown ? " L999,8 L1,8 Z" : " L999,145 L1,145 Z")} fill={"url(#" + gradient + ")"} />
               </>}
               {spyPath && <path d={spyPath} className="market-chart-line margin-spy"/>}
-              {archivePath && <path d={archivePath} className="market-chart-line pe-archive"/>}
               <path d={path} className="market-chart-line" style={cta ? {stroke: "url(#" + gradient + ")"} : undefined}/>
             </>}
             {overlays.enabled && !day && <AveragePaths lines={lines} chart={chart} points={points} x={x} y={y}/>}
@@ -414,7 +393,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
             </time>
           </>}
         </div>
-        {!chart && crosshair != null && markerY != null && <i className={onArchive ? "market-point pe-archive" : "market-point"} aria-hidden="true" style={{left: (crosshair / 10) + "%", top: (markerY / 145 * 100) + "%"}}/>}
+        {!chart && crosshair != null && markerY != null && <i className="market-point" aria-hidden="true" style={{left: (crosshair / 10) + "%", top: (markerY / 145 * 100) + "%"}}/>}
         {compare && debt?.spy != null && crosshair != null && <i className="market-point margin-spy" aria-hidden="true"
           style={{left: (crosshair / 10) + "%", top: (y(debt.spy) / 145 * 100) + "%"}}/>}
         </div>
@@ -441,12 +420,8 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       {session && (day || (session.candle && session.source !== indicator.source)) &&
         <a href={session.source === "Yahoo Finance" ? "https://finance.yahoo.com/" : "https://www.tiingo.com/"}
           target="_blank" rel="noreferrer">{session.source}<ArrowUpRight size={13} aria-hidden="true"/></a>}
-      {!day && !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer"
-        title={isForwardPE ? indicator.note ?? undefined : undefined}>
+      {!day && !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer">
         {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
-      </a>}
-      {isForwardPE && <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noreferrer">
-        Daily estimates · CC BY 4.0<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
       {externalChart && <a href={externalChart} target="_blank" rel="noreferrer" aria-label={`View ${indicator.label} on TradingView`}>TradingView<ArrowUpRight size={13} aria-hidden="true"/></a>}
     </div>}

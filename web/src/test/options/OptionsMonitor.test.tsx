@@ -418,6 +418,8 @@ describe("Put decisions", () => {
     expect(twoSided({ bid: 0, ask: 4 })).toBe(false);
     expect(twoSided({ bid: 5, ask: 4 })).toBe(false);
     expect(selectStrike([{ ...quote, bid: 0, strike: 474 }, quote], 500, null)).toBe(quote);
+    expect(selectStrike([], 500, null)).toBeUndefined();
+    expect(selectStrike([{ ...quote, strike: 480 }, { ...quote, strike: 470 }], 500, null)?.strike).toBe(480);
     expect(expirationPosition(475, 4.90).pnlAt(450)).toBeCloseTo(-2010);
     expect(daysToExpiration("2030-11-15", "2030-11-16")).toBeNull();
   });

@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from threading import Lock
 
 from backend.market.indicators import INDICATORS, SECTORS, MarketSnapshot
-from backend.market.sessions import DAY, federal_session_on_or_before, latest_close_check
+from backend.market.sessions import DAY, EASTERN, federal_session_on_or_before, latest_close_check
 
 
 def expected_day(name: str, session: date) -> date:
@@ -41,9 +41,10 @@ def market_dates(snapshot: MarketSnapshot) -> dict[str, date | None]:
 
 def market_feeds(dates: dict[str, date | None], now: datetime) -> dict[str, dict]:
     session = latest_close_check(now).date()
+    today = now.astimezone(EASTERN).date()
     feeds = {}
     for info in INDICATORS:
-        due = session - info.max_age if info.monthly else expected_day(info.id, session)
+        due = info.expected_month(today) if info.monthly else expected_day(info.id, session)
         feeds[info.id] = reading(dates.get(info.id), due)
     for ticker in SECTORS:
         feeds[ticker] = reading(dates.get(ticker), session)

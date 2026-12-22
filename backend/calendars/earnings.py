@@ -30,7 +30,6 @@ BASE = "https://earningsnxt.ai"
 ENDPOINT = f"{BASE}/api/v1/calendar"
 PAGE_LIMIT = 500
 QUOTE_BATCH_SIZE = 100
-PREVIOUS_CACHE_KEY = "earningsnxt-yahoo-30-days-v2"
 CACHE_KEY = "earningsnxt-yahoo-30-days-v3"
 MAX_CACHE_AGE = timedelta(days=7)
 RETRY_DELAY = timedelta(minutes=5)
@@ -315,8 +314,8 @@ class EarningsService:
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="earnings-refresh")
         self._pending: Future[EarningsCalendar] | None = None
 
-    def _cached(self, now: datetime, key: str = CACHE_KEY) -> EarningsCalendar | None:
-        body = self.cache.get_json("earnings-calendar", key, max_age_seconds=MAX_CACHE_AGE.total_seconds())
+    def _cached(self, now: datetime) -> EarningsCalendar | None:
+        body = self.cache.get_json("earnings-calendar", CACHE_KEY, max_age_seconds=MAX_CACHE_AGE.total_seconds())
         if body is None:
             return None
         try:
@@ -408,7 +407,6 @@ class EarningsService:
             saved = self._cached(now)
             if self._fresh(saved, now):
                 return saved.visible(now)
-            saved = saved or self._cached(now, PREVIOUS_CACHE_KEY) or self._cached(now, "earningsnxt-yahoo-30-days-v1")
             if saved and saved.end_date < today:
                 saved = None
             if self._pending is None or self._pending.done():
@@ -426,7 +424,7 @@ def earnings_service() -> EarningsService:
     return EarningsService(DiskCache(Settings.from_env().cache_dir))
 
 
-@router.get("/api/earnings", response_model=EarningsCalendar)
+@router.get("/api/earnings")
 def earnings_calendar(wait: bool = False) -> EarningsCalendar:
     schedule = earnings_service().upcoming(None, datetime.now(UTC), wait=wait)
     observe("earnings", schedule.fetched_at, fallback=schedule.refreshing)

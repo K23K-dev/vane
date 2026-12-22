@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime, timedelta
 
-from backend.errors import SecurityNotFoundError, UpstreamDataError
 from backend.market.sessions import CLOSE_GRACE, latest_close, next_close, regular_close
 from backend.prices.models import (
     ChartRange,
@@ -14,6 +13,14 @@ from backend.prices.models import (
 
 # The price provider serves U.S. listings with dollar-denominated quotes.
 US_EXCHANGES = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "PNK", "OQB", "OQX", "OEM", "OBB"}
+
+
+class SecurityNotFoundError(Exception):
+    """The requested ticker could not be found."""
+
+
+class UpstreamDataError(Exception):
+    """The price provider could not supply the requested data."""
 
 
 def chart_schedule(requested_at: datetime, through: date | None) -> tuple[date, datetime]:
@@ -71,7 +78,7 @@ class ChartService:
         history = self.prices.history(security.ticker, chart_range)
         through = history.bars[-1].date if history.bars else None
         completed, refresh = chart_schedule(requested_at, through)
-        # Adjacent trading sessions tell the scanner when a week or month is
+        # Adjacent trading sessions tell the scanner when a week is
         # complete, including Friday holidays and a partial candle at the end.
         last = next((bar.date for bar in reversed(history.bars) if bar.date <= completed), None)
         first = history.bars[0].date if last else None
