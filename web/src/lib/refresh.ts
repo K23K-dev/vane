@@ -36,12 +36,13 @@ function refreshVisible() {
 }
 
 // All mounted data views share one clock and one pair of foreground listeners.
-export function pollVisible(update: (signal: AbortSignal, background: boolean) => Promise<void>) {
+export function pollVisible(update: (signal: AbortSignal, background: boolean) => Promise<void>, due?: () => boolean) {
   const controller = new AbortController();
   let pending = false;
   let lastAttempt: number | undefined;
   function check() {
-    if (pending || (lastAttempt !== undefined && recentlyLoaded(lastAttempt))) return;
+    // A skipped timer tick must not suppress a foreground check at the next open.
+    if (pending || (lastAttempt !== undefined && recentlyLoaded(lastAttempt)) || (due && !due())) return;
     const background = lastAttempt !== undefined;
     lastAttempt = Date.now();
     pending = true;

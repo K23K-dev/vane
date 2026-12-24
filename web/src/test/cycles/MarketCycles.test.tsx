@@ -20,7 +20,7 @@ function openCycles(history?: () => Promise<Response>, url = "/?view=cycles") {
   };
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/market/summary") return Response.json(summary);
-    if (path === "/api/market/history/spx" && history) return history();
+    if (path === "/api/market/history/spx?years=30" && history) return history();
     return Response.json({}, {status: 404});
   });
   vi.stubGlobal("fetch", requests);
@@ -43,7 +43,7 @@ it("retries an unavailable SPX history", async () => {
   const history = vi.fn(async () => Response.json(spx))
     .mockResolvedValueOnce(Response.json({}, {status: 404}));
   openCycles(history);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Full SPX history is unavailable");
+  expect(await screen.findByRole("alert")).toHaveTextContent("SPX history is unavailable");
   expect(screen.queryByRole("region", {name: "Historical pattern search"})).toBeNull();
   await user.click(screen.getByRole("button", {name: "Retry"}));
   expect(await screen.findByRole("region", {name: "Historical pattern search"})).toBeVisible();
@@ -51,13 +51,13 @@ it("retries an unavailable SPX history", async () => {
   expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
 });
 
-it("waits for the full series before searching historical windows", async () => {
+it("requests only the 30-year window and ignores older gaps in an unsliced response", async () => {
   let resolve!: (response: Response) => void;
   const requests = openCycles(() => new Promise<Response>(done => { resolve = done; }));
-  await waitFor(() => expect(requests.mock.calls.map(([path]) => path)).toContain("/api/market/history/spx"));
+  await waitFor(() => expect(requests.mock.calls.map(([path]) => path)).toContain("/api/market/history/spx?years=30"));
   expect(screen.getByText("Loading market cycles…")).toBeInTheDocument();
   expect(screen.queryByRole("region", {name: "Historical pattern search"})).toBeNull();
-  resolve(Response.json(spx));
+  resolve(Response.json({...spx, history:[{date:"1941-11-13", value:10}, ...spx.history]}));
   const patterns = within(await screen.findByRole("region", {name: "Historical pattern search"}));
   expect(patterns.getByRole("status")).toHaveTextContent("No earlier");
 });

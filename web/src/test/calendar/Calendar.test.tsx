@@ -57,6 +57,12 @@ it("shares dates and search across both feeds and retains longer economic covera
   await user.click(screen.getByRole("button", {name: "Economic"}));
   expect(screen.getAllByRole("link")).toHaveLength(3);
   expect(screen.queryByText("Alpha Bank")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("combobox", {name: "Filter economic releases"}));
+  await user.click(screen.getByRole("option", {name: "GDP"}));
+  expect(screen.getByRole("link")).toHaveTextContent("GDP");
+  await user.click(screen.getByRole("button", {name: "All events"}));
+  expect(screen.getByRole("searchbox")).toHaveValue("");
+  expect(screen.getAllByRole("link")).toHaveLength(4);
   expect(load).toHaveBeenCalledTimes(2);
 });
 

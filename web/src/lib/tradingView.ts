@@ -9,8 +9,6 @@ const indicators = new Map<string, string>([
   ["cape", "MULTPL:SHILLER_PE_RATIO_MONTH"],
 ]);
 
-const sectorEtfs = new Set(["XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLK", "XLU"]);
-
 function chartUrl(symbol: string): string {
   return `https://www.tradingview.com/chart/?symbol=${encodeURIComponent(symbol)}`;
 }
@@ -21,6 +19,6 @@ export function tradingViewStockChart(ticker: string, exchange?: string | null):
 }
 
 export function tradingViewChart(id: string): string | undefined {
-  const symbol = sectorEtfs.has(id) ? `AMEX:${id}` : indicators.get(id);
+  const symbol = indicators.get(id);
   if (symbol) return chartUrl(symbol);
 }

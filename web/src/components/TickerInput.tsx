@@ -8,8 +8,9 @@ import "./TickerInput.css";
 
 const shortcuts = ["SPY", "QQQ", "AAPL", "NVDA", "MSFT", "TSLA", "AMZN", "AMD", "META", "GOOGL", "IWM"];
 const names: Record<string, string> = symbols;
-const directory = [...new Set([...shortcuts, ...Object.keys(names)])];
-const byName = new Map(directory.map(ticker => [names[ticker].toLowerCase(), ticker]));
+const directory = [...new Set([...shortcuts, ...Object.keys(names)])]
+  .map(ticker => ({ticker, name: names[ticker].toLowerCase()}));
+const byName = new Map(directory.map(({ticker, name}) => [name, ticker]));
 
 // Match locally so typing never requests prices or option chains.
 function suggestions(value: string) {
@@ -17,8 +18,7 @@ function suggestions(value: string) {
   if (!symbol) return shortcuts.slice(0, 6);
   const query = value.trim().toLowerCase();
   const prefix: string[] = [], companies: string[] = [], other: string[] = [];
-  for (const ticker of directory) {
-    const name = names[ticker].toLowerCase();
+  for (const {ticker, name} of directory) {
     if (ticker === symbol) prefix.unshift(ticker);
     else if (ticker.startsWith(symbol)) prefix.push(ticker);
     else if (name === query) companies.unshift(ticker);

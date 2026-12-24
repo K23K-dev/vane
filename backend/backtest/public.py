@@ -196,7 +196,7 @@ def public_backtest_router(cache: DiskCache) -> APIRouter:
     def history(ticker: str):
         symbol = ticker.strip().upper()
         if symbol not in _FUNDS:
-            raise HTTPException(422, "Choose a supported TSP fund or import your own price history.")
+            raise HTTPException(422, "Choose a supported TSP fund.")
         return Response(funds.read(symbol), media_type="application/json")
 
     return router

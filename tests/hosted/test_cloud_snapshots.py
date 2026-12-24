@@ -227,6 +227,7 @@ def test_overnight_monthly_release_reaches_dashboard_health_and_next_backup(
     with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
         before = client.get("/api/market/summary").json()
         assert before["stale_monthly"] == [info.id] and not calls
+        assert before["refresh_at"] == "2026-12-23T00:05:00Z"
         clock.now = datetime(2026, 12, 23, 4, 5, tzinfo=UTC)
         assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "saved"
         assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "already_saved"
@@ -437,7 +438,7 @@ def test_cold_summary_reads_only_the_compact_snapshot_and_matches_history(deploy
     day = cloud._slot(clock.now)
     path = cloud._key("summary", day)
     published = json.loads(gzip.decompress(store.files[path]))
-    assert "intraday_enabled" not in published
+    assert "intraday_enabled" not in published and "refresh_at" not in published
     store.reads.clear()
     # A worker that already has today's histories needs no second download.
     warm = cloud.read_snapshot("summary")
@@ -451,7 +452,8 @@ def test_cold_summary_reads_only_the_compact_snapshot_and_matches_history(deploy
         assert response.headers["content-encoding"] == "gzip"
         assert response.headers["cache-control"] == "private, no-store"
         brief = response.json()
-        assert brief == {**published, "intraday_enabled": True, "expected_session": "2026-12-09"}
+        assert brief == {**published, "intraday_enabled": True, "expected_session": "2026-12-09",
+                         "refresh_at": "2026-12-10T09:30:00-05:00"}
         assert brief["warnings"] == market["warnings"]
         assert brief["partial_history"] == ["spy"]
         assert brief["prior_highs"]["spy"] == market["indicators"][0]["history"][0]

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bitcoin, ChartCandlestick } from "lucide-react";
 import { changeLabel, level, observationDate, type Indicator, type Sector } from "../../lib/market";
 import { useHistory } from "../../lib/useHistory";
-import { tradingViewChart } from "../../lib/tradingView";
+import { tradingViewStockChart } from "../../lib/tradingView";
 import { formatDate, signedPct, todayEastern } from "../../lib/format";
 import { drawdownSeries } from "../../charts/drawdown";
 import { revealChart } from "../../charts/interaction";
@@ -69,15 +69,14 @@ function SectorPerformance({ sectors = [], loading, feed, expected }: {
       {Array.from({length: 12}, (_, i) => <span key={i} className="skeleton"/>)}
     </div> : ranked.length ? <div className="sector-grid">
       {ranked.map(({ ticker, name, change }) => {
-        const chart = tradingViewChart(ticker);
         const value = signedPct(change);
         const tint = change ? 5 + 16 * Math.abs(change) / scale : 0;
-        return <a key={ticker} className="sector-tile" href={chart} target="_blank" rel="noreferrer"
-          aria-label={chart ? `View ${ticker} on TradingView` : undefined} aria-description={`${name} ${value}`}
+        return <a key={ticker} className="sector-tile" href={tradingViewStockChart(ticker, "AMEX")} target="_blank" rel="noreferrer"
+          aria-label={`View ${ticker} on TradingView`} aria-description={`${name} ${value}`}
           data-direction={change ? (change > 0 ? "up" : "down") : undefined}
           style={{backgroundColor: `color-mix(in srgb, var(--move) ${tint}%, var(--surface))`}}>
           <span>{name}</span>
-          <small>{ticker}{chart && <ArrowUpRight size={13} aria-hidden="true"/>}</small>
+          <small>{ticker}<ArrowUpRight size={13} aria-hidden="true"/></small>
           <strong>{value}</strong>
         </a>;
       })}
@@ -213,8 +212,7 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
           const bars = session?.candle && session.bars;
           const monthly = id === "cape" || id === "margin_debt";
           const stale = series?.as_of && (monthly ? data?.stale_monthly?.includes(id)
-            : data?.expected_session && series.as_of < data.expected_session
-              && (isIntradayId(id) || id === "sector_breadth" || id === "cta"));
+            : data?.expected_session && series.as_of < data.expected_session);
           const stamp = bars ? quoteTime(bars.at(-1)!.date)
             : stale ? "As of " + (monthly ? observationDate(series.as_of, true) : formatDate(series.as_of, today))
             : isVolatility(id) && series?.as_of ? formatDate(series.as_of, today) : undefined;

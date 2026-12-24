@@ -8,6 +8,7 @@ from dateutil.easter import easter
 EASTERN = ZoneInfo("America/New_York")
 DAY = timedelta(days=1)
 CLOSE_GRACE = timedelta(minutes=15)
+OPEN = time(9, 30)
 
 
 def regular_close(day: date) -> datetime:
@@ -59,10 +60,10 @@ def federal_session_on_or_before(day: date) -> date:
 
 def session(now: datetime) -> tuple[datetime, datetime]:
     local = now.astimezone(EASTERN)
-    day = local.date() if local.time() >= time(9, 30) else local.date() - DAY
+    day = local.date() if local.time() >= OPEN else local.date() - DAY
     while not trading_day(day):
         day -= DAY
-    return datetime.combine(day, time(9, 30), EASTERN), regular_close(day)
+    return datetime.combine(day, OPEN, EASTERN), regular_close(day)
 
 
 def latest_close(now: datetime) -> datetime:
@@ -76,12 +77,23 @@ def latest_close_check(now: datetime) -> datetime:
     return latest_close(now - CLOSE_GRACE) + CLOSE_GRACE
 
 
+def _next_trading_day(day: date) -> date:
+    while not trading_day(day):
+        day += DAY
+    return day
+
+
+def next_open(now: datetime) -> datetime:
+    """The next regular opening, including holiday and daylight-saving gaps."""
+    local = now.astimezone(EASTERN)
+    day = local.date() if local.time() < OPEN else local.date() + DAY
+    return datetime.combine(_next_trading_day(day), OPEN, EASTERN)
+
+
 def next_close(now: datetime) -> datetime:
     """The first regular close strictly after now."""
     local = now.astimezone(EASTERN)
     day = local.date()
     if regular_close(day) <= local:
         day += DAY
-    while not trading_day(day):
-        day += DAY
-    return regular_close(day)
+    return regular_close(_next_trading_day(day))

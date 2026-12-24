@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUpRight, ChevronLeft, ChevronRight, Landmark, Moon, RefreshCw, Search, Sunrise, X } from "lucide-react";
-import { money, shortDate, timeEastern, todayEastern } from "../../lib/format";
+import { isoDay, money, shortDate, timeEastern, todayEastern } from "../../lib/format";
 import { tradingViewStockChart } from "../../lib/tradingView";
 import { CompanyLogo } from "../../components/CompanyLogo";
 import Dropdown from "../../components/Dropdown";
@@ -15,9 +15,7 @@ const fullDate = new Intl.DateTimeFormat("en-US", { dateStyle: "full", timeZone:
 const weekday = new Intl.DateTimeFormat("en-US", { weekday: "long", timeZone: "UTC" });
 const monthYear = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const asDate = (day: string) => new Date(day + "T00:00:00Z");
 const dayMs = 86_400_000;
-const isoDay = (stamp: number) => new Date(stamp).toISOString().slice(0, 10);
 const reportCount = (count: number) => count + (count === 1 ? " report" : " reports");
 function eventCounts(events: CalendarEvent[]) {
   const releases = events.filter(event => "title" in event).length;
@@ -41,7 +39,7 @@ const capFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: 
 
 function MonthPicker({ today, selected, end, dates, days, onSelect }: DateNavigation & { today: string; end: string }) {
   const table = useRef<HTMLTableElement>(null);
-  const selectedDate = asDate(selected);
+  const selectedDate = new Date(selected);
   const year = selectedDate.getUTCFullYear();
   const month = selectedDate.getUTCMonth();
   const monthLabel = monthYear.format(selectedDate);
@@ -109,7 +107,7 @@ function DateShortcuts({ dates, days, selected, onSelect }: DateNavigation) {
     <header><h2>Upcoming</h2><span>{total} {total === 1 ? "event" : "events"}</span></header>
     <div>
       {dates.map(day => {
-        const date = asDate(day);
+        const date = new Date(day);
         const entries = days.get(day)!;
         const onlyReleases = entries.every(event => "title" in event);
         const preview = entries.slice(0, onlyReleases ? 1 : 3);
@@ -174,7 +172,7 @@ function ReleaseRow({ event }: {event: Release}) {
 }
 
 function EventDay({ day, today, events, empty }: { day: string; today: string; events: CalendarEvent[]; empty: ReactNode }) {
-  const date = asDate(day);
+  const date = new Date(day);
   const { earnings, economic } = eventCounts(events);
   return <section className="panel earnings-day" aria-labelledby={"events-" + day}>
     <header>
@@ -202,7 +200,6 @@ export default function Calendar() {
   const { earnings, releases, refresh } = useCalendar();
   const { data, failed } = earnings;
   const [category, setCategory] = useState<Category>("All events");
-  const [release, setRelease] = useState("");
   const [picked, setPicked] = useState<string | null>(null);
   const [filter, setFilter] = useState<IndexFilter>("all");
   const [query, setQuery] = useState("");
@@ -213,7 +210,8 @@ export default function Calendar() {
   const time = timeEastern(now);
   const showReports = category !== "Economic";
   const showReleases = category !== "Earnings";
-  const term = query.trim().toLowerCase();
+  // Economic uses an exact title from the dropdown. The other views use free text.
+  const term = category === "Economic" ? "" : query.trim().toLowerCase();
   // Sort each feed once per update. Searching and navigating dates reuse the same order.
   const reports = useMemo(() => [...(data?.events ?? [])].sort((a, b) =>
     (b.market_cap ?? 0) - (a.market_cap ?? 0)), [data]);
@@ -226,7 +224,7 @@ export default function Calendar() {
   const upcomingReleases = showReleases ? schedule.filter(event =>
     event.date > today || (event.date === today && (!event.time_et || event.time_et >= time))) : [];
   const titles = category === "Economic" ? [...new Set(upcomingReleases.map(event => event.title))].sort() : [];
-  const activeRelease = titles.includes(release) ? release : "";
+  const activeRelease = titles.includes(query) ? query : "";
 
   const days = new Map<string, CalendarEvent[]>();
   function add(event: CalendarEvent) {
@@ -265,10 +263,8 @@ export default function Calendar() {
   function changeCategory(next: Category) {
     if (category === next) return;
     setCategory(next);
-    setQuery("");
-    setRelease("");
+    changeQuery("");
     setFilter("all");
-    setPicked(null);
   }
   function changeFilter(key: IndexFilter) {
     if (filter === key) return;
@@ -309,7 +305,7 @@ export default function Calendar() {
         {category === "Economic" ?
           <Dropdown label="Filter economic releases" hideLabel value={activeRelease}
             options={[{value: "", label: "All releases"}, ...titles.map(title => ({value: title, label: title}))]}
-            onChange={value => { setRelease(value); setPicked(null); }}/> :
+            onChange={changeQuery}/> :
           <div className="earnings-search">
             <Search aria-hidden="true"/>
             <input type="search" ref={search} aria-label={searchLabel} placeholder={searchLabel}

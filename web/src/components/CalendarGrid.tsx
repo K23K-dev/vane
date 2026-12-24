@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
-import { validDate } from "../lib/format";
+import { isoDay, validDate } from "../lib/format";
 import { shiftMonths } from "../lib/returns";
 import "./CalendarGrid.css";
 
@@ -12,7 +12,7 @@ const months = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 
 function iso(year: number, month: number, day: number) {
-  return new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
+  return isoDay(Date.UTC(year, month, day));
 }
 
 export default function CalendarGrid({value, min, max, onChange}: Props) {
@@ -36,7 +36,7 @@ export default function CalendarGrid({value, min, max, onChange}: Props) {
     setCursor(next < min ? min : next > max ? max : next);
   }
   function shift(count: number) {
-    move(new Date(shiftMonths(cursor, count)).toISOString().slice(0, 10));
+    move(isoDay(shiftMonths(cursor, count)));
   }
   function navigate(event: KeyboardEvent) {
     const start = days ? date.getUTCDay() : years ? year - firstYear : month;

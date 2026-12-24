@@ -78,6 +78,10 @@ class PutRow(OptionRow):
     trade_dividend: float | None = None
 
 
+def two_sided(row: OptionRow) -> bool:
+    return row.bid is not None and row.ask is not None and 0 < row.bid <= row.ask
+
+
 class StraddleMove(BaseModel):
     strike: float
     premium: float
@@ -118,7 +122,7 @@ class OptionSnapshot(BaseModel, ABC, Generic[RowT]):
     quote_setup_required: bool = False
     quote_fallback: bool = False
     quote_cached: bool = False
-    refresh_after: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
+    refresh_after: AwareDatetime | None = Field(default=None, exclude_if=lambda value: value is None)
     analytics: ChainAnalytics | None = Field(default=None, exclude_if=lambda value: value is None)
     expirations: list[date] = Field(default_factory=list)
     expiry: date | None = None
@@ -130,7 +134,7 @@ class OptionSnapshot(BaseModel, ABC, Generic[RowT]):
     def rows(self) -> list[RowT]: ...
 
     def has_quotes(self) -> bool:
-        return any(row.bid and row.ask and 0 < row.bid <= row.ask for row in self.rows)
+        return any(map(two_sided, self.rows))
 
 
 class PutSnapshot(OptionSnapshot[PutRow]):
@@ -149,6 +153,9 @@ class CallSnapshot(OptionSnapshot[CallRow]):
     @property
     def rows(self) -> list[CallRow]:
         return self.calls
+
+
+SnapshotT = TypeVar("SnapshotT", PutSnapshot, CallSnapshot)
 
 
 def quote_number(value: object, *, positive: bool = False) -> float | None:

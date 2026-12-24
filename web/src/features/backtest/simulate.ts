@@ -40,6 +40,10 @@ export const earliest = "1900-01-01";
 const frequency = { never: Infinity, monthly: 1, quarterly: 3, annually: 12 };
 const day = 86_400_000;
 
+export const validWeight = (weight: number) => Number.isFinite(weight) && weight > 0 && weight <= 100;
+// Allow half a basis point for rounded allocations and a tiny floating-point error.
+export const fullyAllocated = (total: number) => Math.abs(total - 100) <= .005 + 1e-9;
+
 export function validateConfig(config: Config) {
   const { start, end, initial, monthly, rebalance, portfolios } = config;
   if (!validDate(start) || !validDate(end) || start < earliest) {
@@ -67,12 +71,12 @@ export function validateConfig(config: Config) {
       if (!isPriceTicker(symbol)) throw new Error("Enter a valid ticker for every holding in " + label + ".");
       if (seen.has(symbol)) throw new Error(symbol + " appears twice in " + label + ".");
       seen.add(symbol);
-      if (!Number.isFinite(weight) || weight <= 0 || weight > 100) {
+      if (!validWeight(weight)) {
         throw new Error("Enter a weight above 0% and up to 100% for " + symbol + " in " + label + ".");
       }
       total += weight;
     }
-    if (Math.abs(total - 100) > .005 + 1e-9) throw new Error("Weights in " + label + " must total 100%.");
+    if (!fullyAllocated(total)) throw new Error("Weights in " + label + " must total 100%.");
     if (entry !== undefined) validateEntry(entry, initial, label);
   }
 }

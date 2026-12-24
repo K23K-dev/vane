@@ -33,13 +33,15 @@ export function useMarket(active: boolean) {
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const last = useRef<{ received: number; revision: number } | null>(null);
+  const last = useRef<{ received: number; revision: number; refreshAt: number } | null>(null);
 
   useEffect(() => {
     if (!active) return;
-    return pollVisible(async signal => {
+    function due() {
       const previous = last.current;
-      if (previous?.revision === revision && recentlyLoaded(previous.received)) return;
+      return previous?.revision !== revision || (!recentlyLoaded(previous.received) && Date.now() >= previous.refreshAt);
+    }
+    return pollVisible(async signal => {
       setLoading(true);
       setError("");
       try {
@@ -47,8 +49,8 @@ export function useMarket(active: boolean) {
         if (signal.aborted) return;
         if (!isMarketSnapshot(next)) throw new Error("Invalid market summary.");
         const empty = !next.indicators.length && !next.sectors.length;
-        if (empty && (previous || preview)) throw new Error("No market data returned.");
-        last.current = { received: Date.now(), revision };
+        if (empty && (last.current || preview)) throw new Error("No market data returned.");
+        last.current = { received: Date.now(), revision, refreshAt: Date.parse(next.refresh_at ?? "") || 0 };
         // Session and monthly release deadlines can advance without a new snapshot.
         setLive(next);
         if (!empty) saveLocal(overviewKey, next.partial_history ? next : null);
@@ -57,7 +59,7 @@ export function useMarket(active: boolean) {
       } finally {
         if (!signal.aborted) setLoading(false);
       }
-    });
+    }, due);
   }, [active, revision, preview]);
 
   const data = live ?? preview;

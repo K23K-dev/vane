@@ -2,7 +2,7 @@ import type { Bar, Pattern, Segment } from "./types";
 import { contractions } from "./contractions";
 import { assessPattern } from "./quality";
 import { reversals } from "./reversals";
-import { swingHistory, type SwingHistory } from "./trends";
+import { swingHistory } from "./trends";
 
 const percent = (ratio: number) => Math.round(ratio * 100) + "%";
 
@@ -204,8 +204,8 @@ function cup(bars: Bar[], right: number, earliest: number, matches: Pattern[]) {
   return end;
 }
 
-export function detectPatterns(history: SwingHistory): Pattern[] {
-  const {bars} = history;
+export function scanPatterns(bars: Bar[], visibleBars = bars.length): Pattern[] {
+  const history = swingHistory(bars);
   const matches: Pattern[] = [...reversals(history), ...contractions(history)];
   // First qualifying setup owns its interval, including when it times out.
   // A later, cleaner fit can never replace an already published outcome.
@@ -214,12 +214,7 @@ export function detectPatterns(history: SwingHistory): Pattern[] {
     if (pivot >= nextFlag + 4) nextFlag = flag(bars, pivot, nextFlag, matches);
     if (pivot >= nextCup + 30) nextCup = cup(bars, pivot, nextCup, matches);
   }
-  return matches.sort((a, b) => b.end - a.end || b.start - a.start);
-}
-
-export function scanPatterns(bars: Bar[], visibleBars = bars.length): Pattern[] {
-  const history = swingHistory(bars);
-  const patterns = detectPatterns(history).filter(p => p.start >= bars.length - visibleBars);
+  const patterns = matches.filter(p => p.start >= bars.length - visibleBars);
   for (const p of patterns) p.quality = assessPattern(bars, p, history.ranges[p.end]);
-  return patterns;
+  return patterns.sort((a, b) => b.end - a.end || b.start - a.start);
 }

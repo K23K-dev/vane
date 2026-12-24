@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime
 from threading import Lock
 
-from backend.market.indicators import INDICATORS, SECTORS, MarketSnapshot
+from backend.market.indicators import INDICATORS, MONTHLY_INDICATORS, SECTORS, MarketSnapshot
 from backend.market.sessions import DAY, EASTERN, federal_session_on_or_before, latest_close_check
 
 
@@ -15,6 +15,17 @@ def expected_day(name: str, session: date) -> date:
     if name in {"yield_curve", "treasury10y"}:
         return federal_session_on_or_before(session)
     return session
+
+
+def pending_closes(market: MarketSnapshot, day: date) -> set[str]:
+    """Visitor requests can repair late daily closes. Only cron retries monthly sources."""
+    pending = {
+        s.id for s in market.indicators if s.id not in MONTHLY_INDICATORS
+        and (s.value is None or not s.as_of or s.as_of < expected_day(s.id, day))
+    }
+    if any(not s.as_of or s.as_of < day for s in market.sectors):
+        pending.add("sector_breadth")
+    return pending
 
 
 def reading(stamp: date | None, expected: date | None = None, *, fallback: bool = False,

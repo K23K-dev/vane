@@ -18,6 +18,7 @@ from backend.market.api import market_service
 from backend.market.indicators import OPTIONAL_INDICATORS, OPTIONAL_WARNINGS
 from backend.market.sessions import EASTERN
 from backend.options.api import get_puts
+from backend.options.chain import two_sided
 from backend.settings import Settings
 
 OPTION_TIMES = (time(9, 35), time(15, 55))
@@ -99,10 +100,7 @@ def _earnings() -> dict:
 
 def _puts() -> dict:
     snapshot = get_puts(ticker="QQQ", refresh=True)
-    quotes = sum(
-        row.bid is not None and row.ask is not None and 0 < row.bid <= row.ask
-        for row in snapshot.puts
-    )
+    quotes = sum(map(two_sided, snapshot.puts))
     ivs = sum(row.iv is not None and row.iv > 0 for row in snapshot.puts)
     usable = quotes > 0 and ivs > 0 and not snapshot.quote_fallback and not snapshot.quote_issue
     quote_date = snapshot.quote_date

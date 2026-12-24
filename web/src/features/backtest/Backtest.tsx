@@ -2,9 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "re
 import { Check, CircleAlert, Copy, Equal, Layers3, Pencil, Play, Plus, RotateCcw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { todayEastern } from "../../lib/format";
 import { yearsBefore } from "../../lib/returns";
-import PriceImport from "./components/PriceImport";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
-import { earliest } from "./simulate";
+import { earliest, fullyAllocated, validWeight } from "./simulate";
 import { equalWeights, example, useBacktest, type Allocation, type Basket, type Draft } from "./useBacktest";
 import BacktestPerformance from "./components/BacktestPerformance";
 import EntryEditor from "./components/EntryEditor";
@@ -17,6 +16,16 @@ import PortfolioChart, { seriesColor } from "./components/PortfolioChart";
 import "./Backtest.css";
 
 type Edit = { draft: Draft; change: (next: Draft) => void };
+
+const assetOptions = hosted && <>
+  <option disabled value="">Choose an asset</option>
+  <optgroup label="Thrift Savings Plan">
+    {[...funds].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+  </optgroup>
+  <optgroup label="Historical only · ends Nov 2017">
+    {[...archiveSymbols].map(s => <option key={s} value={s}>{s} · 2017</option>)}
+  </optgroup>
+</>;
 
 function Settings({draft, change, reset}: Edit & {reset: () => void}) {
   return <section aria-label="Backtest settings">
@@ -44,14 +53,15 @@ function Settings({draft, change, reset}: Edit & {reset: () => void}) {
   </section>;
 }
 
-function PortfolioEditor({basket, index, count, initial, update, remove, duplicate, imported, expanded, toggle}: {
+function PortfolioEditor({basket, index, count, initial, update, remove, duplicate, expanded, toggle}: {
   basket: Basket; index: number; count: number; update: (next: Basket) => void; remove: () => void;
-  initial: number; duplicate: () => void; imported: string[];
+  initial: number; duplicate: () => void;
   expanded: boolean; toggle: () => void;
 }) {
   const {name, holdings} = basket;
-  const total = holdings.reduce((sum, h) => sum + Number(h.weight), 0);
-  const valid = Math.abs(total - 100) <= .005 + 1e-9 && holdings.every(h => Number(h.weight) > 0 && Number(h.weight) <= 100);
+  const weights = holdings.map(h => Number(h.weight));
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const valid = fullyAllocated(total) && weights.every(validWeight);
   const prefix = "Portfolio " + (index+1);
   function edit(i: number, patch: Partial<Allocation>) {
     const autoName = hosted && holdings.length === 1 && patch.symbol
@@ -85,17 +95,7 @@ function PortfolioEditor({basket, index, count, initial, update, remove, duplica
       {holdings.map((h, i) => <div className="bt-holding" key={i}>
         {hosted ? <select aria-label={prefix + " ticker " + (i+1)} value={h.symbol}
           onChange={e => edit(i, {symbol:e.target.value})}>
-          <option disabled value="">Choose a fund</option>
-          {imported.length > 0 && <optgroup label="Imported CSVs">
-            {imported.map(s => <option key={s} value={s}>{s} · CSV</option>)}
-          </optgroup>}
-          <optgroup label="Thrift Savings Plan">
-            {[...funds].map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-          </optgroup>
-          <optgroup label="Historical only · ends Nov 2017">
-            {[...archiveSymbols].filter(s => !imported.includes(s)).map(s =>
-              <option key={s} value={s}>{s} · 2017</option>)}
-          </optgroup>
+          {assetOptions}
         </select> : <TickerInput label={prefix + " ticker " + (i+1)} value={h.symbol}
           onChange={value => edit(i, {symbol:value.toUpperCase()})}
           onSelect={symbol => edit(i, {symbol})}/>}
@@ -117,9 +117,8 @@ function PortfolioEditor({basket, index, count, initial, update, remove, duplica
   </section>;
 }
 
-function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof useBacktest>, "draft" | "change" | "imports" | "addImports">) {
+function Editor({draft, change}: Edit) {
   const {portfolios} = draft;
-  const imported = [...imports.keys()];
   const [expandedPlans, setExpandedPlans] = useState<boolean[]>([]);
   const list = useRef<HTMLElement>(null);
   const showAdded = useRef(false);
@@ -157,7 +156,6 @@ function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof use
   }
   return <>
     <Settings draft={draft} change={change} reset={reset}/>
-    {hosted && <PriceImport onImport={addImports}/>}
     <section ref={list} className="bt-allocations" aria-label="Portfolios">
       <div className="bt-section-head">
         <h2><Layers3 size={17} aria-hidden="true"/>Portfolios</h2>
@@ -166,7 +164,7 @@ function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof use
         </button>}
       </div>
       {portfolios.map((basket, i) => <PortfolioEditor key={i} index={i} basket={basket} count={portfolios.length}
-        initial={Number(draft.initial)} duplicate={() => duplicate(basket)} imported={imported}
+        initial={Number(draft.initial)} duplicate={() => duplicate(basket)}
         expanded={!!expandedPlans[i]} toggle={() => togglePlan(i)}
         update={next => set(portfolios.map((p,j) => i === j ? next : p))}
         remove={() => remove(i)}/>)}
@@ -175,7 +173,7 @@ function Editor({draft, change, imports, addImports}: Pick<ReturnType<typeof use
 }
 
 export default function Backtest() {
-  const {draft, run, change, submit, error, dirty, busy, imports, addImports} = useBacktest();
+  const {draft, run, change, submit, error, dirty, busy} = useBacktest();
   const [editing, setEditing] = useState(dirty);
   const page = useRef<HTMLElement>(null);
   const editToggle = useRef<HTMLButtonElement>(null);
@@ -212,7 +210,7 @@ export default function Backtest() {
     </header>
     <div className="bt-workspace">
       <form className="panel bt-editor" id="bt-editor" noValidate onSubmit={request}>
-        <Editor draft={draft} change={change} addImports={addImports} imports={imports}/>
+        <Editor draft={draft} change={change}/>
         <div className="bt-submit">
           {error && <p role="alert"><CircleAlert size={15}/>{error}</p>}
           <button type="submit" disabled={busy}><Play size={14} fill="currentColor"/>{busy ? "Running…" : "Run backtest"}</button>

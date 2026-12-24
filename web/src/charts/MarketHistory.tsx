@@ -3,30 +3,18 @@ import { ArrowUpRight, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { changeLabel, level, observationDate, sentimentLabel, type Indicator, type Observation } from "../lib/market";
 import { drawdownLabel, type Drawdown, type DrawdownPoint } from "./drawdown";
 import type { CtaPoint } from "./cta";
-import { formatDate, money, signedPct } from "../lib/format";
+import { formatDate, isoDay, money, signedPct } from "../lib/format";
 import { shiftMonths } from "../lib/returns";
 import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
-import { dateTicks, logPriceTicks, priceTicks } from "./axes";
+import { dateTicks, firstAtOrAfter, logPriceTicks, nearest, priceTicks } from "./axes";
 import { moveCursor, pointerFraction } from "./interaction";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
 const chartMonths = [1, 3, 12, 24, 60, 120, 360];
-
-// Keep each original observation selectable, even when several share a pixel.
-function firstAtOrAfter(points: Observation[], target: number) {
-  let low = 0;
-  let high = points.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (Date.parse(points[mid].date) < target) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
 
 function rangeStarts(history: Observation[], shortRanges: boolean) {
   const starts = new Map<number, number>();
@@ -220,7 +208,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const liveDay = !!sessionTime && !!intraday;
   const debt = current && margin?.readings.get(current.date);
   const isBitcoinSeries = isBitcoin || indicator.id.startsWith("btc_");
-  const isLatestBTC = isBitcoinSeries && current?.date === new Date().toISOString().slice(0, 10);
+  const isLatestBTC = isBitcoinSeries && current?.date === isoDay();
   const rolling = isBitcoin && isLatestBTC && (!candle || hover == null);
   const drawdown = isDrawdown ? indicator.history[(start ?? 0) + currentIndex] : undefined;
   const externalChart = tradingViewChart(indicator.id);
@@ -286,9 +274,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     }
     // Invert the line's 1..999 SVG coordinates, including the narrow end gutters.
     const target = x0 + Math.max(0, Math.min(1, (fraction * 1000 - 1) / 998)) * dx;
-    const next = Math.min(firstAtOrAfter(points, target), points.length - 1);
-    const prior = Math.max(0, next - 1);
-    setHover(target - Date.parse(points[prior].date) < Date.parse(points[next].date) - target ? prior : next);
+    setHover(nearest(points, target));
   }
   function selectKey(event: React.KeyboardEvent<SVGSVGElement>) {
     const next = moveCursor(event, currentIndex, { max: last });

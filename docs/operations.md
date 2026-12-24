@@ -23,19 +23,19 @@ In another terminal, run `npm --prefix web run dev` and open the URL Vite prints
 
 Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional delayed options quotes, put `OPC_API_KEY=your_key` in `.env` at the repository root and select **Refresh** in Options. Check [registration](https://www.optionsprofitcalculator.com/api-signup.html) and [plan limits](https://docs.optionsprofitcalculator.com/pricing) before signing up. Vane shares the local allowance across tickers.
 
-For hosted Options, set `OPC_API_KEY` as a server-side production secret. The implied move, volume, open interest and IV skew reuse the same single-expiration chain. Vane waits 30 minutes between automatic checks and pauses after the final delayed quote until the next market open. All visitors share the provider quota, while each server instance keeps its own cache and usage counters.
+For hosted Options, set `OPC_API_KEY` as a server-side production secret. Calls, puts and analytics reuse one chain per symbol and expiration. Workers in the same Vercel region and environment share expiration lists for the Eastern trading date and chains for up to 30 minutes from the original fetch. Entries over 512 KiB stay local. Automatic checks pause after the final delayed quote until the next market open. Usage counters are per worker, so simultaneous cache misses can still consume separate requests against the same provider quota.
 
 ## Local intraday prices
 
 Save `TIINGO_API_KEY=your_key` in the repository's private `.env` file, then refresh **Market → Stocks**. The server reads the key on demand. Keep the key out of browser code, version control and public deployments. The [Tiingo Starter plan](https://www.tiingo.com/pricing) is for personal use. Vane enables the feed only on the local machine.
 
-While Stocks is visible, Vane checks every five minutes. A single local server shares two ETF chart requests and one sector batch across tabs in each five-minute interval during trading. Two separate Yahoo Finance requests supply delayed VIX and VXN bars without using the Tiingo key. Successful final charts stay in memory until the next session. Server restarts, other programs and other running copies can consume additional requests.
+While Stocks is visible during trading, a single local server shares two ETF chart requests and one sector batch across tabs in each five-minute interval. Two separate Yahoo Finance requests supply delayed VIX and VXN bars without using the Tiingo key. Successful final charts stay in memory until the next session. Server restarts, other programs and other running copies can consume additional requests.
 
 ## Hosted intraday prices
 
 Every visitor with access to the Vercel deployment automatically gets the five-minute feed. Protect the entire deployment, including API routes and alternate domains, before publishing. Vane itself has no login. [Yahoo Finance restricts redistribution](https://help.yahoo.com/kb/account/SLN2310.html).
 
-While **Market → Stocks** is visible, the browser makes one request every five minutes. The server streams SPY, QQQ, VIX, VXN and sector quotes as each arrives. Concurrent visitors share the same Yahoo refresh. A failed chart can use the last available bars from the session or the dated daily close.
+While **Market → Stocks** is visible, the browser checks the server's `refresh_at` deadlines every five minutes and on return to the tab. Quotes stream during trading and through the delayed volatility close. Once complete, they wait until the next open, including holidays and early closes. Late quotes retry, then back off to hourly checks. The summary has separate deadlines for late closes, overnight publications and monthly updates. **Refresh** still requests both immediately.
 
 Each Vercel worker checks memory first. Workers in the same region can reuse a validated batch through [Runtime Cache](https://vercel.com/docs/runtime-cache) for the current five-minute interval. A completed session can be reused until the next open. A missing, slow or invalid cache entry falls back to Yahoo. The cache never receives Tiingo data. Intraday responses bypass the browser and CDN caches.
 
@@ -51,7 +51,9 @@ Vercel reads the validated macro series, 1986–89 VXO closes, daily yields and 
 
 Each build publishes `freshness.json` with dates and status for seven feeds. Actions warns when a feed is missing, late or using a backup. For macro and daily FRED data, check `lagging` for the individual series affected.
 
-Set **Settings → Pages** to **GitHub Actions**. To refresh manually, select **Run workflow** on `main`. To test the data build locally, run `uv run --locked python -m scripts.build_pages --output build/pages --refresh-bls` with a new output directory. Refreshes need no new secrets and do not commit files or trigger a Vercel deployment.
+After the Pages job, **Check deployed data** reads [data health](#data-health) on the existing 15:23 UTC weekday and 10:23 UTC Saturday runs, plus manual runs on `main`. A stale or missing primary feed or an unreadable report fails the check. Dated fallbacks and issues with the daily FRED and claims backups produce warnings. Failure notifications follow your GitHub Actions settings.
+
+Set **Settings → Pages** to **GitHub Actions**. To refresh manually, select **Run workflow** on `main`. To test the data build locally, run `uv run --locked python -m scripts.build_pages --output build/pages --refresh-bls` with a new output directory. The refresh workflow does not commit files or trigger a Vercel deployment.
 
 If BLS is unreachable or its tables are incomplete, the job keeps the newest verified schedule from Pages or the bundle with its original timestamp. To rebuild the bundle, run `uv run --locked python -m scripts.build_bls_calendar --output data/bls-calendar.json` and check its dates before publishing.
 
@@ -84,6 +86,8 @@ Vercel serves `/` from the static `/index.html` and caches files with hashed nam
 
 The **1D** SPY and QQQ charts use intraday bars alone. Selecting a longer range loads daily history. If the stream fails or takes longer than 1.2 seconds after the summary arrives, Vane starts loading daily history as a fallback. The small overview preview stays in local storage. Eligible daily histories use IndexedDB and must match the summary timestamp. Blocked storage falls back to the network.
 
+Cycles requests `/api/market/history/spx?years=30` unless a matching full history is already cached. The browser keeps the shorter window separate so Signals and CTA can still use the full series.
+
 Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
 
 Technicals, Cycles, Signals and Backtest run calculations in Web Workers. Leaving a tab or changing inputs cancels obsolete work. Browsers that block workers can run the same calculations on the main thread.
@@ -92,7 +96,7 @@ Technicals, Cycles, Signals and Backtest run calculations in Web Workers. Leavin
 
 `GET /api/health` checks that the app is running. `GET /api/health/data` reports `ok`, `degraded` or `idle`. Check `issues` for affected feeds and compare their `as_of` and `expected` dates. The separate `observed` section describes on-demand requests seen by that process. An unused tab cannot trigger a stale-data alert.
 
-Locally, the report starts idle until the first market snapshot. On Vercel, send the existing `CRON_SECRET` as a bearer token from a trusted client. The check reads private snapshots and the Pages report only when requested. It makes no live price requests.
+Locally, the report starts idle until the first market snapshot. Set the same random `VANE_HEALTH_TOKEN` in Vercel production and GitHub Actions repository secrets. Redeploy after changing the Vercel value. This bearer token can only read data health. The existing `CRON_SECRET` can also trigger refreshes, so keep it out of the monitoring job. The check reads private snapshots and the Pages report without requesting live prices.
 
 A refresh that saves the market snapshot but fails to write a summary or chart reports `views_partial`. The overnight job checks for those four files and rebuilds missing ones from the saved snapshot. Rerunning the existing refresh endpoint can repair them sooner.
 

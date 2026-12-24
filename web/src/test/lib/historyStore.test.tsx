@@ -50,6 +50,33 @@ it("reuses the full daily history across app mounts until the summary changes", 
   expect(await readHistory("spx", snapshot)).toBeUndefined();
 });
 
+it("keeps the Cycles window separate from full SPX history in the tab and IndexedDB", async () => {
+  const full = {...series, history: [{...series.history[0], date:"1987-10-19"}, ...series.history]};
+  const load = vi.fn().mockResolvedValueOnce(reply()).mockResolvedValueOnce(Response.json(full));
+  vi.stubGlobal("fetch", load);
+  const {result, rerender} = renderHook((years: number | undefined) =>
+    useHistory("spx", snapshot, 0, series, years), {initialProps: 30 as number | undefined});
+  await waitFor(() => expect(result.current.entry?.series).toEqual(series));
+  expect(await readHistory("spx", snapshot, 30)).toEqual(series);
+  expect(await readHistory("spx", snapshot)).toBeUndefined();
+  rerender(undefined);
+  expect(result.current.entry).toBeUndefined();
+  await waitFor(() => expect(result.current.entry?.series).toEqual(full));
+  expect(await readHistory("spx", snapshot)).toEqual(full);
+  rerender(30);
+  expect(result.current.entry?.series).toEqual(full);
+  expect(load.mock.calls.map(([path]) => path)).toEqual(["/api/market/history/spx?years=30", "/api/market/history/spx"]);
+});
+
+it("uses an existing full SPX archive on a cold visit to Cycles", async () => {
+  await rememberHistory({snapshot, series});
+  const load = vi.fn();
+  vi.stubGlobal("fetch", load);
+  const {result} = renderHook(() => useHistory("spx", snapshot, 0, series, 30));
+  await waitFor(() => expect(result.current.entry?.series).toEqual(series));
+  expect(load).not.toHaveBeenCalled();
+});
+
 it("refetches close-only SPX after a repair without requiring a new snapshot", async () => {
   const closes = {...series, history:series.history.map(({date,value}) => ({date,value}))};
   await rememberHistory({snapshot, series:closes});
@@ -62,6 +89,9 @@ it("refetches close-only SPX after a repair without requiring a new snapshot", a
   const second = renderHook(() => useHistory("spx", snapshot));
   await waitFor(() => expect(second.result.current.entry?.series).toEqual(series));
   expect(load).toHaveBeenCalledTimes(2);
+  // A late close-only response must not displace the repaired candles.
+  await rememberHistory({snapshot, series:closes});
+  expect(await readHistory("spx", snapshot)).toEqual(series);
 });
 
 it("ignores corrupt data and expired snapshots and never persists crypto", async () => {

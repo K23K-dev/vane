@@ -2,7 +2,7 @@ import { useState } from "react";
 import { drawdownLabel, drawdownPct } from "../../charts/drawdown";
 import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import { Sparkline } from "../../charts/MarketHistory";
-import { money } from "../../lib/format";
+import { isoDay, money } from "../../lib/format";
 import { changeLabel } from "../../lib/market";
 import { SentimentCard } from "./MarketHighlights";
 import type { useCrypto } from "./useCrypto";
@@ -19,7 +19,7 @@ export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
   const peak = bitcoin.preview?.high_all;
   const drawdown = price != null && peak ? drawdownPct(price, peak) : null;
   const fear = sentiment.preview?.series;
-  const utcToday = new Date().toISOString().slice(0, 10);
+  const utcToday = isoDay();
   const showScore = focus === "crypto_fear_greed";
   const selected = showScore ? fear : btc;
   const loadingPrice = bitcoin.loading && !btc;

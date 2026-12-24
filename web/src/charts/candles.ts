@@ -7,9 +7,8 @@ export type CandleChart = { bars: Candle[]; slots: number };
 type Grouping = { interval: string; slots: number; slot: (date: Date, index: number) => number };
 
 const monday = Date.UTC(1970, 0, 5);
-const week = (date: Date) => Math.floor((date.getTime() - monday) / (7 * 86_400_000));
+export const week = (date: Date) => Math.floor((date.getTime() - monday) / (7 * 86_400_000));
 const month = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
-export const calendarPeriod = {Weekly: week, Monthly: month};
 const periods: [string, (date: Date) => number][] = [
   ["Weekly", week],
   ["2 weeks", date => Math.floor(week(date) / 2)],
@@ -19,7 +18,7 @@ const periods: [string, (date: Date) => number][] = [
   ["Yearly", date => date.getUTCFullYear()],
 ];
 
-function grouping(dates: Date[], limit: number | keyof typeof calendarPeriod): Grouping {
+function grouping(dates: Date[], limit: number | "Weekly"): Grouping {
   const first = dates[0];
   const last = dates[dates.length - 1];
   function bucket(interval: string, period: (date: Date) => number): Grouping {
@@ -27,7 +26,7 @@ function grouping(dates: Date[], limit: number | keyof typeof calendarPeriod): G
     const slots = period(last) - start + 1;
     return { interval, slots, slot: date => period(date) - start };
   }
-  if (typeof limit === "string") return bucket(limit, calendarPeriod[limit]);
+  if (limit === "Weekly") return bucket(limit, week);
   if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
   for (const [interval, period] of periods) {
     const group = bucket(interval, period);
@@ -49,7 +48,7 @@ export function hasPrices(point: Observation): point is Prices {
 }
 
 /** Group the visible sessions only. Missing or incomplete periods keep their horizontal space. */
-export function groupCandles(history: Observation[], maxBars: number | keyof typeof calendarPeriod) {
+export function groupCandles(history: Observation[], maxBars: number | "Weekly") {
   const bars: Candle[] = [];
   const limit = typeof maxBars === "number" ? Math.floor(maxBars) : maxBars;
   const dates = history.map(point => new Date(point.date));

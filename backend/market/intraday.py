@@ -14,13 +14,14 @@ from pydantic import BaseModel, Field
 from backend.feed_http import market_client
 from backend.hosted.quotes import QuoteCache
 from backend.market.indicators import SECTORS, valid_ohlc, valid_price
-from backend.market.sessions import EASTERN, regular_close, session
+from backend.market.sessions import EASTERN, next_open, regular_close, session
 
 INTERVAL = timedelta(minutes=5)
 INDEX_EXTENSION = timedelta(minutes=15)
 SECOND = timedelta(seconds=1)
 FUNDS = ("spy", "qqq")
 VOLATILITY = ("vix", "vxn")
+INTRADAY_SYMBOLS = FUNDS + VOLATILITY
 
 
 class Bar(BaseModel):
@@ -35,6 +36,7 @@ class Bar(BaseModel):
 class Intraday(BaseModel):
     configured: bool = False
     source: str = "Tiingo"
+    refresh_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
     session: date | None = None
     previous_session: date | None = None
     bars: dict[str, list[Bar]] = Field(default_factory=lambda: {ticker: [] for ticker in FUNDS})
@@ -148,6 +150,14 @@ def _complete(bars: list[Bar] | None, closing: datetime) -> bool:
     return bars[-1].date == (closing if bars[-1].closing_print else closing - INTERVAL)
 
 
+def _finished(data: Intraday, closing: datetime) -> bool:
+    if data.session != closing.date() or data.warning:
+        return False
+    if data.source == "Yahoo Finance" and (not data.sector_as_of or abs(data.sector_as_of - closing) > SECOND):
+        return False
+    return all(_complete(data.bars.get(t), _closing(t, closing)) for t in INTRADAY_SYMBOLS)
+
+
 def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[Bar], float | None]:
     try:
         symbol = ("^" if ticker in VOLATILITY else "") + ticker.upper()
@@ -238,7 +248,7 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
     """Never promote a failed refresh, a previous session or an unfinished bar."""
     if not data.configured or data.warning or data.source != "Yahoo Finance" or data.session != opening.date():
         return False
-    if data.bars.keys() != {*FUNDS, *VOLATILITY} or not data.previous_closes.keys() <= data.bars.keys():
+    if data.bars.keys() != set(INTRADAY_SYMBOLS) or not data.previous_closes.keys() <= data.bars.keys():
         return False
     if not all(map(valid_price, data.previous_closes.values())):
         return False
@@ -248,12 +258,10 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
     if live:
         if not max(opening, now - 2 * INTERVAL) <= data.sector_as_of <= min(closing, now + INTERVAL):
             return False
-    elif now < closing + INDEX_EXTENSION or abs(data.sector_as_of - closing) > SECOND:
+    elif now < closing + INDEX_EXTENSION or not _finished(data, closing):
         return False
     for ticker, bars in data.bars.items():
         until = min(now, _closing(ticker, closing))
-        if not live and not _complete(bars, until):
-            return False
         if live and ticker in FUNDS and (not bars or bars[-1].date <= until - 2 * INTERVAL):
             return False
         last = opening - INTERVAL
@@ -288,19 +296,17 @@ class _Feed:
         previous = self._snapshot
         # Align to exchange bars, not request times. A second tab may poll
         # a fraction of a second earlier than the first tab in the next slot.
-        slot = now - (now - opening) % INTERVAL
         # Late or unavailable providers do not need 5-minute retries overnight.
-        if now >= index_close + timedelta(hours=1):
-            slot = now.replace(minute=0, second=0, microsecond=0)
-        if self._slot == slot:
+        hourly = now >= index_close + timedelta(hours=1)
+        slot = now.replace(minute=0, second=0, microsecond=0) if hourly else now - (now - opening) % INTERVAL
+        if self._slot == slot and previous.refresh_at and previous.refresh_at > now:
             return previous
+        if now >= index_close and _finished(previous, closing):
+            return previous
+        retry = slot + (timedelta(hours=1) if hourly else INTERVAL)
+        reopen = next_open(now) if now >= index_close else None
         needs_sectors = live or source == "Yahoo Finance"
         sector_close = not live and previous.sector_as_of and abs(previous.sector_as_of - closing) <= SECOND
-        if now >= index_close and previous.session == opening.date() and (sector_close or not needs_sectors) and all(
-            _complete(previous.bars.get(t), _closing(t, closing))
-            for t in (*FUNDS, *VOLATILITY)
-        ):
-            return previous
 
         previous_open, _ = session(opening - INTERVAL)
         data = Intraday(configured=True, source=source, session=opening.date(), previous_session=previous_open.date())
@@ -318,13 +324,15 @@ class _Feed:
                                 not saved or (hit.bars[t] and hit.bars[t][-1].date >= saved[-1].date)
                                 for t, saved in previous.bars.items()
                             ))):
+                        # Cache entries from older workers may have no deadline.
+                        hit.refresh_at = reopen or retry
                         self._snapshot, self._slot = hit, cache_slot
                         return hit
                 except (TypeError, ValueError, OverflowError):
                     pass
         with ThreadPoolExecutor(max_workers=5) as pool:
             pending = {}
-            for ticker in (*FUNDS, *VOLATILITY):
+            for ticker in INTRADAY_SYMBOLS:
                 # Cboe's last bars arrive later than the ETFs. Only retry
                 # incomplete charts after the bell, never a finished session.
                 saved = previous.bars.get(ticker)
@@ -378,6 +386,9 @@ class _Feed:
             data.warning = f"{source} candles may be delayed or unavailable."
         elif not data.warning and needs_sectors and not data.sectors:
             data.warning = "Intraday sector prices unavailable."
+        data.refresh_at = retry
+        if reopen:
+            data.refresh_at = reopen if _finished(data, closing) else min(retry, reopen)
         self._snapshot = data
         self._slot = slot
         if cache and _shareable(data, opening, closing, now):

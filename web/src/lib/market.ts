@@ -29,6 +29,7 @@ export type Sector = {
 export type MarketSnapshot = {
   as_of: string;
   expected_session?: string;
+  refresh_at?: string;
   stale_monthly?: string[];
   indicators: Indicator[];
   sectors: Sector[];

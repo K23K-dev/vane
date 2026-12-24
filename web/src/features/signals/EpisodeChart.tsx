@@ -32,19 +32,19 @@ type Props = {
 
 export default function EpisodeChart({prices, rows, selected, select, archiveNotice}:Props) {
   const id = useId();
-  const {byDate, path, area, ticks, dates} = useMemo(() => pricePlot(prices), [prices]);
+  const {pointAt, path, area, ticks, dates} = useMemo(() => pricePlot(prices), [prices]);
   const [preview, setPreview] = useState<Episode>();
   const pressed = useRef<number | undefined>(undefined);
   const active = preview && rows.includes(preview) ? preview : rows[selected];
   const outcome = active.forward[chartYears];
   const activeColor = tone(outcome);
-  const entry = byDate.get(active.date)!;
-  const exit = outcome && byDate.get(outcome.date);
+  const entry = pointAt(active.date)!;
+  const exit = outcome && pointAt(outcome.date);
   const omitted = !outcome || outcome.excluded;
   const {markers, counts} = useMemo(() => {
     const counts = {"market-up":0, "market-down":0, "hc-flat":0, "hc-omitted":0};
     const markers = rows.map(({date, forward}) => {
-      const point = byDate.get(date)!;
+      const point = pointAt(date)!;
       const f = forward[chartYears];
       const color = tone(f);
       counts[color]++;
@@ -52,7 +52,7 @@ export default function EpisodeChart({prices, rows, selected, select, archiveNot
       return {point, color, name:formatDate(date) + ", SPX " + level(point.value, "index") + ", " + status};
     });
     return {markers, counts};
-  }, [rows, byDate]);
+  }, [rows, pointAt]);
   const {"market-up":gains, "market-down":losses, "hc-flat":flat, "hc-omitted":skipped} = counts;
 
   // Select the nearest point when marker hit boxes overlap.

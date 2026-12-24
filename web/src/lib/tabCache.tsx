@@ -21,7 +21,6 @@ class TabCache {
   study?: StudySetup;
   backtest?: BacktestSession;
   projection?: { plan: Plan; real: boolean; source: string };
-  importedPrices: ReadonlyMap<string, Price[]> = new Map();
   treasury?: { rates: Price[]; received: number };
   readonly crypto = new Map<string, { data: CryptoPreview; received: number; revision: number }>();
   readonly histories = new Map<string, HistoryEntry>();

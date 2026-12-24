@@ -20,6 +20,7 @@ export const compactDollars = new Intl.NumberFormat("en-US", {
 
 export const todayEastern = (now = new Date()) => easternDay.format(now);
 export const timeEastern = (now: Date) => easternClock.format(now);
+export const isoDay = (timestamp = Date.now()) => new Date(timestamp).toISOString().slice(0, 10);
 
 // Use consecutive, zero-based months so gaps and year boundaries stay explicit.
 export function monthIndex(date: string) {
@@ -27,8 +28,9 @@ export function monthIndex(date: string) {
 }
 
 export function validDate(date: string) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
-    && new Date(date).toISOString().slice(0, 10) === date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const stamp = Date.parse(date);
+  return Number.isFinite(stamp) && isoDay(stamp) === date;
 }
 
 export function money(value?: number | null, digits: 0 | 2 = 2) {

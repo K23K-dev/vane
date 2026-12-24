@@ -1,5 +1,7 @@
+from contextvars import ContextVar
 from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -34,9 +36,102 @@ def chain(*puts):
 @pytest.fixture(autouse=True)
 def reset_rate_limit(monkeypatch):
     provider._recent_requests.clear()
+    monkeypatch.delenv("VERCEL", raising=False)
     monkeypatch.setattr(provider.time, "sleep", lambda _: None)
     yield
     provider._recent_requests.clear()
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    entries = {}
+    runtime = Mock()
+    runtime.get.side_effect = entries.get
+    runtime.set.side_effect = lambda key, data, options: entries.update({key: data})
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setattr("backend.hosted.quotes._runtime", lambda *_: runtime)
+    return runtime
+
+
+def test_hosted_workers_share_both_sides_without_extending_freshness(shared, tmp_path, monkeypatch):
+    seen = []
+    request = ContextVar("request", default=None)
+
+    def runtime(feed, environment):
+        seen.append((feed, environment, request.get()))
+        return shared
+
+    monkeypatch.setattr("backend.hosted.quotes._runtime", runtime)
+    monkeypatch.setattr(monitor, "option_quote_token", lambda: TOKEN)
+    clock = Mock()
+    clock.now.return_value = NOW
+    monkeypatch.setattr(monitor, "datetime", clock)
+    monkeypatch.setattr(monitor, "load_yahoo_puts", lambda *_: pytest.fail("unexpected fallback"))
+    monkeypatch.setattr(monitor, "load_yahoo_calls", lambda *_: pytest.fail("unexpected fallback"))
+    get = Mock(side_effect=[httpx.Response(200, json={"success": True, "data": data})
+                            for data in (LISTING, chain(row(645)), chain(row(640)))])
+    monkeypatch.setattr(provider.httpx, "get", get)
+    request.set("first")
+    puts = monitor.PutMonitor(DiskCache(tmp_path / "a")).snapshot()
+    other = DiskCache(tmp_path / "b")
+    request.set("second")
+    clock.now.return_value = NOW + timedelta(minutes=29)
+    call_monitor = monitor.CallMonitor(other)
+    calls = call_monitor.snapshot(EXPIRY)
+    assert puts.fetched_at == calls.fetched_at == NOW and puts.puts and calls.calls
+    assert get.call_count == 2 and TOKEN not in str(shared.mock_calls)
+    assert seen == [("opcalc", "production", "first")] * 4 + [("opcalc", "production", "second")] * 2
+    assert [call.args[-1]["ttl"] for call in shared.set.call_args_list] == [86400, 1800]
+    day = datetime.now(provider.EASTERN).date()
+    assert other.get_json(provider.NAMESPACE, f"{KEY}:usage:{day:%Y-%m}", max_age_seconds=None) is None
+    # A warm worker serves both sides locally and rejects stale shared data at the original cutoff.
+    assert provider.load_opcalc_puts(None, clock.now(), TOKEN, other).puts == puts.puts
+    assert shared.get.call_count == 4
+    clock.now.return_value = NOW + timedelta(minutes=30)
+    latest = call_monitor.snapshot(EXPIRY)
+    assert latest.fetched_at == clock.now() and get.call_count == 3
+
+
+def test_shared_cache_is_opt_in_and_separates_credentials(shared, tmp_path, monkeypatch):
+    get = Mock(side_effect=[httpx.Response(200, json={"success": True, "data": data})
+                            for data in (LISTING, chain(row(645))) * 3])
+    monkeypatch.setattr(provider.httpx, "get", get)
+    for token in (TOKEN, "other"):
+        assert provider.load_opcalc_puts(None, NOW, token, DiskCache(tmp_path / token)).puts
+    assert shared.get.call_count == shared.set.call_count == get.call_count == 4
+    monkeypatch.delenv("VERCEL")
+    assert provider.load_opcalc_puts(None, NOW, TOKEN, DiskCache(tmp_path / "local")).puts
+    assert get.call_count == 6 and shared.get.call_count == shared.set.call_count == 4
+
+
+@pytest.mark.parametrize("cached", [
+    ConnectionError(), {"data": chain(row(645)), "fetched_at": (NOW + timedelta(seconds=1)).isoformat()},
+    {"data": {**chain(row(645)), "symbol": "SPY"}, "fetched_at": NOW.isoformat()},
+    {"data": {**chain(row(645)), "expiry": "2027-01-15"}, "fetched_at": NOW.isoformat()},
+    {"data": chain(row(645, bid=11)), "fetched_at": NOW.isoformat()},
+])
+def test_unusable_shared_chain_falls_back_to_budgeted_requests(shared, tmp_path, monkeypatch, cached):
+    shared.get.side_effect = [LISTING, cached]
+    shared.set.side_effect = ConnectionError()
+    get = Mock(return_value=httpx.Response(200, json={"success": True, "data": chain(row(640))}))
+    monkeypatch.setattr(provider.httpx, "get", get)
+    cache = DiskCache(tmp_path)
+    assert provider.load_opcalc_puts(None, NOW, TOKEN, cache).puts[0].strike == 640
+    assert get.call_count == 1
+    day = datetime.now(provider.EASTERN).date()
+    assert cache.get_json(provider.NAMESPACE, f"{KEY}:usage:{day:%Y-%m}", max_age_seconds=None)["daily"] == 1
+
+
+def test_oversize_chains_stay_local(shared, tmp_path, monkeypatch):
+    data = {**chain(row(645)), "extra": "x" * (512 * 1024)}
+    get = Mock(side_effect=[httpx.Response(200, json={"success": True, "data": d}) for d in (LISTING, data)])
+    monkeypatch.setattr(provider.httpx, "get", get)
+    cache = DiskCache(tmp_path)
+    assert provider.load_opcalc_puts(None, NOW, TOKEN, cache).puts
+    assert provider.load_opcalc_calls(None, NOW, TOKEN, cache).calls
+    assert get.call_count == 2 and shared.set.call_count == 1
+    assert shared.set.call_args.args[1] == LISTING
 
 
 def test_delayed_refresh_covers_final_print_then_waits_for_open():

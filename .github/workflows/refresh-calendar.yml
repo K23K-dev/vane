@@ -3,7 +3,8 @@ name: Refresh market data
 on:
   schedule:
     # After U.S. morning releases and before the Vercel evening snapshot.
-    - cron: "23 15,21 * * 1-5"
+    - cron: "23 15 * * 1-5"
+    - cron: "23 21 * * 1-5"
     # Pick up late Treasury and TSP releases after the U.S. business day.
     - cron: "23 4 * * 2-6"
     - cron: "23 10 * * 6"
@@ -80,3 +81,26 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  freshness:
+    name: Check deployed data
+    # Check after the overnight settlement window, even if Pages failed to publish.
+    needs: publish
+    if: >-
+      !cancelled() && github.repository == 'K23K-dev/vane' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event.schedule == '23 15 * * 1-5' ||
+       github.event.schedule == '23 10 * * 6')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/check_freshness.py
+          sparse-checkout-cone-mode: false
+      - name: Verify published feeds
+        env:
+          VANE_HEALTH_TOKEN: ${{ secrets.VANE_HEALTH_TOKEN }}
+        run: python3 -I scripts/check_freshness.py

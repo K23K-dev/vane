@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
+import os
 import threading
 import time
 from collections import deque
 from datetime import UTC, date, datetime, timedelta
-from typing import TypeVar
 
 import httpx
 
 from backend import USER_AGENT
 from backend.cache import DiskCache
-from backend.market.sessions import EASTERN, next_close, session
+from backend.hosted.quotes import QuoteCache
+from backend.market.sessions import EASTERN, next_open, session
 from backend.options.chain import (
     CallRow,
     CallSnapshot,
@@ -23,6 +25,7 @@ from backend.options.chain import (
     PutRow,
     PutSnapshot,
     Side,
+    SnapshotT,
     StraddleMove,
     StrikeMetrics,
     default_expiry,
@@ -33,13 +36,13 @@ from backend.options.chain import (
     quote_count,
     quote_number,
     sorted_strikes,
+    two_sided,
 )
 
 SOURCE = "Options Profit Calculator"
 BASE = "https://www.optionsprofitcalculator.com/api/v1/data"
 NAMESPACE = "qqq-opcalc-v1"
 CHAIN_TTL = 30 * 60
-SnapshotT = TypeVar("SnapshotT", PutSnapshot, CallSnapshot)
 _lock = threading.Lock()
 _recent_requests: deque[float] = deque(maxlen=10)
 
@@ -172,7 +175,7 @@ def _analytics(
         ))
         # Only the nearest listed strike (including ties) can stand in for ATM.
         if (move is None and nearest <= 0.05 * spot and math.isclose(abs(strike - spot), nearest)
-                and call and call.bid and call.ask and put and put.bid and put.ask):
+                and call and put and two_sided(call) and two_sided(put)):
             premium = round((call.bid + call.ask + put.bid + put.ask) / 2, 6)
             if 0 < premium < strike:
                 move = StraddleMove(strike=strike, premium=premium,
@@ -185,7 +188,7 @@ def _refresh_after(fetched: datetime, expiry: date, ticker: str) -> datetime:
     interval = timedelta(seconds=CHAIN_TTL)
     opening, _ = session(fetched)
     if fetched >= options_close(opening.date(), ticker) + interval:
-        return next_close(fetched).replace(hour=9, minute=30)
+        return next_open(fetched)
     return min(fetched + interval, options_close(expiry, ticker))
 
 
@@ -203,7 +206,7 @@ def _parse_chain(
     contracts = calls if side == "call" else puts
     rows = [row for row in contracts.values() if row and in_strike_range(row.strike, spot, side)
             and (row.bid is not None or row.ask is not None)]
-    if not any(row.bid and row.ask for row in rows):
+    if not any(map(two_sided, rows)):
         raise OpCalcError(
             f"Options Profit Calculator returned no two-sided {ticker} {side} quotes in the selected strike range."
         )
@@ -229,6 +232,37 @@ def load_opcalc_calls(
     return _load_chain(requested, now, token, cache, ticker, CallSnapshot)
 
 
+def _share(shared: QuoteCache | None, key: str, value: dict, ttl: int) -> None:
+    if shared is None:
+        return
+    # Vercel meters serialized JSON in 8 KiB units. Keep large chains local.
+    try:
+        size = len(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError):
+        return
+    if size <= 512 * 1024:
+        shared.set(key, value, ttl=ttl)
+
+
+def _cached_chain(
+    cached: object, expiry: date, now: datetime, dates: list[date], ticker: str, snapshot_type: type[SnapshotT],
+) -> SnapshotT | None:
+    if not isinstance(cached, dict) or not _matches_chain(cached.get("data"), ticker, expiry):
+        return None
+    try:
+        fetched = datetime.fromisoformat(cached["fetched_at"])
+    except (TypeError, ValueError, KeyError):
+        return None
+    # Copying a shared quote to disk must never restart the 30-minute clock.
+    if not fetched.tzinfo or not 0 <= (now - fetched).total_seconds() < CHAIN_TTL:
+        return None
+    if now >= _refresh_after(fetched, expiry, ticker):
+        return None
+    result = _parse_chain(cached["data"], expiry, fetched, dates, ticker, snapshot_type)
+    result.dte = (expiry - now.astimezone(EASTERN).date()).days
+    return result
+
+
 def _load_chain(
     requested: date | None, now: datetime, token: str, cache: DiskCache, ticker: str,
     snapshot_type: type[SnapshotT],
@@ -239,6 +273,7 @@ def _load_chain(
     # Retain existing QQQ entries. All tickers share the original per-key budget.
     quote_key = key if ticker == "QQQ" else f"{key}:{ticker}"
     today = now.astimezone(EASTERN).date()
+    shared = QuoteCache("opcalc") if os.getenv("VERCEL") == "1" else None
     if not _lock.acquire(timeout=5):
         raise OpCalcError("An Options Profit Calculator request is in progress. Try again shortly.")
     try:
@@ -246,10 +281,14 @@ def _load_chain(
         listing = cache.get_json(NAMESPACE, listing_key, max_age_seconds=86400)
         dates = _parse_dates(listing, now, ticker)
         if not dates:
-            listing = _request(cache, token, key, "expirations", {"symbol": ticker})
+            listing = shared.get(listing_key) if shared else None
             dates = _parse_dates(listing, now, ticker)
             if not dates:
-                raise OpCalcError(f"Options Profit Calculator returned no upcoming {ticker} expirations.")
+                listing = _request(cache, token, key, "expirations", {"symbol": ticker})
+                dates = _parse_dates(listing, now, ticker)
+                if not dates:
+                    raise OpCalcError(f"Options Profit Calculator returned no upcoming {ticker} expirations.")
+                _share(shared, listing_key, listing, 86400)
             cache.put_json(NAMESPACE, listing_key, listing)
         if requested and requested not in dates:
             return snapshot_type(
@@ -260,19 +299,24 @@ def _load_chain(
         # OPC returns both sides together. Reuse that one request even when one side lacks quotes.
         chain_key = f"{quote_key}:chain:{expiry}"
         cached = cache.get_json(NAMESPACE, chain_key, max_age_seconds=CHAIN_TTL)
-        if isinstance(cached, dict) and _matches_chain(cached.get("data"), ticker, expiry):
+        result = _cached_chain(cached, expiry, now, dates, ticker, snapshot_type)
+        if result:
+            return result
+        if shared:
+            cached = shared.get(chain_key)
             try:
-                fetched = datetime.fromisoformat(cached["fetched_at"])
-            except (TypeError, ValueError, KeyError):
-                pass
-            else:
-                if fetched.tzinfo and fetched <= now < _refresh_after(fetched, expiry, ticker):
-                    result = _parse_chain(cached["data"], expiry, fetched, dates, ticker, snapshot_type)
-                    result.dte = (expiry - today).days
-                    return result
+                result = _cached_chain(cached, expiry, now, dates, ticker, snapshot_type)
+            except (OpCalcError, ValueError, OverflowError):
+                result = None
+            if result:
+                cache.put_json(NAMESPACE, chain_key, cached)
+                return result
         data = _request(cache, token, key, "chain", {"symbol": ticker, "expiry": expiry.isoformat()})
+        entry = {"data": data, "fetched_at": now.astimezone(UTC).isoformat()}
         if _matches_chain(data, ticker, expiry):
-            cache.put_json(NAMESPACE, chain_key, {"data": data, "fetched_at": now.astimezone(UTC).isoformat()})
-        return _parse_chain(data, expiry, now, dates, ticker, snapshot_type)
+            cache.put_json(NAMESPACE, chain_key, entry)
+        result = _parse_chain(data, expiry, now, dates, ticker, snapshot_type)
+        _share(shared, chain_key, entry, CHAIN_TTL)
+        return result
     finally:
         _lock.release()

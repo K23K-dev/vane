@@ -1,17 +1,19 @@
 import asyncio
 import json
-from datetime import date, datetime
+from bisect import bisect_left
+from datetime import UTC, date, datetime, timedelta
 from functools import lru_cache, partial
 from itertools import islice
 from operator import attrgetter
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from dateutil.relativedelta import relativedelta
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from backend.cache import DiskCache
-from backend.health import observe, observe_market
+from backend.health import observe, observe_market, pending_closes
 from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import (
@@ -23,9 +25,9 @@ from backend.market.indicators import (
     Observation,
     _indicator,
 )
-from backend.market.intraday import Intraday, TiingoFeed, YahooFeed
+from backend.market.intraday import FUNDS, INTERVAL, INTRADAY_SYMBOLS, Intraday, TiingoFeed, YahooFeed
 from backend.market.macro import MacroSnapshot, macro_snapshot
-from backend.market.sessions import EASTERN, latest_close
+from backend.market.sessions import CLOSE_GRACE, DAY, EASTERN, latest_close, next_open, session
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
 
@@ -58,6 +60,7 @@ class MarketSummary(MarketSnapshot):
     history_start: dict[str, date] = Field(default_factory=dict, exclude_if=lambda value: not value)
     expected_session: date | None = Field(default=None, exclude_if=lambda value: value is None)
     intraday_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
+    refresh_at: datetime | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def _feed(request: Request) -> TiingoFeed | YahooFeed | None:
@@ -102,7 +105,7 @@ async def _quote_events(read):
             yield f"data: {frame}\n\n"
         result = await task
         # A cache hit has no incremental frames. Return the entire batch once.
-        final = result.model_dump(mode="json", include=common | {"warning"} if streamed else None)
+        final = result.model_dump(mode="json", include=common | {"warning", "refresh_at"} if streamed else None)
         final["done"] = True
         yield "data: " + json.dumps(final, separators=(",", ":"), allow_nan=False) + "\n\n"
     finally:
@@ -119,7 +122,7 @@ def intraday(request: Request, response: Response, stream: bool = False) -> Intr
 
     def read(**kwargs):
         batch = fetch(**kwargs)
-        for symbol in ("spy", "qqq", "vix", "vxn"):
+        for symbol in INTRADAY_SYMBOLS:
             bars = batch.bars.get(symbol)
             observe("intraday." + symbol, bars[-1].date if bars else None)
         observe("intraday.sectors", batch.sector_as_of)
@@ -158,7 +161,7 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
             continue
         partial.append(series.id)
         # Let the 1D chart offer only supported ranges before downloading the daily candles.
-        if series.id in {"spy", "qqq"}:
+        if series.id in FUNDS:
             history_start[series.id] = series.history[0].date
         # Seed the first visible drawdown with only the omitted closes. A record
         # inside the sparkline must not change the drawdowns before it.
@@ -175,6 +178,32 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
     )
 
 
+def _summary_refresh(brief: MarketSummary, now: datetime, *, hosted: bool) -> datetime:
+    """An intraday feed can finish before the daily publication or a monthly release."""
+    opening, closing = session(now)
+    pending = pending_closes(brief, closing.date())
+    if now < closing + CLOSE_GRACE or not brief.indicators or (pending and now < closing + timedelta(hours=2)):
+        return now - (now - opening) % INTERVAL + INTERVAL
+
+    # Advance monthly deadlines and sentiment age even on non-trading days.
+    midnight = (now + DAY).replace(hour=0, minute=0, second=0, microsecond=0)
+    due = min(next_open(now), midnight)
+    utc = now.astimezone(UTC)
+    if pending:
+        due = min(due, utc.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1))
+    if hosted:
+        # Check early and again after each scheduled hour. The weekday 23 UTC
+        # publication and its 04 UTC settlement can both add a monthly update.
+        for hour in (23, 0, 4, 5):
+            check = utc.replace(hour=hour, minute=5, second=0, microsecond=0)
+            if check <= utc:
+                check += DAY
+            publication = check if hour == 23 else check - DAY
+            if publication.weekday() < 5:
+                due = min(due, check)
+    return due
+
+
 @router.get("/api/market/summary")
 def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     brief = snapshot if isinstance(snapshot, MarketSummary) else market_summary(snapshot)
@@ -187,6 +216,7 @@ def summary(snapshot: Snapshot, request: Request) -> MarketSummary:
     ]
     return brief.model_copy(update={
         "intraday_enabled": enabled,
+        "refresh_at": _summary_refresh(brief, now, hosted=isinstance(feed, YahooFeed)),
         "expected_session": latest_close(now).date(),
         "stale_monthly": stale_monthly,
     })
@@ -202,11 +232,20 @@ def historical_volatility(service: Annotated[MarketService, Depends(market_servi
 
 
 @router.get("/api/market/history/{indicator_id}")
-def history(indicator_id: str, snapshot: Snapshot, response: Response) -> MarketIndicator:
+def history(
+    indicator_id: str, snapshot: Snapshot, response: Response,
+    years: Annotated[int | None, Query(ge=1, le=100)] = None,
+) -> MarketIndicator:
     for series in snapshot.indicators:
         if series.id == indicator_id:
             # Match the summary's JSON timestamp, including the UTC "Z" suffix.
             response.headers["X-Market-Snapshot"] = snapshot.model_dump(mode="json", include={"as_of"})["as_of"]
+            if years and series.history:
+                # Anchor the window to the last close, including its anniversary.
+                cutoff = series.history[-1].date - relativedelta(years=years)
+                first = bisect_left(series.history, cutoff, key=attrgetter("date"))
+                if first:
+                    return series.model_copy(update={"history": series.history[first:]})
             return series
     raise HTTPException(status_code=404, detail="Unknown market indicator")
 

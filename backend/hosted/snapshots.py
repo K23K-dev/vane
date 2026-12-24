@@ -26,7 +26,7 @@ from backend.calendars.economic import (
     economic_calendar,
 )
 from backend.feed_http import calendar_client
-from backend.health import expected_day
+from backend.health import pending_closes
 from backend.market.api import (
     CHART_PREVIEWS,
     MarketSummary,
@@ -45,6 +45,7 @@ from backend.market.indicators import (
     _indicator,
     supplement_spx,
 )
+from backend.market.intraday import INTRADAY_SYMBOLS
 from backend.market.sessions import EASTERN, latest_close_check
 
 
@@ -85,7 +86,7 @@ log = logging.getLogger(__name__)
 # One worker shares a repair across summary, chart and full-history requests.
 _repair_lock = threading.Lock()
 _repair: _Repair | None = None
-_OPENING_QUOTES = {"spy", "qqq", "spx", "vix", "vxn"}
+_OPENING_QUOTES = {*INTRADAY_SYMBOLS, SPX.id}
 
 
 def _configured() -> bool:
@@ -275,7 +276,7 @@ def _with_settlement(market: MarketSnapshot, slot: date, now: datetime) -> Marke
     # so a complete set of closing prices cannot hide a late monthly release.
     if (now.astimezone(UTC) - timedelta(hours=4)).date() <= slot:
         return market
-    if not _monthly_pending(market, slot) and not _pending(market, slot):
+    if not _monthly_pending(market, slot) and not pending_closes(market, slot):
         return market
     found = _cached("settlement", slot)
     if found and isinstance(found[1], MarketSnapshot) and _market_usable(found[1], market):
@@ -470,19 +471,6 @@ def _monthly_pending(market: MarketSnapshot, slot: date) -> set[str]:
     }
 
 
-def _pending(market: MarketSnapshot, day: date) -> set[str]:
-    # Visitor requests can repair late daily closes. Only cron retries monthly sources.
-    pending = set()
-    for series in market.indicators:
-        if series.id in MONTHLY_INDICATORS:
-            continue
-        if series.value is None or not series.as_of or series.as_of < expected_day(series.id, day):
-            pending.add(series.id)
-    if any(not s.as_of or s.as_of < day for s in market.sectors):
-        pending.add("sector_breadth")
-    return pending
-
-
 def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set[str]) -> MarketSnapshot:
     if not pending:
         return saved
@@ -514,7 +502,8 @@ def current_market(saved: MarketSnapshot, background: BackgroundTasks | None = N
     global _repair
     now = datetime.now(UTC)
     day = latest_close_check(now).date()
-    if not _pending(saved, day) or not _configured():
+    pending = pending_closes(saved, day)
+    if not pending or not _configured():
         return saved
     # Concurrent requests can use a verified snapshot while a worker repairs it.
     if not _repair_lock.acquire(blocking=False):
@@ -527,7 +516,7 @@ def current_market(saved: MarketSnapshot, background: BackgroundTasks | None = N
             if cached.market.as_of <= now < cached.retry_at:
                 return cached.market
             full = cached.market
-        pending = _pending(full, day)
+            pending = pending_closes(full, day)
         if background is not None and pending and pending.isdisjoint(_OPENING_QUOTES):
             background.add_task(_finish_secondary, saved.as_of, full, day, cached)
             return full
@@ -535,14 +524,14 @@ def current_market(saved: MarketSnapshot, background: BackgroundTasks | None = N
             full = read_snapshot("market")
             if not isinstance(full, MarketSnapshot):
                 return saved
-            pending = _pending(full, day)
+            pending = pending_closes(full, day)
         if background is not None:
             pending &= _OPENING_QUOTES
         try:
             full = _update_closes(full, now, day, pending)
         except Exception as exc:
             log.warning("Close check failed (%s)", type(exc).__name__)
-        remaining = _pending(full, day)
+        remaining = pending_closes(full, day)
         ttl = timedelta(minutes=5) if remaining else timedelta(days=1)
         _repair = _Repair(saved.as_of, day, now + ttl, full)
         if background is not None and remaining - _OPENING_QUOTES:
@@ -564,7 +553,7 @@ def _finish_secondary(source: datetime, full: MarketSnapshot, day: date, prior: 
             if not isinstance(full, MarketSnapshot) or full.as_of != source:
                 return
         try:
-            full = _update_closes(full, now, day, _pending(full, day) - _OPENING_QUOTES)
+            full = _update_closes(full, now, day, pending_closes(full, day) - _OPENING_QUOTES)
         except Exception as exc:
             log.warning("Secondary feed refresh failed (%s)", type(exc).__name__)
         _repair = _Repair(source, day, now + timedelta(minutes=5), full)
@@ -631,7 +620,7 @@ def _capture(section: str, today: date, deadline: float, settle: bool) -> str:
         if not settle:
             return existing
         now = datetime.now(UTC)
-        daily = _pending(previous, today) if latest_close_check(now).date() == today else set()
+        daily = pending_closes(previous, today) if latest_close_check(now).date() == today else set()
         pending = daily | _monthly_pending(previous, today)
         if not pending:
             return existing

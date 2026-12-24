@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { useIntraday } from "../../features/market/useIntraday";
+import { useMarket } from "../../features/market/useMarket";
 
 const bar = {date: "2026-12-16T14:30:00Z", open: 100, low: 99, high: 106, value: 105};
 function event(frame: object) {
@@ -16,6 +17,36 @@ function stream() {
   return {response, cancel, close: () => writer.close(),
     send: (text: string) => writer.enqueue(new TextEncoder().encode(text))};
 }
+
+it("lets the daily summary settle while closing quotes sleep until the next opening", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-16T23:15:00Z"));
+  const feed = stream();
+  const opening = "2026-12-17T14:30:00Z";
+  const quotes = vi.fn().mockResolvedValueOnce(feed.response)
+    .mockImplementation(() => Response.json({configured: true, session: "2026-12-16", refresh_at: opening}));
+  const summary = vi.fn(() => Response.json({as_of: "2026-12-16T23:00:00Z", indicators: [{id: "spy", history: []}],
+    sectors: [], warnings: [], refresh_at: "2026-12-17T00:05:00Z"}));
+  vi.stubGlobal("fetch", async (url: string) => url.endsWith("summary") ? summary() : quotes());
+  const {result} = renderHook(() => {
+    const market = useMarket(true);
+    useIntraday(true, market.revision);
+    return market;
+  });
+  await act(async () => feed.send(event({done: true, refresh_at: opening, bars: {spy: [bar]}})));
+  await act(async () => vi.advanceTimersByTimeAsync(50 * 60_000));
+  expect(summary).toHaveBeenCalledTimes(2);
+  expect(quotes).toHaveBeenCalledTimes(1);
+  await act(async () => result.current.onRefresh());
+  expect(summary).toHaveBeenCalledTimes(3);
+  expect(quotes).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(new Date("2026-12-17T14:29:50Z"));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(quotes).toHaveBeenCalledTimes(2);
+  vi.setSystemTime(new Date(opening));
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(quotes).toHaveBeenCalledTimes(3);
+});
 
 it("merges fragmented and batched events while isolating malformed bars", async () => {
   const feed = stream();

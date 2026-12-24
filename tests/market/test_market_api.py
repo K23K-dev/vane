@@ -65,6 +65,22 @@ def dashboard(request, monkeypatch, spx_service):
         yield client
 
 
+def test_history_window_uses_the_last_close_and_preserves_the_full_snapshot(dashboard):
+    days = [date(1994, 2, 25), date(1994, 2, 28), date(2024, 2, 29)]
+    series = _indicator(SPX, [Candle(day, 104, 103, 105, 101) for day in days])
+    snapshot = MarketSnapshot(
+        as_of=datetime(2024, 3, 1, tzinfo=UTC), indicators=[series], sectors=[], warnings=[],
+    )
+    dashboard.app.dependency_overrides[market_api.market_snapshot] = lambda: snapshot
+    path = "/api/market/history/spx"
+    limited = dashboard.get(path + "?years=30")
+    full = dashboard.get(path)
+    assert limited.headers["X-Market-Snapshot"] == full.headers["X-Market-Snapshot"] == "2024-03-01T00:00:00Z"
+    assert full.json() == series.model_dump(mode="json") and len(full.json()["history"]) == 3
+    assert limited.json() == {**full.json(), "history": full.json()["history"][1:]}
+    assert dashboard.get(path + "?years=0").status_code == 422
+
+
 def test_summary_is_compact_and_does_not_truncate_the_underlying_snapshot(dashboard):
     brief = dashboard.get("/api/market/summary").json()
     spy, qqq, sentiment, debt, spx = brief["indicators"]

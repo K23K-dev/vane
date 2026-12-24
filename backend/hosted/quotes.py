@@ -1,4 +1,4 @@
-"""Small, optional Vercel cache for the private Yahoo feed."""
+"""Optional, regional Vercel cache for private quote feeds."""
 
 import logging
 import os
@@ -10,13 +10,12 @@ from functools import lru_cache
 log = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=1)
-def _runtime():
+@lru_cache(maxsize=4)
+def _runtime(feed: str, environment: str):
     from vercel.cache import RuntimeCache
 
     # Keep preview workers and production in separate namespaces.
-    environment = os.getenv("VERCEL_ENV", "development")
-    return RuntimeCache(namespace=f"vane-yahoo-v1-{environment}", strict=True)
+    return RuntimeCache(namespace=f"vane-{feed}-v1-{environment}", strict=True)
 
 
 class QuoteCache:
@@ -24,11 +23,16 @@ class QuoteCache:
     # Preserve the request context and always fall back to the regular feed.
     _pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="quote-cache")
 
-    def _call(self, operation: str, slot: datetime, *args):
-        key = slot.astimezone(UTC).isoformat()
+    def __init__(self, feed: str = "yahoo"):
+        self._feed = feed
+
+    def _call(self, operation: str, key: str | datetime, *args):
+        if isinstance(key, datetime):
+            key = key.astimezone(UTC).isoformat()
+        environment = os.getenv("VERCEL_ENV", "development")
 
         def execute():
-            return getattr(_runtime(), operation)(key, *args)
+            return getattr(_runtime(self._feed, environment), operation)(key, *args)
 
         try:
             job = self._pool.submit(copy_context().run, execute)
@@ -40,9 +44,8 @@ class QuoteCache:
             log.debug("Optional quote cache %s failed (%s)", operation, type(exc).__name__)
             return None
 
-    def get(self, slot: datetime) -> str | None:
-        value = self._call("get", slot)
-        return value if isinstance(value, str) else None
+    def get(self, key: str | datetime) -> object | None:
+        return self._call("get", key)
 
-    def set(self, slot: datetime, value: str, *, ttl: int) -> None:
-        self._call("set", slot, value, {"ttl": ttl})
+    def set(self, key: str | datetime, value: str | dict, *, ttl: int) -> None:
+        self._call("set", key, value, {"ttl": ttl})

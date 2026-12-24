@@ -87,7 +87,7 @@ export function quoteTime(stamp: string) {
   return stamp.startsWith(today) ? barTime(stamp) : formatDate(stamp, today) + " · " + barTime(stamp);
 }
 
-type Frame = Partial<Feed> & {done?: boolean};
+type Frame = Partial<Feed> & {done?: boolean; refresh_at?: string};
 const incomplete = "Some intraday prices may be delayed or unavailable.";
 
 async function readFrames(response: Response, signal: AbortSignal, receive: (frame: Frame) => void) {
@@ -183,6 +183,7 @@ export function useIntraday(enabled: boolean, revision?: number) {
       setSession({});
       return;
     }
+    let refreshAt = 0;
     return pollVisible(async signal => {
       let received: Feed | undefined;
       function receive(frame: Frame) {
@@ -192,6 +193,8 @@ export function useIntraday(enabled: boolean, revision?: number) {
         }
         const feed = merge(received, validatedPrices(frame));
         received = feed;
+        // Only the final frame knows if all quotes reached their closing bars.
+        if (frame.done) refreshAt = Date.parse(frame.refresh_at ?? "") || 0;
         setSession(previous => {
           const latest = merge(previous.feed, feed, frame.done);
           return {feed: latest, warning: frame.done ? latest.warning : previous.warning,
@@ -205,7 +208,7 @@ export function useIntraday(enabled: boolean, revision?: number) {
         if (!signal.aborted) setSession(previous => ({...previous, settled: true,
           warning: previous.feed ? incomplete : "Intraday prices unavailable. Showing daily closes."}));
       }
-    });
+    }, () => Date.now() >= refreshAt);
   }, [enabled, revision]);
   return enabled ? session : {};
 }

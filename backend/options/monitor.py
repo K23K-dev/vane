@@ -4,12 +4,13 @@ import logging
 import math
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import UTC, date, datetime, time, timedelta
+from contextvars import copy_context
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic
 
 from backend.cache import DiskCache
-from backend.market.sessions import EASTERN, regular_close
+from backend.market.sessions import EASTERN, OPEN, regular_close
 from backend.options import opcalc
 from backend.options.chain import (
     YAHOO_SOURCE,
@@ -20,6 +21,7 @@ from backend.options.chain import (
     PutRow,
     PutSnapshot,
     Side,
+    SnapshotT,
     default_expiry,
     in_strike_range,
     normalize_ticker,
@@ -41,7 +43,6 @@ _MAX_FETCHES = 4
 _pool = ThreadPoolExecutor(max_workers=_MAX_FETCHES, thread_name_prefix="option-quotes")
 _slots = threading.BoundedSemaphore(_MAX_FETCHES)
 log = logging.getLogger(__name__)
-SnapshotT = TypeVar("SnapshotT", bound=OptionSnapshot)
 
 
 def _feed_key(token: str) -> str:
@@ -384,7 +385,7 @@ class OptionMonitor(Generic[SnapshotT]):
     def _session_key(self, now: datetime, feed: str, expiry: date | None) -> str:
         local = now.astimezone(EASTERN)
         # Refresh at the open and drop same-day expirations at the option close.
-        session = "pre" if local.time() < time(9, 30) else "regular"
+        session = "pre" if local.time() < OPEN else "regular"
         if local >= options_close(local.date(), self.ticker):
             session = "post"
         # Rebuild pre-analytics OPC snapshots from the existing shared raw chain.
@@ -424,7 +425,8 @@ class OptionMonitor(Generic[SnapshotT]):
         key = self._session_key(now, feed, expiry)
         with self._lock:
             cached = self._cached(key, 15 if refresh else 180, expiry)
-            if cached is not None:
+            # A shared chain may have been seconds from expiry when we saved this view.
+            if cached is not None and (not cached.refresh_after or now < cached.refresh_after):
                 return cached
             # yfinance does not expose a timeout argument for option_chain().
             # Coalesce repeats and cap both per-ticker and total work, including
@@ -436,7 +438,8 @@ class OptionMonitor(Generic[SnapshotT]):
                     busy = _failure(self.model, self.ticker, now, "Other quotes are refreshing. Try again shortly.")
                     return self._fallback(key, busy, feed, expiry)
                 try:
-                    pending = _pool.submit(self._load, key, feed, token, expiry, now)
+                    # Vercel's Runtime Cache is bound to the request context.
+                    pending = _pool.submit(copy_context().run, self._load, key, feed, token, expiry, now)
                 except RuntimeError:
                     _slots.release()
                     raise

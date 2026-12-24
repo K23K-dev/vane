@@ -9,6 +9,7 @@ from backend.hosted import health
 from backend.market.fred_daily import DailyPublication
 from backend.market.macro import MacroSnapshot
 from scripts import build_pages as pages
+from scripts import check_freshness
 
 
 @pytest.mark.parametrize(("now", "expected"), [
@@ -75,3 +76,47 @@ def test_pages_records_original_periods_and_warns_only_for_affected_feeds(tmp_pa
         assert health._pages(now + timedelta(hours=60))["pages"]["status"] == "stale"
         report["feeds"]["bls"]["status"] = "invalid"
         assert health._pages(now) == {"pages": {"status": "missing", "as_of": None}}
+
+
+def test_monitor_distinguishes_late_primary_feeds_from_verified_backups(capsys):
+    now = datetime(2026, 12, 22, 15, 23, tzinfo=UTC)
+    feeds = {name: {"status": "ok", "as_of": "2026-12-21"} for name in check_freshness.REQUIRED}
+    report = {"checked_at": now.isoformat(), "status": "ok", "feeds": feeds}
+    assert check_freshness.inspect_report(report, now)
+    assert "::" not in capsys.readouterr().out
+    report["status"] = "degraded"
+    feeds["pages.fred_daily"] = {"status": "missing"}
+    feeds["calendar"]["status"] = "fallback"
+    assert check_freshness.inspect_report(report, now)
+    assert capsys.readouterr().out.count("::warning") == 2
+    feeds["margin_debt"] = {"status": "stale", "as_of": "2026-10-31", "expected": "2026-11-30"}
+    feeds["qqq"] = {"status": "missing"}
+    assert not check_freshness.inspect_report(report, now)
+    log = capsys.readouterr().out
+    assert log.count("::error") == 2 and "margin_debt" in log and "2026-11-30" in log
+    with pytest.raises(ValueError):
+        check_freshness.inspect_report(report, now + timedelta(days=1))
+    del feeds["spy"]
+    with pytest.raises(ValueError):
+        check_freshness.inspect_report(report, now)
+
+
+def test_monitor_never_follows_redirect_or_prints_authorization(monkeypatch, capsys):
+    class Redirect:
+        status = 302
+
+        def request(self, method, path, headers):
+            assert (method, path) == ("GET", "/api/health/data")
+            assert headers == {"Authorization": "Bearer monitor-only"}
+
+        def getresponse(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(check_freshness, "HTTPSConnection", lambda *args, **kw: Redirect())
+    monkeypatch.setenv("VANE_HEALTH_TOKEN", "monitor-only")
+    assert check_freshness.main() == 1
+    message = capsys.readouterr().out
+    assert "302" in message and "monitor-only" not in message

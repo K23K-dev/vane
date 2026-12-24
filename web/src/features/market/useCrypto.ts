@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { fetchJson } from "../../lib/api";
+import { isoDay } from "../../lib/format";
 import { validSeries } from "../../lib/historyStore";
 import { pollVisible, recentlyLoaded, useFeed } from "../../lib/refresh";
 import { useTabCache, type CryptoPreview } from "../../lib/tabCache";
@@ -13,7 +14,7 @@ export function useCrypto(id: CryptoId, active: boolean, revision = 0) {
   useEffect(() => active ? pollVisible(async signal => {
     const entry = crypto.get(id);
     if (entry?.revision === revision && recentlyLoaded(entry.received)
-      && entry.data.series.as_of === new Date().toISOString().slice(0, 10)) return;
+      && entry.data.series.as_of === isoDay()) return;
     return update(signal, async publish => {
       const data = await fetchJson<CryptoPreview>("/api/crypto/" + id, signal);
       if (!validSeries(data?.series, id)) throw new Error("Invalid crypto data");

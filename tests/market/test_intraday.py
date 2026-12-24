@@ -15,9 +15,9 @@ from backend.hosted.api import create_hosted_app
 from backend.hosted.quotes import QuoteCache
 from backend.main import create_app
 from backend.market import intraday
-from backend.market.api import _quote_events, market_snapshot
-from backend.market.indicators import SECTORS, MarketSnapshot
-from backend.market.sessions import EASTERN, latest_close, next_close
+from backend.market.api import _quote_events, _summary_refresh, market_snapshot, market_summary
+from backend.market.indicators import SECTORS, SPX, MarketSnapshot, _indicator
+from backend.market.sessions import EASTERN, latest_close, next_close, next_open
 
 NOW = datetime(2026, 12, 16, 14, 42, tzinfo=UTC)
 URL = "/api/market/intraday"
@@ -130,6 +130,7 @@ def test_one_shared_batch_of_complete_bars_and_fresh_sector_moves(upstream):
     result = batches[0].model_dump(mode="json")
     assert result["warning"] is None and result["sector_as_of"] == "2026-12-16T14:42:00Z"
     assert result["session"] == "2026-12-16"
+    assert result["refresh_at"] == "2026-12-16T14:45:00Z"
     assert len(result["sectors"]) == 11 and result["sectors"]["XLK"] == pytest.approx(1)
     for ticker in ("spy", "qqq"):
         assert [row["date"] for row in result["bars"][ticker]] == [
@@ -197,8 +198,39 @@ def test_after_hours_fetches_last_session_once_without_live_sectors(now, final_b
     assert result.session.isoformat() == final_bar[:10]
     assert not result.sectors and result.sector_as_of is None and result.warning is None
     assert len(result.bars["spy"]) == 1
-    assert feed.read("private-test-key", now + timedelta(minutes=15)) == result
+    # Yahoo is unavailable in this fixture. Retry the missing indices only.
+    again = feed.read("private-test-key", now + timedelta(minutes=15))
+    assert again.bars == result.bars and again.refresh_at > now + timedelta(minutes=15)
     assert len(calls) == 2
+
+
+@pytest.mark.parametrize("now, following", [
+    ("2026-03-06T21:15Z", "2026-03-09T13:30Z"),  # DST
+    ("2026-07-02T20:15Z", "2026-07-06T13:30Z"),  # Friday holiday
+    ("2026-12-28T14:29Z", "2026-12-28T14:30Z"),
+    ("2026-12-28T14:30Z", "2026-12-29T14:30Z"),
+])
+def test_next_open(now, following):
+    assert next_open(datetime.fromisoformat(now)) == datetime.fromisoformat(following)
+
+
+@pytest.mark.parametrize("now, last_close, following", [
+    ("2026-11-27T17:58Z", "2026-11-25", "2026-11-27T18:00Z"),  # Early close
+    ("2026-11-27T18:03Z", "2026-11-27", "2026-11-27T18:05Z"),  # Cboe still open
+    ("2026-11-27T18:21Z", "2026-11-25", "2026-11-27T18:25Z"),  # Catch up
+    ("2026-11-27T20:21Z", "2026-11-25", "2026-11-27T21:00Z"),  # Back off
+    ("2026-11-27T20:21Z", "2026-11-27", "2026-11-27T23:05Z"),  # Evening publication
+    ("2026-11-28T01:00Z", "2026-11-27", "2026-11-28T04:05Z"),  # Overnight retry
+    ("2026-11-28T04:45Z", "2026-11-27", "2026-11-28T05:00Z"),  # Eastern midnight
+    ("2026-11-28T05:01Z", "2026-11-27", "2026-11-28T05:05Z"),  # End of retry window
+    ("2026-11-28T17:00Z", "2026-11-27", "2026-11-29T05:00Z"),  # Saturday
+    ("2026-11-30T14:22Z", "2026-11-27", "2026-11-30T14:30Z"),  # Premarket
+])
+def test_summary_schedule(now, last_close, following):
+    clock = datetime.fromisoformat(now).astimezone(EASTERN)
+    series = _indicator(SPX, [(datetime.fromisoformat(last_close).date(), 100)])
+    brief = market_summary(MarketSnapshot(as_of=clock, indicators=[series], sectors=[], warnings=[]))
+    assert _summary_refresh(brief, clock, hosted=True) == datetime.fromisoformat(following)
 
 
 @pytest.mark.parametrize("now, previous, following", [
@@ -335,6 +367,7 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
         chart["timestamp"] = list(range(last - 1200, last + 1, 300))
     feed = intraday.YahooFeed()
     first = feed.read(close)
+    assert first.refresh_at == close + timedelta(minutes=5)
     assert first.bars["spy"][-1].date == close - intraday.INTERVAL
     assert first.bars["vix"][-1].date == close - timedelta(minutes=20)
     assert len(calls) == 5 and not first.warning
@@ -343,6 +376,7 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
         charts[symbol]["meta"]["regularMarketTime"] = final + 900
         charts[symbol]["timestamp"] = list(range(final - 300, final + 901, 300))
     second = feed.read(close + timedelta(minutes=15))
+    assert second.refresh_at == datetime(2026, 12, 17, 14, 30, tzinfo=UTC)
     assert second.sectors == first.sectors
     assert second.bars["spy"][-1].date == close - intraday.INTERVAL
     assert second.bars["vix"][-1].date == close + timedelta(minutes=10)
@@ -459,6 +493,8 @@ def test_stream_keeps_local_key_private_and_does_not_buffer_with_gzip(api, upstr
         assert "content-encoding" not in reply.headers and "private-test-key" not in reply.text
         frames = [json.loads(line.removeprefix("data: ")) for line in reply.text.splitlines() if line]
         assert len(frames) == 4 and frames[-1]["done"] and frames[-1]["warning"] is None
+        assert frames[-1]["refresh_at"] == "2026-12-16T14:45:00Z"
+        assert all("refresh_at" not in frame for frame in frames[:-1])
         assert all(f["source"] == "Tiingo" and f["session"] == "2026-12-16" for f in frames)
         assert len(next(f["sectors"] for f in frames if "sectors" in f)) == 11
         assert client.get(URL + "?stream=1", headers={"sec-fetch-site": "cross-site"}).status_code == 404
@@ -469,7 +505,7 @@ def test_stream_keeps_local_key_private_and_does_not_buffer_with_gzip(api, upstr
 def shared(monkeypatch):
     runtime = Mock()
     runtime.get.return_value = None
-    monkeypatch.setattr("backend.hosted.quotes._runtime", lambda: runtime)
+    monkeypatch.setattr("backend.hosted.quotes._runtime", lambda *_: runtime)
     return runtime
 
 
@@ -481,7 +517,8 @@ def test_runtime_cache_shared_between_workers_only_for_a_single_interval(api, ya
     assert len(calls) == 5
     key, body, options = shared.set.call_args.args
     assert options["ttl"] == 300 and json.loads(body) == data.model_dump(mode="json")
-    shared.get.return_value = body
+    # A borrowed quote batch cannot defer this worker's next update.
+    shared.get.return_value = json.dumps({**json.loads(body), "refresh_at": "2100-01-01T00:00:00Z"})
     assert first.read(NOW) is data and shared.get.call_count == 1
     other = create_hosted_app(api[0]).state.intraday
     assert other.read(NOW + timedelta(seconds=45)) == data
@@ -541,12 +578,14 @@ def test_early_close_retries_only_missing_sector_quotes_then_reuses_them_all_wee
     bad["regularMarketTime"] += offset
     feed = intraday.YahooFeed(QuoteCache())
     first = feed.read(close + timedelta(hours=2))
+    assert first.refresh_at == close + timedelta(hours=3)
     assert not first.sectors and first.warning and not shared.set.called
     assert all(bars[-1].value != 999 for bars in first.bars.values())
     assert first.bars["spy"][-1].date == close - intraday.INTERVAL
     assert feed.read(close + timedelta(hours=2, minutes=30)) is first and len(calls) == 5
     bad["regularMarketTime"] = bell
     final = feed.read(close + timedelta(hours=3))
+    assert final.refresh_at == datetime(2026, 11, 30, 14, 30, tzinfo=UTC)
     assert len(calls) == 6 and len(final.sectors) == 11 and not final.warning
     assert final.sector_as_of == close and shared.set.call_count == 1
     assert feed.read(close + timedelta(days=2)) is final and len(calls) == 6

@@ -68,19 +68,23 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         }.get(view, "/")
         return RedirectResponse(target, status_code=303)
 
-    def require_cron_secret(request: Request) -> JSONResponse | None:
-        secret = os.environ.get("CRON_SECRET")
-        if not secret:
-            return JSONResponse({"detail": "Scheduled refresh is not configured."}, status_code=503)
+    def require_bearer(request: Request, *, health: bool = False) -> JSONResponse | None:
+        secrets = [os.environ.get("CRON_SECRET")]
+        if health:
+            secrets.append(os.environ.get("VANE_HEALTH_TOKEN"))
+        if not any(secrets):
+            return JSONResponse({"detail": "Authorization is not configured."}, status_code=503)
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(value.encode(), secret.encode()):
-            return JSONResponse({"detail": "Cron authorization required."}, status_code=401)
+        if scheme.lower() != "bearer" or not any(
+            hmac.compare_digest(value.encode(), secret.encode()) for secret in secrets if secret
+        ):
+            return JSONResponse({"detail": "Authorization required."}, status_code=401)
         return None
 
     @app.get("/api/health/data", include_in_schema=False)
     def data_health(request: Request):
         # Detailed checks read private storage. Keep ordinary liveness probes free.
-        if denied := require_cron_secret(request):
+        if denied := require_bearer(request, health=True):
             return denied
         from backend.hosted.health import data_health as inspect_data
         return inspect_data()
@@ -88,7 +92,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     @app.get("/api/cron/settle", include_in_schema=False)
     @app.get("/api/cron/refresh", include_in_schema=False)
     def cron_refresh(request: Request) -> JSONResponse:
-        if denied := require_cron_secret(request):
+        if denied := require_bearer(request):
             return denied
         if request.url.path.endswith("/settle"):
             result = snapshots.refresh_snapshots(settle=True)

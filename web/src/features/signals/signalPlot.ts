@@ -1,4 +1,4 @@
-import { timeAxis, priceAxis } from "../../charts/axes";
+import { firstAtOrAfter, timeAxis, priceAxis } from "../../charts/axes";
 import type { Observation } from "../../lib/market";
 import { hasSessionGap } from "../../charts/equitySessions";
 
@@ -9,23 +9,28 @@ export function pricePlot(prices:Observation[]) {
   const low = Math.min(...values), high = Math.max(...values);
   const range = Math.log(high / low);
   const y = (v:number) => range ? 94 - 88 * Math.log(v / low) / range : 50;
-  const byDate = new Map<string, {x:number; y:number; index:number; date:string; value:number}>();
+  const x = (index:number) => end === start ? 50 : 100 * (times[index] - start) / (end - start);
+  // Only matching sessions and their exits need marker coordinates.
+  function pointAt(date:string) {
+    const index = firstAtOrAfter(times, Date.parse(date));
+    if (prices[index]?.date !== date) return;
+    const {value} = prices[index];
+    return {x:x(index), y:y(value), index, date, value};
+  }
   const parts:string[] = [], areas:string[] = [];
   let path = "", left = 0;
   // One coordinate system for the line and the clickable closes. Never fill across a gap.
-  prices.forEach(({date,value}, index) => {
-    const x = end === start ? 50 : 100 * (times[index] - start) / (end - start);
-    const top = y(value);
-    byDate.set(date, {x, y:top, index, date, value});
-    if (!path) left = x;
-    path += (path ? "L" : "M") + x.toFixed(4) + "," + top.toFixed(3);
+  prices.forEach(({value}, index) => {
+    const position = x(index);
+    if (!path) left = position;
+    path += (path ? "L" : "M") + position.toFixed(4) + "," + y(value).toFixed(3);
     if (index === prices.length - 1 || hasSessionGap(times[index], times[index + 1])) {
       parts.push(path);
       areas.push(path + "V100H" + left + "Z");
       path = "";
     }
   });
-  return {byDate, path:parts.join(""), area:areas.join(""), dates:timeAxis(start,end),
+  return {pointAt, path:parts.join(""), area:areas.join(""), dates:timeAxis(start,end),
     ticks:priceAxis(low,high).map(value => ({value, top:y(value)}))};
 }
 

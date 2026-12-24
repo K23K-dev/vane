@@ -8,7 +8,8 @@ it("uses the same date and logarithmic price scale for markers, line and axes", 
     {date:"2024-03-05", value:200},
   ];
   const plot = pricePlot(prices);
-  const monday = plot.byDate.get("2024-03-04")!;
+  const monday = plot.pointAt("2024-03-04")!;
+  expect(plot.pointAt("2024-03-03")).toBeUndefined();
   expect(monday).toMatchObject({x:75, y:50, index:1, value:100});
   expect(plot.path).toContain("L75.0000,50.000");
   expect(plot.ticks).toContainEqual({value:100, top:monday.y});
@@ -24,7 +25,7 @@ it("breaks the line and fill across gaps and places years on calendar boundaries
   expect(plot.path.match(/M/g)).toHaveLength(3);
   expect(plot.area.match(/Z/g)).toHaveLength(3);
   const tick = plot.dates.find(d => d.label === "2000");
-  expect(tick?.left).toBeCloseTo(plot.byDate.get("2000-01-01")!.x);
+  expect(tick?.left).toBeCloseTo(plot.pointAt("2000-01-01")!.x);
 });
 
 it.each(["1928-01-03", "1986-01-02", "1993-01-29", "2020-04-01"])(
@@ -55,7 +56,7 @@ it("limits the holding line to the actual closes and marks the starting price", 
 it("keeps a single observation centered without invalid coordinates", () => {
   const prices = [{date:"2024-02-29", value:100}];
   const plot = pricePlot(prices);
-  expect(plot.byDate.get(prices[0].date)).toMatchObject({x:50, y:50});
+  expect(plot.pointAt(prices[0].date)).toMatchObject({x:50, y:50});
   expect(plot.area).not.toMatch(/NaN|Infinity/);
   expect(holdingPlot(prices, 0, 0)).toEqual({baseline:22, path:"M0.00,22.00"});
 });

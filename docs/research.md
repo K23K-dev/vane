@@ -12,12 +12,6 @@ Compare up to three portfolios of ten holdings each. Weights must be positive an
 
 [Local backtests](http://127.0.0.1:8765/?view=backtest) request Yahoo Finance adjusted closes for selected U.S. tickers. Missing sessions can shorten the shared history. The simulation excludes unfinished sessions and never substitutes unadjusted closes.
 
-## Import prices
-
-On the public site choose **Import price history**. Name each file after its ticker, such as `NVDA.csv`. Include `Date` in YYYY-MM-DD format and `Adj Close` or `Adjusted Close`. Each file must contain 2 to 35,000 daily prices. A batch can include up to 30 files totaling 20 MB.
-
-Select the imported ticker under **Allocations**, then choose **Run backtest**. Imported prices replace matching archive tickers until the tab reloads. The files stay in the browser.
-
 ## Entry and rebalancing
 
 | Entry strategy | Purchases from the initial investment after setting aside cash |

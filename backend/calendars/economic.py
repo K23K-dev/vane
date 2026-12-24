@@ -11,6 +11,7 @@ from time import sleep
 from zoneinfo import ZoneInfo
 
 import httpx
+from dateutil.relativedelta import relativedelta
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
@@ -344,9 +345,8 @@ def _ny_fed_month(html: str, month: date, url: str) -> list[CalendarEvent]:
 
 def _ny_fed_schedule(client: httpx.Client, now: datetime) -> list[CalendarEvent]:
     month = now.astimezone(EASTERN).date().replace(day=1)
-    next_month = (month.replace(day=28) + timedelta(days=4)).replace(day=1)
     events = []
-    for target in (month, next_month):
+    for target in (month, month + relativedelta(months=1)):
         url = f"{NY_FED_CALENDARS}i-{month_abbr[target.month].lower()}{target:%y}.html"
         try:
             html = _read(client, url)

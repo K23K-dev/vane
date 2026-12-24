@@ -2,7 +2,7 @@ import { memo, useEffect, useMemo, useState } from "react";
 import { ChartSpline, Layers3, RotateCcw, SlidersHorizontal, Target } from "lucide-react";
 import BalancePlot, { type BalanceLine } from "../../charts/BalancePlot";
 import Dropdown from "../../components/Dropdown";
-import { compactDollars, formatDate, money, shortMonth, signedPct, todayEastern } from "../../lib/format";
+import { compactDollars, formatDate, isoDay, money, shortMonth, signedPct, todayEastern } from "../../lib/format";
 import { useTabCache } from "../../lib/tabCache";
 import { issues, MAX_YEARS, project, type Plan, type Point } from "./project";
 import "./Projection.css";
@@ -25,7 +25,7 @@ function amount(n: number) {
 function datesFrom(today: string, years: number) {
   const [year, month] = today.split("-").map(Number);
   return Array.from({length: years * 12 + 1}, (_, i) =>
-    i === 0 ? today : new Date(Date.UTC(year, month + i, 0)).toISOString().slice(0, 10));
+    i === 0 ? today : isoDay(Date.UTC(year, month + i, 0)));
 }
 
 const Goal = memo(function Goal({points, dates, goal, real}: {points: Point[]; dates: string[]; goal: number; real: boolean}) {

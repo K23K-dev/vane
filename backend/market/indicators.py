@@ -12,6 +12,7 @@ from threading import Lock
 from typing import Literal, NamedTuple, TypeGuard
 
 import httpx
+from dateutil.relativedelta import relativedelta
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
 from backend.cache import DiskCache
@@ -465,9 +466,6 @@ def _sector(info: SeriesInfo, history: History) -> SectorReturn:
     if not history:
         return result
     latest_date, close = history[-1]
-    last_month = latest_date.replace(day=1) - timedelta(days=1)
-    month_base = last_month.replace(day=min(latest_date.day, last_month.day))
-    year_base = latest_date.replace(month=1, day=1) - timedelta(days=1)
 
     def period_return(start: date) -> float | None:
         # Reject an old baseline when the series has a large gap.
@@ -479,8 +477,8 @@ def _sector(info: SeriesInfo, history: History) -> SectorReturn:
 
     result.as_of = latest_date
     result.day_pct = _day_pct(history)
-    result.month_pct = period_return(month_base)
-    result.ytd_pct = period_return(year_base)
+    result.month_pct = period_return(latest_date - relativedelta(months=1))
+    result.ytd_pct = period_return(latest_date.replace(month=1, day=1) - DAY)
     return result
 
 

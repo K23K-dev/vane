@@ -16,7 +16,7 @@ Open [localhost:8765](http://127.0.0.1:8765). FastAPI serves both the API and th
 
 ## Backtest data
 
-- [Public backtests](https://vane.k23k.dev/?view=backtest) support 16 TSP funds and your own CSVs. The stock and ETF archive covers 45 tickers through November 2017. CSVs stay in your browser tab.
+- [Public backtests](https://vane.k23k.dev/?view=backtest) support 16 TSP funds and a historical archive of 45 stocks and ETFs through November 2017.
 - Local backtests use Yahoo Finance adjusted prices for supported U.S. tickers. These feeds are for personal use.
 
 ## Tests
@@ -28,6 +28,6 @@ npm --prefix web test
 
 ## Guides
 
-- [Backtests, CSVs and portfolio projections](docs/research.md)
+- [Backtests and portfolio projections](docs/research.md)
 - [Market indicators, signals and data sources](docs/markets.md)
 - [Development, GitHub Actions and deployment](docs/operations.md)

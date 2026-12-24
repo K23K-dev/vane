@@ -7,8 +7,11 @@ const eligible = new Set([
   "spy", "spx", "vix", "cape", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
 ]);
 const store = "histories";
-export type HistoryEntry = { snapshot: string; series: Indicator };
+export type HistoryEntry = { snapshot: string; series: Indicator; years?: number };
 type Stored = HistoryEntry & { savedAt: number };
+
+// A short window must never stand in for full history in Signals or CTA.
+export const historyKey = (id: string, years?: number) => years ? id + "?years=" + years : id;
 
 export function recentSnapshot(stamp: string) {
   return recentlyLoaded(Date.parse(stamp), 86_400_000);
@@ -19,7 +22,7 @@ function canStore(id: string, snapshot: string) {
 }
 
 // A denied, full or blocked browser database must never hold up the network.
-function access(id: string, write?: Stored): Promise<Stored | undefined> {
+function access(id: string, write?: Stored, timeout = 2000): Promise<Stored | undefined> {
   return new Promise(resolve => {
     let done = false;
     function finish(value?: Stored) {
@@ -27,7 +30,7 @@ function access(id: string, write?: Stored): Promise<Stored | undefined> {
       window.clearTimeout(timer);
       resolve(value);
     }
-    const timer = window.setTimeout(finish, write ? 2000 : 120);
+    const timer = window.setTimeout(finish, timeout);
     try {
       const open = indexedDB.open("vane-charts", 1);
       open.onerror = open.onblocked = () => finish();
@@ -55,22 +58,28 @@ export function validSeries(series: Indicator | undefined, id: string): series i
 
 // An older SPX snapshot can gain candles without a new closing price or timestamp.
 // A close-only response is still useful for Signals, but retry it on the next visit.
-export function reusableHistory(series: Indicator) {
+function reusableHistory(series: Indicator) {
   return series.id !== "spx" || series.history.slice(-252).every(hasPrices);
 }
 
-export async function readHistory(id: string, snapshot: string) {
+export async function readHistory(id: string, snapshot: string, years?: number) {
   if (!canStore(id, snapshot)) return;
-  const saved = await access(id);
-  if (!saved || saved.snapshot !== snapshot || !validSeries(saved.series, id) || !reusableHistory(saved.series)) return;
-  // Only VXO is a fixed archive. Daily histories must also match the current summary.
-  if (recentlyLoaded(saved.savedAt, (id === "vxo" ? 30 : 1) * 86_400_000)) return saved.series;
+  // Share one lookup deadline across the window and full-history fallback.
+  const deadline = performance.now() + 120;
+  for (const key of years ? [historyKey(id, years), id] : [id]) {
+    const remaining = deadline - performance.now();
+    if (remaining <= 0) return;
+    const saved = await access(key, undefined, remaining);
+    if (!saved || saved.snapshot !== snapshot || !validSeries(saved.series, id) || !reusableHistory(saved.series)) continue;
+    // Only VXO is a fixed archive. Daily histories must also match the current summary.
+    if (recentlyLoaded(saved.savedAt, (id === "vxo" ? 30 : 1) * 86_400_000)) return saved.series;
+  }
 }
 
 export async function rememberHistory(entry: HistoryEntry) {
   const id = entry.series.id;
-  if (canStore(id, entry.snapshot)) {
-    await access(id, {...entry, savedAt: Date.now()});
+  if (canStore(id, entry.snapshot) && reusableHistory(entry.series)) {
+    await access(historyKey(id, entry.years), {...entry, savedAt: Date.now()});
     // Reclaim the old synchronous cache without reading it on startup.
     if (id === "spy") saveLocal("vane.market-spy.v1", null);
   }

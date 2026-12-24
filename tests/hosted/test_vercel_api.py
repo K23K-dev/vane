@@ -72,6 +72,22 @@ def test_only_configured_cron_bearer_can_trigger_refresh(hosted, monkeypatch):
     assert hosted.get("/api/health").status_code == 200 and len(runs) == 1
 
 
+def test_health_reader_cannot_run_either_cron(hosted, monkeypatch):
+    from backend.hosted import health
+
+    monkeypatch.setenv("VANE_HEALTH_TOKEN", "read-only")
+    monkeypatch.setattr(health, "data_health", lambda: {"status": "ok"})
+    monkeypatch.setattr(snapshots, "refresh_snapshots", lambda **_: pytest.fail("Cron ran"))
+    reader = {"Authorization": "Bearer read-only"}
+    assert hosted.get("/api/health/data", headers=reader).json() == {"status": "ok"}
+    assert hosted.get("/api/health/data").status_code == 401
+    for job in ("refresh", "settle"):
+        assert hosted.get("/api/cron/" + job, headers=reader).status_code == 401
+    monkeypatch.delenv("CRON_SECRET")
+    assert hosted.get("/api/health/data", headers=reader).status_code == 200
+    assert hosted.get("/api/cron/refresh", headers=reader).status_code == 503
+
+
 def test_overnight_job_uses_same_cron_secret(hosted, monkeypatch):
     calls = []
     def refresh(*, settle):

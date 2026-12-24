@@ -3,6 +3,13 @@ import { monthIndex } from "../../lib/format";
 import type { Observation } from "../../lib/market";
 import { yearsBefore } from "../../lib/returns";
 
+export const fractalYears = 30;
+
+export function fractalStart(history: Observation[]) {
+  const cutoff = yearsBefore(history.at(-1)!.date, fractalYears);
+  return history.findIndex(point => point.date >= cutoff);
+}
+
 export type RateDirection = "rising" | "steady" | "falling";
 type Match = { end: number; gap: number; rates?: RateDirection };
 
@@ -57,8 +64,7 @@ export function findFractals(history: Observation[], sessions: number,
   if (start <= sessions) return {matches, candles, currentRates};
 
   // The starting close and every session in the pattern must fit the last 30 years.
-  const cutoff = yearsBefore(history[latest].date, 30);
-  const first = history.findIndex(point => point.date >= cutoff);
+  const first = fractalStart(history);
   let fullBars = 0;
   for (let end = first + 1; end < start; end++) {
     fullBars = hasPrices(history[end]) ? fullBars + 1 : 0;

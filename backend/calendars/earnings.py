@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from backend import USER_AGENT
 from backend.cache import DiskCache
 from backend.health import observe
-from backend.market.sessions import EASTERN
+from backend.market.sessions import EASTERN, OPEN
 from backend.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,7 @@ class EarningsCalendar(BaseModel):
     def visible(self, now: datetime, *, refreshing: bool = False) -> EarningsCalendar:
         local = now.astimezone(EASTERN)
         today = local.date()
-        opened = local.time() >= time(9, 30)
+        opened = local.time() >= OPEN
         events = [event for event in self.events if event.date >= today
                   and not (opened and event.date == today and event.session == "Before open")]
         return self.model_copy(update={"events": events, "refreshing": refreshing})
@@ -222,7 +222,7 @@ def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[E
         actual = _eastern_stamp(quote.get("earningsTimestamp"))
         if not estimate and actual is not None and actual.date() == day:
             event.status = "Confirmed"
-            if time(4) <= actual.time() < time(9, 30):
+            if time(4) <= actual.time() < OPEN:
                 event.session = "Before open"
             elif time(16) <= actual.time() < time(22):
                 event.session = "After close"

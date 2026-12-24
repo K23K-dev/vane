@@ -83,6 +83,9 @@ function configFrom(draft: Draft): Config {
   };
   validateConfig(config);
   if (config.end > todayEastern()) throw new Error("End date cannot be in the future.");
+  if (hosted && portfolioSymbols(config).some(s => !funds.has(s) && !archiveSymbols.has(s))) {
+    throw new Error("Choose a TSP fund or an asset from the historical archive.");
+  }
   return config;
 }
 
@@ -131,8 +134,7 @@ export function useSharpe(result: Result) {
 }
 
 // Reuse recent symbols across weight changes without downloading the universe.
-async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string, {at: number; prices: Price[]}>,
-                          imports: ReadonlyMap<string, Price[]>) {
+async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string, {at: number; prices: Price[]}>) {
   const tickers = portfolioSymbols(config);
   const histories: Record<string, Price[]> = {};
   for (const symbol of cache.keys()) {
@@ -141,18 +143,12 @@ async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string
   async function worker() {
     while (!signal.aborted && tickers.length) {
       const symbol = tickers.shift()!;
-      const imported = imports.get(symbol);
-      if (hosted && imported) {
-        histories[symbol] = imported;
-        continue;
-      }
       const saved = cache.get(symbol);
       if (saved && recentlyLoaded(saved.at)) {
         histories[symbol] = saved.prices;
         continue;
       }
       const historical = hosted && archiveSymbols.has(symbol);
-      if (hosted && !historical && !funds.has(symbol)) throw new Error("Import an adjusted price CSV for " + symbol + ".");
       const url = historical ? "/data/history/" + symbol + ".json" : "/api/backtest/" + encodeURIComponent(symbol);
       const data = await fetchJson<History>(url, signal);
       if (signal.aborted) return;
@@ -172,12 +168,6 @@ export function useBacktest() {
   const [request, setRequest] = useState<{draft: Draft} | null>(() => run ? null : {draft});
   const [error, setError] = useState("");
   const [prices] = useState(() => new Map<string, {at: number; prices: Price[]}>());
-  const [imports, setImports] = useState(cache.importedPrices);
-  function addImports(added: Map<string, Price[]>) {
-    cache.importedPrices = new Map([...cache.importedPrices, ...added]);
-    setImports(cache.importedPrices);
-    setError("");
-  }
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);
 
   useEffect(() => {
@@ -188,16 +178,14 @@ export function useBacktest() {
       try {
         const config = configFrom(next);
         const [histories, rates] = await Promise.all([
-          loadPrices(config, signal, prices, imports),
+          loadPrices(config, signal, prices),
           needsCashRates(config) ? loadRates(cache, signal) : undefined,
         ]);
         if (signal.aborted) return;
         const result = await simulation.run([config, histories, rates], signal);
         if (signal.aborted) return;
         setRun({draft: next, result});
-        if (!Object.keys(histories).some(symbol => imports.has(symbol))) {
-          saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});
-        }
+        saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});
       } catch (cause) {
         if (signal.aborted) return;
         setError(cause instanceof Error ? cause.message : "Could not run this backtest.");
@@ -208,7 +196,7 @@ export function useBacktest() {
     // A strict-mode remount can discard a run before its first request.
     queueMicrotask(() => { if (!signal.aborted) void execute(request.draft); });
     return () => controller.abort();
-  }, [request, prices, cache, imports]);
+  }, [request, prices, cache]);
 
   function change(next: Draft) {
     setError("");
@@ -221,5 +209,5 @@ export function useBacktest() {
     setRequest({draft: next});
   }
   const dirty = !!run && JSON.stringify(run.draft) !== JSON.stringify(draft);
-  return {draft, run, change, submit, dirty, error, busy: !!request, imports, addImports};
+  return {draft, run, change, submit, dirty, error, busy: !!request};
 }

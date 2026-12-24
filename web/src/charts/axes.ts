@@ -70,14 +70,24 @@ export function priceAxis(low:number, high:number) {
   return ticks;
 }
 
-// The selected session always comes from the original data, including dates that share a pixel.
-export function nearest(x: number[], target: number) {
+// Charts use sorted timestamps or already projected x coordinates. Search the
+// original samples so even sessions that share a pixel remain selectable.
+type AxisPoint = number | {date: string};
+const valueOf = (point: AxisPoint) => typeof point === "number" ? point : Date.parse(point.date);
+
+export function firstAtOrAfter(points: AxisPoint[], target: number) {
   let lo = 0;
-  let hi = x.length - 1;
+  let hi = points.length;
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    if (x[mid] < target) lo = mid + 1;
+    if (valueOf(points[mid]) < target) lo = mid + 1;
     else hi = mid;
   }
-  return lo > 0 && target - x[lo - 1] < x[lo] - target ? lo - 1 : lo;
+  return lo;
+}
+
+export function nearest(points: AxisPoint[], target: number) {
+  const next = Math.min(firstAtOrAfter(points, target), points.length - 1);
+  if (next <= 0) return 0;
+  return target - valueOf(points[next - 1]) < valueOf(points[next]) - target ? next - 1 : next;
 }
