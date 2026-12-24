@@ -291,7 +291,7 @@ class OptionMonitor(Generic[SnapshotT]):
 
     def _cached(self, key: str, age_seconds: int, expiry: date | None = None) -> SnapshotT | None:
         raw = self.cache.get_bytes(self.quote_namespace, key, max_age_seconds=age_seconds)
-        if raw is None:
+        if not raw:
             return None
         try:
             snapshot = self.model.model_validate_json(raw)
@@ -303,6 +303,15 @@ class OptionMonitor(Generic[SnapshotT]):
             return self._validate_snapshot(snapshot, expiry)
         except ValueError:
             return None
+
+    def _retire_expiry(self, feed: str, expiry: date, now: datetime) -> None:
+        # Clear only matching entries. An explicit contract may also be the
+        # saved default, and both the preview and outage fallback can reuse it.
+        for requested in (expiry, None):
+            for key in (self._session_key(now, feed, requested), f"quoted:{feed}:{requested or 'default'}"):
+                cached = self._cached(key, 7 * 86400, expiry)
+                if cached and cached.expiry == expiry and cached.fetched_at <= now:
+                    self.cache.put_bytes(self.quote_namespace, key, b"")
 
     def _previous_quote(self, feed: str, expiry: date | None, now: datetime) -> SnapshotT | None:
         cached = self._cached(f"quoted:{feed}:{expiry or 'default'}", 7 * 86400, expiry)
@@ -337,6 +346,7 @@ class OptionMonitor(Generic[SnapshotT]):
 
     def _load(self, key: str, feed: str, token: str, expiry: date | None, now: datetime) -> SnapshotT:
         issue = None
+        unlisted = None
         if token:
             try:
                 load = opcalc.load_opcalc_calls if self.side == "call" else opcalc.load_opcalc_puts
@@ -349,6 +359,8 @@ class OptionMonitor(Generic[SnapshotT]):
             else:
                 if result.has_quotes():
                     return self._save(key, feed, expiry, result)
+                if expiry and result.expirations and expiry not in result.expirations:
+                    unlisted = result
                 issue = "The quote feed returned no two-sided market for this expiration."
 
         try:
@@ -359,8 +371,18 @@ class OptionMonitor(Generic[SnapshotT]):
             result = _failure(self.model, self.ticker, now, f"The Yahoo Finance {self.ticker} chain is unavailable. "
                               "Check the ticker or try again later.")
         if not result.has_quotes():
-            cached = self._previous_quote(feed, expiry, now)
-            if cached is not None:
+            # A confirmed removal takes precedence over a saved quote, even if
+            # the other provider is offline. A default can also change dates.
+            if unlisted and not result.expirations:
+                result = unlisted
+            if expiry and result.expirations and expiry not in result.expirations:
+                self._retire_expiry(feed, expiry, now)
+                result.quote_issue = result.warnings[0] if result.warnings else "This expiration is unavailable."
+                return result
+            cached = self._previous_quote(feed, result.expiry or expiry, now)
+            if cached is not None and (not result.expirations or cached.expiry in result.expirations):
+                if result.expirations:
+                    cached.expirations = result.expirations
                 cached.quote_fallback = True
                 cached.quote_cached = True
                 cached.quote_issue = issue or "The provider returned no new two-sided market. Showing the saved quotes."

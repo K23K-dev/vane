@@ -72,20 +72,57 @@ describe("Option chain tab cache", () => {
     expect(screen.getByText("$500.00", {selector: ".pm-metrics dd"})).toBeVisible();
   });
 
-  it("does not let a late disk response overwrite the current chain", async () => {
+  it("drops an older preview when the new default expiration has no quotes", async () => {
+    vi.useFakeTimers();
+    let finish!: (data: ReturnType<typeof response>) => void;
+    const live = new Promise<ReturnType<typeof response>>(resolve => { finish = resolve; });
+    vi.stubGlobal("fetch", (url: string) => url.endsWith("/saved")
+      ? response({ ...payload, quote_cached: true }) : live);
+    render(options);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(screen.getByRole("table")).toBeVisible();
+    await act(async () => { finish(response({
+      ...payload, expiry: "2030-12-20", expirations: ["2030-11-15", "2030-12-20"], puts: [],
+    })); });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Expiration" })).toHaveTextContent("Dec 20");
+  });
+
+  it("cancels a pending saved quote once the live chain arrives", async () => {
     vi.useFakeTimers();
     let live!: (data: ReturnType<typeof response>) => void;
     let disk!: (data: ReturnType<typeof response>) => void;
-    vi.stubGlobal("fetch", (url: string) => new Promise<ReturnType<typeof response>>(resolve => {
-      if (url.endsWith("/saved")) disk = resolve;
-      else live = resolve;
+    let savedSignal!: AbortSignal;
+    vi.stubGlobal("fetch", (url: string, {signal}: {signal: AbortSignal}) => new Promise<ReturnType<typeof response>>(resolve => {
+      if (url.endsWith("/saved")) {
+        disk = resolve;
+        savedSignal = signal;
+      } else live = resolve;
     }));
     render(options);
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(savedSignal.aborted).toBe(false);
     await act(async () => { live(response(payload)); });
+    expect(savedSignal.aborted).toBe(true);
     await act(async () => { disk(response({ ...payload, quote_cached: true, puts: [{...quote, bid: 5}] })); });
     expect(screen.queryByText(/^Saved bid/)).toBeNull();
     expect(screen.getByText("$490.00")).toBeVisible();
+  });
+
+  it("cancels both pending requests when switching tickers", async () => {
+    vi.useFakeTimers();
+    const requests: AbortSignal[] = [];
+    vi.stubGlobal("fetch", (url: string, {signal}: {signal: AbortSignal}) => {
+      if (url === "/api/puts/SPY") return response(chainFor("SPY"));
+      requests.push(signal);
+      return new Promise(() => {});
+    });
+    render(options);
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(requests).toHaveLength(2);
+    await act(async () => { switchTo("SPY"); });
+    expect(requests.every(signal => signal.aborted)).toBe(true);
+    expect(screen.getByRole("table", {name: /SPY puts/})).toBeVisible();
   });
 
   it("restores a matching chain synchronously, honors Refresh and isolates new App sessions", async () => {
@@ -279,6 +316,9 @@ describe("Covered calls", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Select $510 call" }));
     fireEvent.change(screen.getByLabelText("Cost basis / share"), { target: { value: "490" } });
     fireEvent.click(screen.getByRole("button", { name: "Pin contract" }));
+    expect(localStorage.getItem("disclosed.put-ticker.v1")).toBe("QQQ");
+    expect(JSON.parse(localStorage.getItem("disclosed.qqq.pinned-call.v1")!)).toMatchObject({strike: 510});
+    expect(JSON.parse(localStorage.getItem("disclosed.qqq.pinned-put.v1")!)).toMatchObject({strike: 475});
     switchTo("AAPL");
     expect(await screen.findByLabelText("Cost basis / share")).toHaveValue("500.00");
     expect(screen.queryByText(/Pinned QQQ/)).toBeNull();

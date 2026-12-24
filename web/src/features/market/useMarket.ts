@@ -4,9 +4,7 @@ import { validDate } from "../../lib/format";
 import { recentSnapshot } from "../../lib/historyStore";
 import type { MarketSnapshot } from "../../lib/market";
 import { pollVisible, recentlyLoaded } from "../../lib/refresh";
-import { readLocalJson, saveLocal } from "../../lib/storage";
-
-const overviewKey = "disclosed.market-summary.v1";
+import { readLocalJson, saveLocal, storageKeys } from "../../lib/storage";
 
 function isMarketSnapshot(value: unknown): value is MarketSnapshot {
   const data = value as Partial<MarketSnapshot> | null;
@@ -21,7 +19,7 @@ function isMarketSnapshot(value: unknown): value is MarketSnapshot {
 }
 
 function savedMarket() {
-  const data = readLocalJson(overviewKey);
+  const data = readLocalJson(storageKeys.marketSummary);
   return isMarketSnapshot(data) && recentSnapshot(data.as_of) && data.partial_history ? data : null;
 }
 
@@ -53,7 +51,7 @@ export function useMarket(active: boolean) {
         last.current = { received: Date.now(), revision, refreshAt: Date.parse(next.refresh_at ?? "") || 0 };
         // Session and monthly release deadlines can advance without a new snapshot.
         setLive(next);
-        if (!empty) saveLocal(overviewKey, next.partial_history ? next : null);
+        if (!empty) saveLocal(storageKeys.marketSummary, next.partial_history ? next : null);
       } catch (reason) {
         if (!signal.aborted) setError(reason instanceof Error ? reason.message : "Market data unavailable.");
       } finally {

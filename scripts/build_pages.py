@@ -78,7 +78,7 @@ def build_backtest(client: httpx.Client, now: datetime, output: Path, tsp: Path 
     expected = _expected_close(now)
     tsp_fallback = treasury_fallback = False
     text = backtest._BUNDLE.read_text(encoding="utf-8")
-    funds = backtest.checked_funds(text, today)
+    coverage = backtest.check_fund_update(backtest.checked_funds(text, today))
     for published in (True, False):
         try:
             if published:
@@ -90,15 +90,13 @@ def build_backtest(client: httpx.Client, now: datetime, output: Path, tsp: Path 
             if candidate == text:
                 continue
             current = backtest.checked_funds(candidate, today)
-            for symbol, prices in funds.items():
-                if not {p["date"] for p in prices} <= {p["date"] for p in current[symbol]}:
-                    raise ValueError("TSP history lost observations")
-            text, funds = candidate, current
+            coverage = backtest.check_fund_update(current, coverage)
+            text = candidate
         except (OSError, httpx.HTTPError, ValueError, csv.Error) as exc:
             tsp_fallback = not published
             log.warning("TSP %s unavailable (%s).", "backup" if published else "update", type(exc).__name__)
     atomic_write(output / backtest.TSP_FILE, text.encode())
-    last = date.fromisoformat(funds["TSP-C"][-1]["date"])
+    last = date.fromisoformat(coverage.through)
 
     # DGS3MO is in the daily FRED archive. Treasury often posts first. Keep a
     # compact supplement overlapping the end of the bundled series (Dec 2026).

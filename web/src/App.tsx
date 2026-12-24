@@ -5,7 +5,7 @@ import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
 import type { OptionSide } from "./features/options/options";
 import { normalizeTicker } from "./lib/ticker";
-import { readLocal, saveLocal } from "./lib/storage";
+import { readLocal, saveLocal, storageKeys } from "./lib/storage";
 import { TabCacheProvider } from "./lib/tabCache";
 
 const loaders = {
@@ -56,7 +56,6 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
 }
 
 const bitcoinUrl = "/?asset=btc";
-const compactKey = "disclosed.compact-nav";
 const mobileQuery = "(max-width: 980px)";
 
 function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cryptoOpen?: boolean; replace?: string } {
@@ -112,12 +111,13 @@ export default function App() {
 function Dashboard() {
   const [page, setPage] = useState(readLocation);
   const { view, side = "put", symbol, cryptoOpen = false } = page;
-  const [compact, setCompact] = useState(() => readLocal(compactKey) === "true");
+  const [compact, setCompact] = useState(() => readLocal(storageKeys.compactNav) === "true");
   const [mobile, setMobile] = useState(() => window.matchMedia?.(mobileQuery).matches ?? false);
   const drawer = useRef<HTMLDialogElement>(null);
   const market = useMarket((view === "market" && !cryptoOpen) || view === "cycles" || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
-    if (market.saved || !market.data) return null;
+    // A failed summary keeps its old expected_session, even after the next close.
+    if (market.saved || market.loading || market.error || !market.data) return null;
     const reading = market.data.indicators.find(indicator => indicator.id === id);
     if (!reading?.as_of || (market.data.expected_session && reading.as_of < market.data.expected_session)) return null;
     return reading.value;
@@ -201,7 +201,7 @@ function Dashboard() {
           <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
             title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
               setCompact(!compact);
-              saveLocal(compactKey, String(!compact));
+              saveLocal(storageKeys.compactNav, String(!compact));
             }}>
             {compact ? <PanelLeftOpen aria-hidden="true"/> : <PanelLeftClose aria-hidden="true"/>}
             <span>{compact ? "Expand" : "Collapse"}</span>

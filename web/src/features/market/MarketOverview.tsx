@@ -44,12 +44,14 @@ function SectorPerformance({ sectors = [], loading, feed, expected }: {
 }) {
   const [period, setPeriod] = useState<typeof periods[number][0]>("day_pct");
   const day = feed?.session;
+  const useQuote = (s: Sector) => s.as_of !== day || (feed?.sector_at_close && feed.previous_session &&
+    (s.day_pct == null || s.previous_session !== feed.previous_session));
   const intraday = period === "day_pct" && day && feed.sector_as_of && sectors.length === 11 &&
-    sectors.some(s => !s.as_of || s.as_of < day) &&
+    sectors.some(useQuote) &&
     sectors.every(s => (!s.as_of || s.as_of <= day) && Number.isFinite(feed.sectors[s.ticker])) ? feed : undefined;
   const lagging = expected && !intraday && sectors.some(s => s.as_of && s.as_of < expected);
   const ranked = sectors.map(s => ({ ticker: s.ticker, name: s.name,
-    change: intraday && s.as_of !== day ? intraday.sectors[s.ticker] : s[period] }))
+    change: intraday && useQuote(s) ? intraday.sectors[s.ticker] : s[period] }))
     .sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
   const scale = Math.max(0.01, ...ranked.map(s => Math.abs(s.change ?? 0)));
   const up = ranked.filter(s => (s.change ?? 0) > 0).length;

@@ -83,7 +83,7 @@ async def _quote_events(read):
 
     def publish(batch: Intraday, symbol: str):
         if symbol == "sectors":
-            fields = common | {"sectors", "sector_as_of"}
+            fields = common | {"sectors", "sector_as_of", "sector_at_close"}
         else:
             fields = dict.fromkeys(common, True)
             fields.update(bars={symbol}, previous_closes={symbol})

@@ -13,12 +13,8 @@ from fastapi.responses import JSONResponse
 from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.fred_daily import FRED_CSV, daily_history
-from backend.market.indicators import (
-    History,
-    PriceHistory,
-    read_history_csv,
-    yahoo_closes,
-)
+from backend.market.history_csv import History, read_history_csv
+from backend.market.indicators import PriceHistory, yahoo_closes
 from backend.market.sessions import EASTERN, latest_close_check
 from backend.settings import is_serverless
 
@@ -71,7 +67,7 @@ def backtest_history(ticker: str, cache: DiskCache, now: datetime) -> dict:
     symbol = ticker.strip().upper().replace(".", "-")
     if not _SYMBOL.fullmatch(symbol):
         raise HTTPException(400, "Enter a valid stock or ETF ticker, such as BRK.B or VOO.")
-    window = latest_close_check(now).isoformat()
+    window = latest_close_check(now).date().isoformat()
     saved = cache.get_json(_NAMESPACE, symbol, max_age_seconds=86400)
     if isinstance(saved, dict) and saved.get("window") == window and isinstance(saved.get("prices"), list):
         return {"symbol": symbol, "prices": saved["prices"]}
@@ -83,7 +79,7 @@ def backtest_history(ticker: str, cache: DiskCache, now: datetime) -> dict:
         raise HTTPException(502, f"Could not load adjusted prices for {symbol} from Yahoo Finance. Try again.") from exc
 
     # Do not lock in an old series if Yahoo is still catching up after the bell.
-    if now.weekday() >= 5 or now.hour < 16 or prices[-1]["date"] == now.date().isoformat():
+    if prices[-1]["date"] == window:
         cache.put_json(_NAMESPACE, symbol, {"window": window, "prices": prices})
     return {"symbol": symbol, "prices": prices}
 

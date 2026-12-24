@@ -9,7 +9,7 @@ import httpx
 from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.fred_daily import FRED_CSV
-from backend.market.indicators import History, read_history_csv
+from backend.market.history_csv import History, read_history_csv
 from backend.settings import PAGES_URL, is_serverless
 
 VXO_FILE = "fred-vxo.csv"

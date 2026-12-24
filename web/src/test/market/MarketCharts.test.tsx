@@ -6,7 +6,7 @@ import { readHistory, rememberHistory } from "../../lib/historyStore";
 import { TabCacheProvider } from "../../lib/tabCache";
 import MarketHistory, { historicalRanks } from "../../charts/MarketHistory";
 import MarketOverview from "../../features/market/MarketOverview";
-import { intradaySeries } from "../../features/market/useIntraday";
+import { intradaySeries, withSession } from "../../features/market/useIntraday";
 import { useMarket } from "../../features/market/useMarket";
 
 function expectCursorDate(date: string) {
@@ -30,6 +30,57 @@ it("never labels a multi-day move as today's return if the daily snapshot missed
   const session = intradaySeries(feed, stale);
   expect(session?.candle?.value).toBe(108);
   expect(session?.previous).toBeUndefined();
+  const legacy = {...feed, previous_session: null};
+  expect(intradaySeries(legacy, stale)?.previous).toBeUndefined();
+  expect(intradaySeries({...legacy, previous_closes: {spy: 102}}, stale)?.previous).toBe(102);
+  const friday = series([{date: "2026-12-11", value: 96}]);
+  expect(intradaySeries({...legacy, session: "2026-12-14",
+    bars: {spy: [{...bar, date: "2026-12-14T14:30:00Z"}]}}, friday)?.previous).toBe(96);
+});
+
+it("uses the same previous close for settled ETF rows and 1D charts when daily history skips a session", async () => {
+  const day = "2026-12-23";
+  const spy = {...series([{date: "2026-12-21", value: 731.48}, {date: day, value: 734.44}]),
+    change: 2.96, change_pct: 0.40};
+  const qqq = {...series([{date: "2026-12-21", value: 677.99}, {date: day, value: 677.26}], "qqq"),
+    unit: "usd" as const, change: -0.73, change_pct: -0.11};
+  const data = {...marketData(spy, qqq), as_of: "2026-12-24T04:04:42Z", expected_session: day,
+    partial_history: ["spy", "qqq"], intraday_enabled: true};
+  const date = "2026-12-23T20:55:00Z";
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    configured: true, source: "Yahoo Finance", session: day, previous_session: "2026-12-22",
+    previous_closes: {spy: 728.70, qqq: 669.19},
+    bars: {
+      spy: [{date, open: 734.32, high: 734.82, low: 734.08, value: 734.44}],
+      qqq: [{date, open: 677, high: 678, low: 676, value: 677.26}],
+    },
+  })));
+  const {container} = render(<MarketOverview {...marketProps} data={data}/>);
+  await screen.findByText("16:00 ET", {exact: false, selector: ".market-reading-date"});
+  for (const [name, expected] of [["S&P 500", "+0.79%"], ["Nasdaq-100", "+1.21%"]]) {
+    const row = screen.getByRole("button", {name: "View " + name + " history"});
+    fireEvent.click(row);
+    expect(container.querySelector(".market-reading")).toHaveTextContent(expected);
+    expect(row).toHaveTextContent(expected);
+    expect(row).toHaveAttribute("data-trend", "up");
+  }
+});
+
+it("keeps the official price and uses only the prior session for a settled change", () => {
+  const day = "2026-12-23";
+  const daily = series([{date: "2026-12-22", value: 100}, {date: day, value: 105}]);
+  const feed = {configured: true, session: day, previous_session: "2026-12-22", previous_closes: {spy: 98},
+    sectors: {}, sector_as_of: null, warning: null,
+    bars: {spy: [{date: "2026-12-23T20:55:00Z", open: 104, low: 103, high: 105, value: 104}]}};
+  const settled = withSession(daily, intradaySeries(feed, daily)!);
+  expect(settled.value).toBe(105);
+  expect(settled.history).toBe(daily.history);
+  expect(settled.change).toBe(5);
+  expect(settled.change_pct).toBeCloseTo(5);
+  expect(daily.change).toBe(1);
+  const gap = series([{date: "2026-12-21", value: 100}, {date: day, value: 105}]);
+  const missing = intradaySeries({...feed, previous_closes: {}}, gap)!;
+  expect(withSession(gap, missing)).toMatchObject({value: 105, change: null, change_pct: null});
 });
 
 it("uses the actual timestamp of a separately published index closing print", () => {
@@ -727,6 +778,7 @@ it("shares independent EMA settings across SPY and QQQ prices and omits them on 
   render(<MarketOverview {...marketProps} data={marketData(series(history), qqq)}/>);
   const ema = (days: number) => screen.getByRole("button", {name: days + "-day exponential moving average"});
   fireEvent.click(ema(50));
+  expect(JSON.parse(localStorage.getItem("vane.equity-overlays.v1")!)).toEqual({50: false, 200: true});
   fireEvent.click(screen.getByRole("button", {name: "View Nasdaq-100 history"}));
   expect(ema(50)).toHaveAttribute("aria-pressed", "false");
   expect(ema(200)).toHaveAttribute("aria-pressed", "true");
@@ -897,6 +949,48 @@ it.each(["vix", "vxn"])("updates %s percentiles using history outside the visibl
   fireEvent(chart, new MouseEvent("pointermove", {clientX: 20, bubbles: true}));
   expectCursorDate("Dec 11, 2025");
   expect(ranks.getAllByText("0%")).toHaveLength(3);
+});
+
+it.each([
+  ["2026-12-23", "2026-12-22", "21:00:00Z", undefined],
+  ["2026-11-27", "2026-11-25", "18:00:00Z", true],
+] as const)("fills only unverified 1D sector returns from a complete closing feed on %s", async (
+  session, previous_session, time, sector_at_close,
+) => {
+  const data = {...marketData(), intraday_enabled: true, expected_session: session,
+    sectors: sectorTickers.map(ticker => ({
+      ticker, name: ticker, as_of: session, month_pct: -3.5, ytd_pct: 4,
+      day_pct: ticker === "XLK" ? -1.05582 : ticker === "XLF" ? null : 1,
+      previous_session: ticker === "XLK" ? undefined : ticker === "XLF" ? null : previous_session,
+    }))};
+  const sectors = Object.fromEntries(sectorTickers.map(id => [id, id === "XLK" ? 1.25652 : 0.48869]));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    configured: true, session, previous_session, bars: {}, sectors, sector_at_close,
+    sector_as_of: session + "T" + time,
+  })));
+  render(<MarketOverview {...marketProps} data={data}/>);
+  const panel = within(screen.getByRole("region", {name: "Sector performance"}));
+  await panel.findByText("+1.26%");
+  expect(panel.getByRole("link", {name: "View XLK on TradingView"})).toHaveAttribute("data-direction", "up");
+  expect(panel.getByRole("link", {name: "View XLF on TradingView"})).toHaveTextContent("+0.49%");
+  expect(panel.getByRole("link", {name: "View XLE on TradingView"})).toHaveTextContent("+1.00%");
+  expect(panel.getByText("11 up")).toBeVisible();
+  fireEvent.click(panel.getByRole("button", {name: "1M"}));
+  expect(panel.getAllByText("-3.50%")).toHaveLength(11);
+});
+
+it("leaves a missing settled sector baseline blank while the closing auction is pending", async () => {
+  const session = "2026-12-23";
+  const data = {...marketData(), intraday_enabled: true, expected_session: session,
+    sectors: sectorTickers.map(ticker => ({ticker, name: ticker, as_of: session,
+      day_pct: null, month_pct: 5, ytd_pct: 10}))};
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    configured: true, session, previous_session: "2026-12-22", bars: {}, sector_at_close: false,
+    sectors: Object.fromEntries(sectorTickers.map(id => [id, 1])), sector_as_of: session + "T20:57:00Z",
+  })));
+  await act(async () => { render(<MarketOverview {...marketProps} data={data}/>); });
+  expect(screen.getByRole("link", {name: "View XLK on TradingView"})).toHaveTextContent("—");
+  expect(screen.getByText("Returns unavailable")).toBeVisible();
 });
 
 it("ranks sector heatmap links by the selected return and distinguishes flat from missing", () => {

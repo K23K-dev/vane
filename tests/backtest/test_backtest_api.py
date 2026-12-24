@@ -61,6 +61,22 @@ def test_cache_expires_after_early_close_and_ignores_weekend_or_future_bars(monk
     assert last("2024-07-06T18:00") == "2024-07-05"
 
 
+def test_delayed_early_close_is_retried_until_the_final_bar_arrives(monkeypatch, tmp_path):
+    delayed = chart(regularMarketTime=int(moment("2024-07-03T12:59").timestamp()))
+    final = chart(regularMarketTime=int(moment("2024-07-03T13:00").timestamp()))
+    download = Mock(side_effect=[delayed, final])
+    monkeypatch.setattr(feed, "_download", download)
+    cache = DiskCache(tmp_path)
+
+    def last(stamp):
+        return feed.backtest_history("BRK-B", cache, moment(stamp))["prices"][-1]["date"]
+
+    assert last("2024-07-03T13:15") == "2024-07-02"
+    assert last("2024-07-03T14:30") == "2024-07-03"
+    assert last("2024-07-03T17:30") == "2024-07-03"
+    assert download.call_count == 2
+
+
 @pytest.mark.parametrize("change", [
     {"instrumentType": "CRYPTOCURRENCY"}, {"currency": "EUR"}, {"exchangeName": "LSE"},
 ])

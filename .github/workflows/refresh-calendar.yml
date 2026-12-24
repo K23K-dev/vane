@@ -21,6 +21,7 @@ on:
       - backend/market/macro.py
       - backend/market/sessions.py
       - backend/market/fred_daily.py
+      - backend/market/history_csv.py
       - backend/market/vxo.py
       - backend/calendars/economic.py
 

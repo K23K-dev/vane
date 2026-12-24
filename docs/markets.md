@@ -23,7 +23,9 @@ If a Signals refresh fails, Vane keeps the previous chart and results together w
 
 With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY, QQQ, VIX and VXN open on **1D** once bars are available. Times show the end of each completed five-minute interval during regular U.S. stock trading hours. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
 
-[Yahoo Finance delays Cboe indices by 15 minutes](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html). VIX and VXN can appear further behind while the next candle completes or the dashboard waits to refresh. If Cboe's daily history is missing the previous session, the point change uses the previous close supplied with that index's intraday bars. Dip signals still compare SPX and VIX closes from the same date.
+The indicator table and **1D** chart use the same previous trading session's close, even after the official daily close arrives. If daily history skips that session, Vane uses the previous close supplied with the intraday bars. For a settled sector with a missing baseline, the grid can use the closing return from a complete batch of all 11 sector quotes. A dash means Vane could not verify the return.
+
+[Yahoo Finance delays Cboe indices by 15 minutes](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html). VIX and VXN can appear further behind while the next candle completes or the dashboard waits to refresh. Dip signals still compare SPX and VIX closes from the same date.
 
 Longer ETF charts, EMAs and drawdowns include the latest provisional session until the daily close arrives. The **1D** change beside the current price compares it with the previous close, even on a monthly candle. Prior candles show their own open-to-close move. Signals, Cycles, backtests and saved daily histories stay on completed sessions.
 
@@ -144,6 +146,6 @@ Select **Crypto** in [Market overview](http://127.0.0.1:8765/?asset=btc) to char
 [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) supplies recent BTC/USD prices. [Yahoo Finance](https://finance.yahoo.com/quote/BTC-USD/history/) fills older daily prices back to September 17, 2014. Exchange prices can differ. The 24-hour comparison uses the nearest five-minute boundary one day earlier. Trading days begin at midnight UTC, and the current candle is provisional.
 
 - Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day.
-- Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable.
+- Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable. **Refresh** retries the history when drawdown is selected. If the live quote is missing, the price chart labels the last completed close with its UTC date.
 - The cycle overlay starts each year on the anniversary of a [recorded halving](https://bitcoin.org/en/halving) until the next halving.
 - [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while Crypto is selected and the page is visible.

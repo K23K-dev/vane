@@ -1,3 +1,21 @@
+import type { OptionSide } from "../features/options/options";
+
+// Older preferences still use "disclosed". Keep these names stable across releases.
+export const storageKeys = {
+  compactNav: "disclosed.compact-nav",
+  chartType: "disclosed.market-chart.v1",
+  marketSummary: "disclosed.market-summary.v1",
+  optionTicker: "disclosed.put-ticker.v1",
+  optionPin: (ticker: string, side: OptionSide) => "disclosed." + ticker.toLowerCase() + ".pinned-" + side + ".v1",
+  bitcoinOverlays: "vane.bitcoin-overlays.v1",
+  equityOverlays: "vane.equity-overlays.v1",
+  localBacktest: "vane.backtest.v1",
+  publicBacktest: "vane.backtest.public.v1",
+  legacySpy: "vane.market-spy.v1",
+} as const;
+
+export const chartDatabase = {name: "vane-charts", version: 1, store: "histories"} as const;
+
 // Browser storage can be blocked or full. Each feature validates its own saved data.
 export function readLocal(key: string) {
   try { return localStorage.getItem(key); }

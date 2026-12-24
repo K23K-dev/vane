@@ -355,6 +355,17 @@ def test_volatility_uses_each_index_clock_and_never_invalidates_etfs(yahoo):
     assert not tomorrow.bars["vix"] and not tomorrow.previous_closes
 
 
+def test_sector_close_marker_uses_the_exchange_calendar():
+    early = datetime(2026, 11, 27, 18, tzinfo=UTC)
+    batch = intraday.Intraday(session=early.date(), sector_as_of=early)
+    assert batch.model_dump()["sector_at_close"] is True
+    batch.sector_as_of = early - timedelta(minutes=1)
+    assert not batch.sector_at_close
+    batch.session = NOW.date()
+    batch.sector_as_of = NOW.replace(hour=18, minute=0)
+    assert not batch.sector_at_close
+
+
 def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
     calls, charts, sectors = yahoo
     close = NOW.replace(hour=21, minute=0)
@@ -372,6 +383,7 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
     assert first.bars["vix"][-1].date == close - timedelta(minutes=20)
     assert len(calls) == 5 and not first.warning
     assert first.sector_as_of == close and len(first.sectors) == 11
+    assert first.sector_at_close
     for symbol in ("^VIX", "^VXN"):
         charts[symbol]["meta"]["regularMarketTime"] = final + 900
         charts[symbol]["timestamp"] = list(range(final - 300, final + 901, 300))
@@ -393,6 +405,7 @@ def test_close_waits_for_a_complete_auction_without_extending_live_quote_lifetim
     feed = intraday.YahooFeed(QuoteCache())
     live = feed.read(stamp)
     assert live.sector_as_of == stamp and len(live.sectors) == 11
+    assert not live.sector_at_close
     sectors.pop()
     assert feed.read(close).sector_as_of == stamp
     assert feed.read(close + timedelta(minutes=5)).sectors == live.sectors

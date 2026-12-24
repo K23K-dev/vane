@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from "react";
 import { Repeat2 } from "lucide-react";
 import { exponentialMovingAverage, halvingCycle, halvings, simpleMovingAverage } from "./overlaySeries";
 import { formatDate, money } from "../lib/format";
-import { readLocalJson, saveLocal } from "../lib/storage";
+import { readLocalJson, saveLocal, storageKeys } from "../lib/storage";
 import type { Observation } from "../lib/market";
 import type { CandleChart } from "./candles";
 import { candleX } from "./MarketCandles";
@@ -20,8 +20,8 @@ function preferences(key: string): Settings {
 
 export function useOverlaySettings(id: string) {
   const bitcoin = id === "btc";
-  const key = bitcoin ? "vane.bitcoin-overlays.v1" :
-    id === "spy" || id === "qqq" ? "vane.equity-overlays.v1" : null;
+  const key = bitcoin ? storageKeys.bitcoinOverlays :
+    id === "spy" || id === "qqq" ? storageKeys.equityOverlays : null;
   const [settings, setSettings] = useState(() => key ? preferences(key) : defaults);
   const toggle = (option: keyof Settings) => {
     if (!key) return;

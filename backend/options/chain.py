@@ -197,4 +197,11 @@ def sorted_strikes(rows: Iterable[RowT]) -> list[RowT]:
     if len(ordered) <= MAX_ROWS:
         return ordered
     last = len(ordered) - 1
-    return [ordered[round(i * last / (MAX_ROWS - 1))] for i in range(MAX_ROWS)]
+    sampled = [ordered[round(i * last / (MAX_ROWS - 1))] for i in range(MAX_ROWS)]
+    # Sampling must not turn a quoted chain into an unquoted one.
+    if not any(map(two_sided, sampled)):
+        quote = next((row for row in ordered if two_sided(row)), None)
+        if quote is not None:
+            nearest = min(range(1, MAX_ROWS - 1), key=lambda i: abs(sampled[i].strike - quote.strike))
+            sampled[nearest] = quote
+    return sampled

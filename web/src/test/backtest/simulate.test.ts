@@ -182,6 +182,8 @@ it("counts calendar days from the deepest trough to the first prior high, even w
   expect(run([100,90,120,60,120,130,100]).recoveryDays).toBe(3);
   expect(run([100,90,120,60,119,125,90]).recoveryDays).toBe(4);
   expect(run([100,50,50,100,50,100,50]).recoveryDays).toBe(2);
+  // The second 13% dip ties the first despite floating-point drift.
+  expect(run([100,87,100,87,87]).recoveryDays).toBe(1);
   expect(run([100,90,120,60,119,110,100]).recoveryDays).toBeNull();
   expect(run([100,110,120,130,140,150,160]).recoveryDays).toBe(0);
 });

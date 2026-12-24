@@ -71,6 +71,7 @@ describe("Vane", () => {
     const user = userEvent.setup();
     const page = render(<App/>);
     await user.click(screen.getByRole("button", {name: "Collapse navigation"}));
+    expect(localStorage.getItem("disclosed.compact-nav")).toBe("true");
     page.unmount();
     render(<App/>);
     const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
@@ -468,6 +469,29 @@ describe("Vane", () => {
     vxn.as_of = data.as_of = data.expected_session;
     vxn.value = 26.25;
     vi.setSystemTime(new Date("2026-12-16T21:25:00Z"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(await screen.findByText("26.25")).toBeVisible();
+  });
+
+  it("hides the last Options volatility reading when the post-close summary fails", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
+    vi.setSystemTime(new Date("2026-12-16T20:59:00Z"));
+    window.history.replaceState({}, "", "/?view=options&symbol=QQQ");
+    const summary = (day: string, value: number) => response({
+      as_of: day, expected_session: day, sectors: [], warnings: [],
+      indicators: [{id: "vxn", as_of: day, value, history: []}],
+    });
+    const load = vi.fn()
+      .mockImplementationOnce(() => summary("2026-12-15", 23.5))
+      .mockImplementationOnce(() => response({}, 404))
+      .mockImplementationOnce(() => summary("2026-12-16", 26.25));
+    vi.stubGlobal("fetch", (url: string) => url === "/api/market/summary" ? load() : response({}, 404));
+    render(<App/>);
+    expect(await screen.findByText("23.50")).toBeVisible();
+    vi.setSystemTime(new Date("2026-12-16T21:15:00Z"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(screen.queryByText("23.50")).toBeNull();
+    vi.setSystemTime(new Date("2026-12-16T21:20:00Z"));
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(await screen.findByText("26.25")).toBeVisible();
   });

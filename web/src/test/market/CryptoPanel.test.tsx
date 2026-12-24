@@ -104,6 +104,85 @@ it("uses the same Bitcoin all-time high for the preview, chart and intraday upda
   expect(request.mock.calls.filter(([url]) => url.endsWith("/history"))).toHaveLength(1);
 });
 
+it.each([
+  ["yesterday's fallback", {...btc, as_of: utc(398), value: null, history: history.slice(0, -1)}],
+  ["an incomplete last day", {...btc, history: history.slice(0, -1)}],
+  ["a different source", {...btc, source: "Yahoo Finance"}],
+] as const)("does not cache %s as the current Bitcoin history", async (_, mismatch) => {
+  const load = vi.fn().mockResolvedValueOnce(await reply(mismatch)).mockResolvedValue(await reply(btc));
+  const tail = [...history.slice(-28, -1), {...history.at(-1)!, value: 105}];
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.endsWith("/history")) return load();
+    if (url.endsWith("/btc")) return reply({series: {...btc, value: 105, history: tail}});
+    return reply({series: fear});
+  });
+  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
+  expect(await screen.findByText("History unavailable. Refresh to retry.")).toBeVisible();
+  expect(screen.getByRole("button", {name: /Bitcoin · BTC/})).toHaveTextContent("$105.00");
+  view.rerender(cryptoPanel(1));
+  const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
+  expect(chart).toHaveTextContent("$105.00");
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+it("dates the last completed Bitcoin close when spot is unavailable, keeping historical candles interactive", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date(utc(399) + "T03:00:00Z"));
+  const note = "Bitcoin quote unavailable. Only completed daily prices are shown.";
+  const completed = history.slice(0, -1).map(point => ({...point, open: 80}));
+  const fallback = {...btc, as_of: utc(398), history: completed, value: null, change: null, change_pct: null, note};
+  let live = false;
+  vi.stubGlobal("fetch", (url: string) => {
+    const series = live ? btc : fallback;
+    if (url.endsWith("/history")) return reply(series);
+    if (url.endsWith("/btc")) return reply({series: {...series, history: series.history.slice(-28)}});
+    return reply({series: fear});
+  });
+  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
+  const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.getByRole("button", {name: /Bitcoin · BTC/})).toHaveTextContent("—");
+  const reading = chart.querySelector(".market-reading")!;
+  expect(reading).toHaveTextContent("$90.00");
+  expect(reading).not.toHaveTextContent("%");
+  expect(reading.querySelector("time")).toHaveAttribute("datetime", utc(398));
+  expect(reading).toHaveTextContent(/Close.*UTC/);
+  const plot = within(chart).getByRole("img");
+  fireEvent.keyDown(plot, {key: "ArrowLeft"});
+  expect(chart.querySelector(".market-cursor time")).toHaveAttribute("datetime", utc(397));
+  expect(reading).toHaveTextContent("+12.50%");
+  fireEvent.blur(plot);
+  live = true;
+  view.rerender(cryptoPanel(1));
+  expect(await within(chart).findByText(/-10.00% 24h/)).toBeVisible();
+  expect(screen.queryByText(note)).toBeNull();
+  expect(reading.querySelector("time")).toBeNull();
+});
+
+it("retries a gapped Bitcoin archive for drawdown without losing the usable price chart", async () => {
+  const gapped = {...btc, history: history.filter((_, i) => i !== 10)};
+  let repaired = false;
+  const load = vi.fn(() => reply(repaired ? btc : gapped));
+  vi.stubGlobal("fetch", (url: string) => {
+    if (url.endsWith("/history")) return load();
+    if (url.endsWith("/btc")) return reply({series: {...btc, history: history.slice(-28)}, high_all: 150});
+    return reply({series: fear});
+  });
+  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
+  expect(await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"})).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: /BTC drawdown/}));
+  expect(await screen.findByText("History unavailable. Refresh to retry.")).toBeVisible();
+  expect(load).toHaveBeenCalledTimes(2);
+  repaired = true;
+  view.rerender(cryptoPanel(1));
+  expect(await screen.findByRole("region", {name: "BTC drawdown history"})).toHaveTextContent("-40.00%");
+  expect(load).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole("button", {name: /Bitcoin · BTC/}));
+  fireEvent.click(screen.getByRole("button", {name: /BTC drawdown/}));
+  expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$150.00");
+  expect(load).toHaveBeenCalledTimes(3);
+});
+
 it("retains Bitcoin after an unsuccessful refresh, then clears the warning on recovery", async () => {
   let offline = false;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
@@ -182,6 +261,7 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   expect(localStorage.getItem("disclosed.market-chart.v1")).toBe("area");
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
   fireEvent.click(short());
+  expect(JSON.parse(localStorage.getItem("vane.bitcoin-overlays.v1")!)).toMatchObject({50: false, 200: true});
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(1);
   fireEvent.click(cycle());
   expect(button("1M")).toHaveAttribute("aria-pressed", "true");

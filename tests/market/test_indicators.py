@@ -19,6 +19,7 @@ from backend.market.indicators import (
     SECTORS,
     SPX,
     Candle,
+    MarketIndicator,
     MarketService,
     _equity,
     _fear_greed,
@@ -26,10 +27,9 @@ from backend.market.indicators import (
     _sector,
     _sector_breadth,
     _volatility_closes,
-    read_history_csv,
     yahoo_closes,
 )
-from backend.market.sessions import EASTERN, latest_close_check
+from backend.market.sessions import EASTERN, latest_close_check, previous_trading_day
 
 
 def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rating():
@@ -260,20 +260,108 @@ def test_cboe_refreshes_candles_at_close_without_a_second_feed(tmp_path):
         assert len(requests) == 2
 
 
-def test_series_dates_missing_values_and_cape_history():
-    csv = (
-        "Date,PE10\n1871-01-01,\n2026-10-01,NaN\n2026-11-01,38.37\n"
-        "2026-12-01,38.33\n2027-01-01,40\n"
-    )
-    assert read_history_csv(csv, "Date", "PE10", date(2026, 12, 9)) == [
-        (date(2026, 11, 1), 38.37),
-        (date(2026, 12, 1), 38.33),
-    ]
-    csv = "observation_date,T10Y2Y\n2026-12-01,-0.4\n2026-12-02,.\n2026-12-03,0\n"
-    assert read_history_csv(csv, "observation_date", "T10Y2Y", date(2026, 12, 3)) == [
-        (date(2026, 12, 1), -0.4),
-        (date(2026, 12, 3), 0),
-    ]
+@pytest.mark.parametrize("info", [_equity("SPY", "SPY"), _equity("QQQ", "QQQ"), SPX], ids=lambda info: info.id)
+def test_equity_change_requires_the_previous_session_even_in_saved_snapshots(info):
+    rows = [(date(2026, 12, 21), 731.48), (date(2026, 12, 23), 734.44)]
+    current = _indicator(info, rows)
+    assert current.value == 734.44 and current.change is current.change_pct is None
+    old = current.model_dump()
+    old.update(change=2.96, change_pct=0.40466)
+    restored = MarketIndicator.model_validate(old)
+    assert restored.history == current.history and restored.change is restored.change_pct is None
+
+    # Thursday was Thanksgiving, so Wednesday was the previous session.
+    holiday = _indicator(info, [(date(2026, 11, 25), 100), (date(2026, 11, 27), 101)])
+    assert holiday.change == holiday.change_pct == 1
+
+
+@pytest.mark.parametrize("symbol,repair", [
+    ("SPY", "match"), ("^GSPC", "match"), ("XLK", "match"),
+    ("QQQ", "different_close"), ("SPY", "wrong_day"), ("SPY", "offline"),
+    ("SPY", "malformed"), ("SPY", "holiday"), ("SPY", "stale"),
+])
+def test_yahoo_only_inserts_a_verified_missing_previous_session(tmp_path, symbol, repair):
+    now = datetime(2026, 12, 23, 18, tzinfo=EASTERN)
+    if repair == "holiday":
+        now = datetime(2026, 11, 27, 18, tzinfo=EASTERN)
+    last = now if repair != "stale" else now - timedelta(days=7)
+    first, prior = last - timedelta(days=2), last - timedelta(days=1)
+    requests = []
+
+    def response(request):
+        requests.append(request.url)
+        start = int(request.url.params["period1"])
+        assert request.url.params["interval"] == "1d"
+        dates, closes = [first, last], [731.48, 734.44]
+        if len(requests) == 2:
+            assert first.timestamp() < start < prior.timestamp()
+            if repair == "offline":
+                raise httpx.ConnectError("offline")
+            if repair == "malformed":
+                return httpx.Response(200, json={"chart": {"result": [{"meta": None}]}})
+            dates = [prior, last] if repair != "wrong_day" else [first, prior]
+            closes = [728.68, 734.44 if repair != "different_close" else 735]
+        quote = {"close": closes, "open": [730, 734], "high": [732, 736], "low": [727, 733]}
+        return httpx.Response(200, json={"chart": {"result": [{
+            "meta": {"symbol": symbol, "currency": "USD", "dataGranularity": "1d"},
+            "timestamp": [day.replace(hour=9, minute=30).timestamp() for day in dates],
+            "indicators": {"quote": [quote]},
+        }]}})
+
+    info = SPX if symbol == "^GSPC" else _equity(symbol, symbol)
+    with httpx.Client(transport=httpx.MockTransport(response)) as client:
+        rows = MarketService(DiskCache(tmp_path))._download(info, client, now)
+    assert len(requests) == (1 if repair in {"holiday", "stale"} else 2)
+    assert rows[0][:2] == (first.date(), 731.48) and rows[-1][:2] == (last.date(), 734.44)
+    if repair == "match":
+        assert len(rows) == 3 and rows[1][:2] == (prior.date(), 728.68)
+        if symbol == "XLK":
+            assert _sector(info, rows).day_pct == 0.79047
+        else:
+            assert rows[1] == Candle(prior.date(), 728.68, 730, 732, 727)
+            assert _indicator(info, rows).change_pct == 0.79047
+    else:
+        assert len(rows) == 2
+
+
+@pytest.mark.parametrize("period", [None, {"regular": None}, {"regular": []}, "missing"])
+def test_daily_quote_uses_exchange_calendar_with_incomplete_trading_period(tmp_path, period):
+    service = MarketService(DiskCache(tmp_path))
+    info = _equity("SPY", "SPY")
+    now = datetime(2026, 11, 27, 13, 20, tzinfo=EASTERN)
+    result = {
+        "meta": {"currency": "USD", "symbol": "SPY", "currentTradingPeriod": period},
+        "timestamp": [now.replace(hour=9, minute=30).timestamp()],
+        "indicators": {"quote": [{"close": [501]}]},
+    }
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"chart": {"result": [result]}}))
+    with httpx.Client(transport=transport) as client:
+        rows, warning = service._series(info, client, now)
+        assert rows == [(now.date(), 501)] and warning is None
+        result["meta"] = None
+        cached, warning = service._series(info, client, now, recheck=True)
+        assert cached == rows and "saved" in warning
+
+
+@pytest.mark.parametrize("symbol", ["SPY", "QQQ"])
+def test_equity_cache_keeps_prior_peaks_and_gaps_only_on_consistent_prices(tmp_path, monkeypatch, symbol):
+    service = MarketService(DiskCache(tmp_path))
+    now = datetime(2026, 12, 23, 18, tzinfo=EASTERN)
+    info = _equity(symbol, symbol)
+    first, peak, prior, latest = [date(2026, 12, d) for d in (18, 21, 22, 23)]
+    saved = [(first, 700), Candle(peak, 800, 780, 801, 770), (prior, 730)]
+    entries = iter([saved, [(prior, 730), (latest, 740)],
+                    [(first, 700), (peak, 800), (latest, 740)], [(prior, 365), (latest, 370)],
+                    [(latest + timedelta(days=1), 745)]])
+    monkeypatch.setattr(service, "_download", lambda *_: next(entries))
+    assert service._series(info, None, now, recheck=True) == (saved, None)
+    expected = [*saved, (latest, 740)]
+    for _ in range(2):
+        assert service._series(info, None, now, recheck=True) == (expected, None)
+    for _ in range(2):
+        kept, warning = service._series(info, None, now, recheck=True)
+        assert kept == expected and "unverified" in warning
+    assert MarketService(service.cache)._series(info, None, now) == (expected, None)
 
 
 def test_spx_keeps_pre_epoch_closes_and_real_daily_candles(tmp_path):
@@ -444,6 +532,21 @@ def test_in_progress_candle_is_excluded_until_exchange_close_on_short_session():
     ]
 
 
+def test_sector_does_not_label_a_multisession_move_as_one_day():
+    info = _equity("XLK", "Technology")
+    rows = [(date(2026, 12, 21), 168.59), (date(2026, 12, 23), 166.81)]
+    gap = _sector(info, rows)
+    assert gap.day_pct is gap.previous_session is None
+    legacy = gap.model_dump(exclude={"previous_session"})
+    legacy.update(day_pct=-1.05582, month_pct=2.4)
+    restored = type(gap).model_validate(legacy)
+    assert restored.day_pct is None and restored.month_pct == 2.4
+    rows.insert(1, (date(2026, 12, 22), 164.74))
+    verified = _sector(info, rows)
+    assert verified.previous_session == rows[1][0] and round(verified.day_pct, 2) == 1.26
+    assert type(verified).model_validate_json(verified.model_dump_json()) == verified
+
+
 def test_sector_uses_trading_close_before_month_and_year_boundaries():
     prices = [
         (date(2025, 12, 31), 80),
@@ -525,7 +628,8 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
     tmp_path, monkeypatch
 ):
     service = MarketService(DiskCache(tmp_path))
-    today = datetime.now(EASTERN).date()
+    now = datetime(2026, 12, 10, 18, tzinfo=EASTERN)
+    today = now.date()
     fetched = []
 
     def download(info, *_):
@@ -535,7 +639,7 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
         return [(today - timedelta(days=i), 10) for i in range(50, 0, -1)] + [(today, 12)]
 
     monkeypatch.setattr(service, "_download", download)
-    result = service.snapshot()
+    result = service.snapshot(now=now)
     assert len(result.indicators) == len(INDICATORS)
     readings = {indicator.id: indicator for indicator in result.indicators}
     assert readings["cape"].value is None
@@ -548,7 +652,7 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
     assert result.sectors[0].day_pct == 20.0
     assert len(result.warnings) == 1
     assert "Shiller" in result.warnings[0]
-    assert service.snapshot() is result
+    assert service.snapshot(now=now) is result
     assert len(fetched) == len(INDICATORS) - 1 + len(SECTORS) and "sector_breadth" not in fetched
 
 
@@ -591,7 +695,7 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
     store = DiskCache(tmp_path)
     service = MarketService(store)
     upstream = []
-    prior = close.date() - timedelta(days=2)
+    prior = previous_trading_day(close.date())
     marks = [
         datetime.combine(day, close.time(), tzinfo=EASTERN).timestamp()
         for day in (prior, close.date())

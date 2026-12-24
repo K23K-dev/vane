@@ -9,7 +9,7 @@ from threading import Lock
 from time import monotonic
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from backend.feed_http import market_client
 from backend.hosted.quotes import QuoteCache
@@ -44,6 +44,13 @@ class Intraday(BaseModel):
     sectors: dict[str, float] = Field(default_factory=dict)
     sector_as_of: datetime | None = None
     warning: str | None = None
+
+    @computed_field
+    @property
+    def sector_at_close(self) -> bool:
+        # A delayed closing auction can leave a recent intraday batch on screen.
+        stamp = self.sector_as_of
+        return bool(self.session and stamp and stamp.tzinfo and abs(stamp - regular_close(self.session)) <= SECOND)
 
 
 class _AccessError(Exception):

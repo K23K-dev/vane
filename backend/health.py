@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from threading import Lock
 
 from backend.market.indicators import INDICATORS, MONTHLY_INDICATORS, SECTORS, MarketSnapshot
-from backend.market.sessions import DAY, EASTERN, federal_session_on_or_before, latest_close_check
+from backend.market.sessions import DAY, EASTERN, federal_session_on_or_before, latest_close_check, previous_trading_day
 
 
 def expected_day(name: str, session: date) -> date:
@@ -17,13 +17,15 @@ def expected_day(name: str, session: date) -> date:
     return session
 
 
-def pending_closes(market: MarketSnapshot, day: date) -> set[str]:
-    """Visitor requests can repair late daily closes. Only cron retries monthly sources."""
+def pending_closes(market: MarketSnapshot, day: date, *, settle: bool = False) -> set[str]:
+    """Visitors repair late closes. Only overnight settlement retries gaps behind current quotes."""
     pending = {
         s.id for s in market.indicators if s.id not in MONTHLY_INDICATORS
-        and (s.value is None or not s.as_of or s.as_of < expected_day(s.id, day))
+        and (s.value is None or not s.as_of or s.as_of < expected_day(s.id, day)
+             or (settle and s.as_of == day and s.has_prior_gap))
     }
-    if any(not s.as_of or s.as_of < day for s in market.sectors):
+    if any(not s.as_of or s.as_of < day or (settle and s.as_of == day and s.day_pct is None)
+           for s in market.sectors):
         pending.add("sector_breadth")
     return pending
 
@@ -46,6 +48,7 @@ def reading(stamp: date | None, expected: date | None = None, *, fallback: bool 
 
 def market_dates(snapshot: MarketSnapshot) -> dict[str, date | None]:
     dates = {s.id: s.as_of for s in snapshot.indicators if s.value is not None}
+    dates.update({s.id + ".previous": s.history[-2].date for s in snapshot.indicators if s.has_prior_gap})
     dates.update({s.ticker: s.as_of for s in snapshot.sectors if s.day_pct is not None})
     return dates
 
@@ -56,7 +59,11 @@ def market_feeds(dates: dict[str, date | None], now: datetime) -> dict[str, dict
     feeds = {}
     for info in INDICATORS:
         due = info.expected_month(today) if info.monthly else expected_day(info.id, session)
-        feeds[info.id] = reading(dates.get(info.id), due)
+        stamp = dates.get(info.id)
+        feeds[info.id] = reading(stamp, due)
+        prior = info.id + ".previous"
+        if stamp and prior in dates:
+            feeds[prior] = reading(dates[prior], previous_trading_day(stamp))
     for ticker in SECTORS:
         feeds[ticker] = reading(dates.get(ticker), session)
     return feeds

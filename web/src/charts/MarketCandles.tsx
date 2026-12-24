@@ -2,10 +2,8 @@ import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ChartArea, ChartCandlestick } from "lucide-react";
 import { groupCandles, hasPrices, intradayIntervalMs, type Candle, type CandleChart } from "./candles";
 import { formatDate, shortDate, shortMonth, timeEastern, yearOnly } from "../lib/format";
-import { readLocal, saveLocal } from "../lib/storage";
+import { readLocal, saveLocal, storageKeys } from "../lib/storage";
 import type { Observation } from "../lib/market";
-
-const preferenceKey = "disclosed.market-chart.v1";
 
 function candleLabels(dates: (string | undefined)[], limit: number, points: Observation[]) {
   const days = (Date.parse(points.at(-1)!.date) - Date.parse(points[0].date)) / 86_400_000;
@@ -43,7 +41,7 @@ export function useCandles(points: Observation[], mode: "auto" | "candles" | "in
   const [width, setWidth] = useState(600);
   // Reserve room for each body, wick and the gap between candles.
   const limit = Math.max(32, Math.floor(width / 6));
-  const [enabled, setEnabled] = useState(() => readLocal(preferenceKey) !== "area");
+  const [enabled, setEnabled] = useState(() => readLocal(storageKeys.chartType) !== "area");
   const hasPlot = points.length > 1 || (intraday && points.length === 1);
   const hasOhlc = hasPlot && points.at(-1)?.open != null;
   useLayoutEffect(() => {
@@ -68,7 +66,7 @@ export function useCandles(points: Observation[], mode: "auto" | "candles" | "in
   }, [hasOhlc, points, limit, intraday, width]);
   function selectMode(candles: boolean) {
     setEnabled(candles);
-    saveLocal(preferenceKey, candles ? "candles" : "area");
+    saveLocal(storageKeys.chartType, candles ? "candles" : "area");
   }
   return { plot, width, chart: mode !== "auto" || enabled ? chart : null, canSwitch: mode === "auto" && !!chart, selectMode };
 }

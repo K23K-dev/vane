@@ -4,6 +4,7 @@ import FullHistory, { LoadingHistory } from "../../charts/FullHistory";
 import { Sparkline } from "../../charts/MarketHistory";
 import { isoDay, money } from "../../lib/format";
 import { changeLabel } from "../../lib/market";
+import { cryptoSnapshot } from "../../lib/useHistory";
 import { SentimentCard } from "./MarketHighlights";
 import type { useCrypto } from "./useCrypto";
 import "./CryptoPanel.css";
@@ -12,12 +13,13 @@ type Focus = "btc" | "btc_drawdown" | "crypto_fear_greed";
 type Props = { bitcoin: ReturnType<typeof useCrypto>; sentiment: ReturnType<typeof useCrypto>; revision?: number };
 
 export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
-  const [focus, setFocus] = useState<Focus>("btc");
+  const [selection, setFocus] = useState<Focus>("btc");
   const btc = bitcoin.preview?.series;
   const price = btc?.value;
   const change = btc?.change_pct;
   const peak = bitcoin.preview?.high_all;
   const drawdown = price != null && peak ? drawdownPct(price, peak) : null;
+  const focus = selection === "btc_drawdown" && drawdown == null ? "btc" : selection;
   const fear = sentiment.preview?.series;
   const utcToday = isoDay();
   const showScore = focus === "crypto_fear_greed";
@@ -29,6 +31,9 @@ export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
   return <div className="crypto-overview">
     {stale.length > 0 && <p className="chart-notice" role="status">
       Refresh failed. Showing previous {stale.join(" and ")} data.
+    </p>}
+    {btc && price == null && <p className="chart-notice" role="status">
+      {btc.note ?? "Bitcoin quote unavailable. Only completed daily prices are shown."}
     </p>}
     <section className="market-highlights" aria-label="Crypto indicators">
       <SentimentCard source="Crypto" series={fear} loading={loadingScore} active={showScore}
@@ -53,7 +58,7 @@ export default function CryptoPanel({bitcoin, sentiment, revision}: Props) {
     </section>
     {selected?.history.length ?
       <FullHistory key={selected.id} id={selected.id} focus={focus} crypto={selected}
-        snapshot={[selected.as_of, selected.source].join("/")} revision={revision}/> :
+        snapshot={cryptoSnapshot(selected)} revision={revision}/> :
       (showScore ? loadingScore : loadingPrice) ? <LoadingHistory focus={focus}/> :
       <section className="market-panel market-history market-wait" role="status">
         <h2>{showScore ? "Crypto Fear & Greed" : "Bitcoin · BTC/USD"}</h2>

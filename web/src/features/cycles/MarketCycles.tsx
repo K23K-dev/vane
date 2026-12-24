@@ -1,29 +1,40 @@
 import { useMemo } from "react";
 import { LoadingChart } from "../../components/Loading";
 import { useHistory } from "../../lib/useHistory";
+import type { Indicator } from "../../lib/market";
 import MarketPage, { type MarketPageProps } from "../market/MarketPage";
 import { hasSessionGap } from "../../charts/equitySessions";
 import { formatDate, validDate } from "../../lib/format";
 import { fractalStart, fractalYears } from "./fractals";
 import FractalStudy from "./FractalStudy";
 
+// Validate only the study window, before saving a response or using a cached archive.
+function validWindow(series: Indicator) {
+  const last = series.history.at(-1);
+  if (!last || series.as_of !== last.date || series.value !== last.value || !validDate(last.date)) return false;
+  const first = fractalStart(series.history);
+  if (series.history.length - first < 2) return false;
+  let previous = 0;
+  for (let i = first; i < series.history.length; i++) {
+    const {date, value} = series.history[i];
+    if (!validDate(date) || !Number.isFinite(value) || value <= 0) return false;
+    const time = Date.parse(date);
+    if (i > first && (time <= previous || hasSessionGap(previous, time))) return false;
+    previous = time;
+  }
+  return true;
+}
+
 export default function MarketCycles({data, revision, ...status}: MarketPageProps) {
   const partial = data?.partial_history?.includes("spx");
   const preview = data?.indicators.find(s => s.id === "spx");
-  const {entry, failed} = useHistory(partial ? "spx" : undefined, data?.as_of, revision, preview, fractalYears);
+  const {entry, failed} = useHistory(partial ? "spx" : undefined, data?.as_of, revision, preview, fractalYears, validWindow);
   const series = partial ? entry?.snapshot === data?.as_of ? entry?.series : undefined : preview;
   const history = useMemo(() => {
-    if (!series?.history.length) return;
-    const last = series.history.at(-1)!;
-    if (series.as_of !== last.date || series.value !== last.value || !validDate(last.date)) return;
-    // Other tabs may already have cached a full century of prices.
+    if (!series || (!partial && !validWindow(series))) return;
     const first = fractalStart(series.history);
-    const prices = first ? series.history.slice(first) : series.history;
-    const valid = prices.length > 1 && prices.every(({date, value}, i, rows) =>
-      validDate(date) && Number.isFinite(value) && value > 0 &&
-      (!i || (date > rows[i - 1].date && !hasSessionGap(Date.parse(rows[i - 1].date), Date.parse(date)))));
-    return valid ? prices : undefined;
-  }, [series]);
+    return first ? series.history.slice(first) : series.history;
+  }, [series, partial]);
   const waiting = !data ? !status.error : partial && !series && !failed;
   const error = status.error || (!waiting && !history ? "SPX history is unavailable." : "");
   return <MarketPage title="Market cycles" {...status} retryOnly error={error}>

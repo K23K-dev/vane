@@ -9,21 +9,33 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from threading import Lock
-from typing import Literal, NamedTuple, TypeGuard
+from typing import Literal, NamedTuple, TypeGuard, TypeVar
 
 import httpx
 from dateutil.relativedelta import relativedelta
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
 from backend.market.finra import margin_debt
 from backend.market.fred_daily import FRED_CSV, daily_history
+from backend.market.history_csv import (
+    TREASURY_CSV,
+    TREASURY_PARAMS,
+    TREASURY_RATES,
+    Close,
+    History,
+    official_rows,
+    parse_reading,
+    read_history_csv,
+)
 from backend.market.sessions import (
     CLOSE_GRACE,
     DAY,
     EASTERN,
+    OPEN,
     latest_close_check,
+    previous_trading_day,
     regular_close,
 )
 from backend.settings import is_serverless
@@ -45,8 +57,6 @@ EFFR_NOTICE = (
     "The New York Fed is not responsible for Vane’s publication of the EFFR, "
     "does not endorse any republication and accepts no liability for your use."
 )
-TREASURY_RATES = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates"
-TREASURY_CSV = TREASURY_RATES + "/daily-treasury-rates.csv/all/all"
 SECTORS = {
     "XLC": "Communication services",
     "XLY": "Consumer discretionary",
@@ -61,8 +71,6 @@ SECTORS = {
     "XLU": "Utilities",
 }
 Unit = Literal["usd", "index", "percent", "multiple", "count"]
-Close = tuple[date, float]
-History = list[Close]
 RatedHistory = list[tuple[date, float, str]]
 
 
@@ -112,6 +120,20 @@ class MarketIndicator(BaseModel):
         last = self.history[-1]
         return last.date == self.as_of and last.value == self.value
 
+    @property
+    def has_prior_gap(self) -> bool:
+        return (self.id in {"spy", "qqq", "spx"} and len(self.history) >= 2
+                and self.as_of == self.history[-1].date
+                and self.history[-2].date != previous_trading_day(self.history[-1].date))
+
+    @model_validator(mode="after")
+    def check_previous_close(self) -> MarketIndicator:
+        # Immutable snapshots can predate the daily gap repair. A multi-session
+        # move cannot stand in for the missing one-day change.
+        if self.has_prior_gap:
+            self.change = self.change_pct = None
+        return self
+
     @field_validator("note")
     @classmethod
     def current_attribution(cls, note: str | None, info: ValidationInfo) -> str | None:
@@ -123,10 +145,18 @@ class SectorReturn(BaseModel):
     ticker: str
     name: str
     as_of: date | None
+    previous_session: date | None = None
     day_pct: float | None
     month_pct: float | None
     ytd_pct: float | None
     source_url: str
+
+    @model_validator(mode="after")
+    def check_baseline(self) -> SectorReturn:
+        # Older saved snapshots persisted only the result, even across gaps.
+        if not self.as_of or self.previous_session != previous_trading_day(self.as_of):
+            self.day_pct = None
+        return self
 
 
 class MarketSnapshot(BaseModel):
@@ -290,43 +320,6 @@ INDICATORS = (
 )
 
 
-def read_history_csv(payload: str, date_field: str, value_field: str, today: date) -> History:
-    reader = csv.DictReader(io.StringIO(payload))
-    if not {date_field, value_field}.issubset(reader.fieldnames or ()):
-        raise ValueError("Missing source columns")
-    values = {}
-    for row in reader:
-        try:
-            day = date.fromisoformat(row[date_field])
-            value = float(row[value_field])
-        except (TypeError, ValueError):
-            continue
-        if day <= today and math.isfinite(value):
-            values[day] = value
-    return sorted(values.items())
-
-
-def _official_rows(payload: str, date_field: str, columns: set[str], today: date):
-    reader = csv.DictReader(io.StringIO(payload))
-    if not (columns | {date_field}).issubset(reader.fieldnames or ()):
-        raise ValueError("Missing daily history columns")
-    for row in reader:
-        try:
-            day = datetime.strptime(row[date_field], "%m/%d/%Y").date()
-        except (TypeError, ValueError):
-            continue
-        if day <= today:
-            yield day, row
-
-
-def _reading(raw: str | None) -> float | None:
-    try:
-        value = float(raw) if raw is not None else None
-    except ValueError:
-        return None
-    return value if value is not None and math.isfinite(value) else None
-
-
 def _sentiment_rows(rows: Iterable, today: date) -> RatedHistory:
     # The mirror also contains an older reconstructed series. Only retain the
     # CNN era, including the published rating instead of inferring it from a rounded score.
@@ -376,19 +369,19 @@ def _price_row(day: date, close: float, opening, high, low) -> Close | Candle:
 
 def _volatility_closes(payload: str, today: date) -> PriceHistory:
     closes = {}
-    for day, row in _official_rows(payload, "DATE", {"CLOSE"}, today):
-        close = _reading(row["CLOSE"])
+    for day, row in official_rows(payload, "DATE", {"CLOSE"}, today):
+        close = parse_reading(row["CLOSE"])
         if close is not None and close > 0:
             closes[day] = _price_row(
-                day, close, _reading(row.get("OPEN")), _reading(row.get("HIGH")), _reading(row.get("LOW"))
+                day, close, parse_reading(row.get("OPEN")), parse_reading(row.get("HIGH")), parse_reading(row.get("LOW"))
             )
     return sorted(closes.values())
 
 
 def _effr_rates(payload: str, today: date) -> History:
     rates = {}
-    for day, row in _official_rows(payload, "Effective Date", {"Rate Type", "Rate (%)"}, today):
-        rate = _reading(row["Rate (%)"])
+    for day, row in official_rows(payload, "Effective Date", {"Rate Type", "Rate (%)"}, today):
+        rate = parse_reading(row["Rate (%)"])
         if row["Rate Type"] == "EFFR" and rate is not None:
             rates[day] = rate
     return sorted(rates.items())
@@ -396,8 +389,8 @@ def _effr_rates(payload: str, today: date) -> History:
 
 def _treasury_curves(payload: str, today: date) -> dict[str, History]:
     yields, spreads = {}, {}
-    for day, row in _official_rows(payload, "Date", {"2 Yr", "10 Yr"}, today):
-        ten, two = _reading(row["10 Yr"]), _reading(row["2 Yr"])
+    for day, row in official_rows(payload, "Date", {"2 Yr", "10 Yr"}, today):
+        ten, two = parse_reading(row["10 Yr"]), parse_reading(row["2 Yr"])
         if ten is not None:
             yields[day] = ten
             if two is not None:
@@ -408,7 +401,9 @@ def _treasury_curves(payload: str, today: date) -> dict[str, History]:
 def yahoo_closes(result: dict, now: datetime, *, adjusted: bool = False) -> PriceHistory:
     """Use the same completed sessions for market candles and adjusted backtest prices."""
     meta = result["meta"]
-    regular_end = meta.get("currentTradingPeriod", {}).get("regular", {}).get("end")
+    period = meta.get("currentTradingPeriod")
+    regular = period.get("regular") if isinstance(period, dict) else None
+    regular_end = regular.get("end") if isinstance(regular, dict) else None
     today = now.astimezone(EASTERN).date()
     close_time = regular_close(today)
     if regular_end:
@@ -441,6 +436,38 @@ def yahoo_closes(result: dict, now: datetime, *, adjusted: bool = False) -> Pric
     return sorted(values.values())
 
 
+def _equity_history(info: SeriesInfo, client: httpx.Client, now: datetime) -> PriceHistory:
+    def fetch(start: int) -> PriceHistory:
+        # Yahoo's range=max can silently change the interval to monthly.
+        response = client.get(
+            f"https://query1.finance.yahoo.com/v8/finance/chart/{info.symbol}",
+            params={"period1": start, "period2": int(now.timestamp()), "interval": "1d"},
+        )
+        result = response.raise_for_status().json()["chart"]["result"][0]
+        meta = result["meta"]
+        if (not isinstance(meta, dict) or meta.get("currency") != "USD"
+                or str(meta.get("symbol", "")).upper() != info.symbol or meta.get("dataGranularity", "1d") != "1d"):
+            raise ValueError("Unexpected instrument, currency or interval for a daily U.S. equity quote")
+        return yahoo_closes(result, now)
+
+    start = SPX_START if info == SPX else SECTOR_START if info.symbol in SECTORS else 0
+    rows = fetch(start)
+    # A long history can skip yesterday while already reporting today's close.
+    # Retry only a recent gap, and only accept a matching price scale and session.
+    if len(rows) < 2 or rows[-1][0] != latest_close_check(now).date():
+        return rows
+    prior = previous_trading_day(rows[-1][0])
+    if rows[-2][0] >= prior or rows[-1][0] - rows[-2][0] > 7 * DAY:
+        return rows
+    try:
+        recent = fetch(int(datetime.combine(prior, OPEN, EASTERN).timestamp()))
+    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, OSError):
+        return rows
+    if len(recent) >= 2 and recent[-1][:2] == rows[-1][:2] and recent[-2][0] == prior:
+        rows.insert(-1, recent[-2])
+    return rows
+
+
 def _pct(latest: float, baseline: float | None) -> float | None:
     if baseline is None or baseline == 0:
         return None
@@ -448,7 +475,7 @@ def _pct(latest: float, baseline: float | None) -> float | None:
 
 
 def _day_pct(history: History | PriceHistory) -> float | None:
-    if len(history) < 2 or history[-1][0] - history[-2][0] > timedelta(days=7):
+    if len(history) < 2 or history[-2][0] != previous_trading_day(history[-1][0]):
         return None
     return _pct(history[-1][1], history[-2][1])
 
@@ -477,6 +504,8 @@ def _sector(info: SeriesInfo, history: History) -> SectorReturn:
 
     result.as_of = latest_date
     result.day_pct = _day_pct(history)
+    if result.day_pct is not None:
+        result.previous_session = history[-2][0]
     result.month_pct = period_return(latest_date - relativedelta(months=1))
     result.ytd_pct = period_return(latest_date.replace(month=1, day=1) - DAY)
     return result
@@ -548,6 +577,63 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
 
 def _has_candle(point: Observation) -> bool:
     return point.low != point.high and valid_ohlc(point.open, point.high, point.low, point.value)
+
+
+_Price = TypeVar("_Price", Observation, Close | Candle)
+
+
+def _merge_equity_rows(
+    fresh: list[_Price], saved: list[_Price], *, index_revisions: bool = False,
+) -> list[_Price] | None:
+    """Preserve missing dates on a verified price scale in both disk and hosted snapshots."""
+    def close(row: _Price) -> Close:
+        return (row.date, row.value) if isinstance(row, Observation) else row[:2]
+
+    def candle(row: _Price) -> bool:
+        return _has_candle(row) if isinstance(row, Observation) else isinstance(row, Candle)
+
+    by_day = {close(row)[0]: row for row in fresh}
+    if not fresh or len(by_day) != len(fresh):
+        return None
+    overlap = False
+    revised = False
+    missing = []
+    for prior in saved:
+        day, price = close(prior)
+        current = by_day.get(day)
+        if current is None:
+            missing.append(day)
+            by_day[day] = prior
+        elif close(current)[1] != price:
+            revised = True
+        else:
+            overlap = True
+            if not candle(current) and candle(prior):
+                by_day[day] = prior
+    # A complete replacement can incorporate a split or a correction. A partial
+    # one must agree with the saved prices before we splice in older rows.
+    if missing and not overlap:
+        return None
+    if missing and revised:
+        # SPX can revise individual closes in a continuous suffix. Require an
+        # identical starting close and keep only dates before that anchor.
+        first = close(fresh[0])
+        if not index_revisions or max(missing) >= first[0] or not any(close(row) == first for row in saved):
+            return None
+    return [by_day[day] for day in sorted(by_day)]
+
+
+def merge_equity_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketIndicator | None:
+    if fresh.id != saved.id or not fresh.history_matches_latest or (saved.as_of and fresh.as_of < saved.as_of):
+        return None
+    history = _merge_equity_rows(fresh.history, saved.history, index_revisions=fresh.id == SPX.id)
+    if history is None:
+        return None
+    updates = {"history": history}
+    if len(history) >= 2 and history[-2].date == previous_trading_day(history[-1].date):
+        latest, previous = history[-1].value, history[-2].value
+        updates.update(change=round(latest - previous, 6), change_pct=_pct(latest, previous))
+    return fresh.model_copy(update=updates)
 
 
 def supplement_spx(series: MarketIndicator, candidates: Iterable[Observation]) -> MarketIndicator:
@@ -754,14 +840,15 @@ class MarketService:
                     f"{info.label}: source returned an older session. "
                     f"Showing the saved close for {saved[-1][0]}."
                 )
-            if info.id in OPTIONAL_INDICATORS and saved:
+            if info.symbol in CHART_SYMBOLS and saved:
+                merged = _merge_equity_rows(history, saved, index_revisions=info == SPX)
+                if merged is None:
+                    return saved, f"{info.label}: incomplete history with unverified prices. Showing saved observations."
+                history = merged
+            elif info.id in OPTIONAL_INDICATORS and saved:
                 # A partial file with a current last row must not truncate prior history.
                 by_date = {row[0]: row for row in saved}
-                for row in history:
-                    prior = by_date.get(row[0])
-                    if info == SPX and isinstance(prior, Candle) and prior[:2] == row:
-                        continue  # A close-only refresh must not erase a matching candle.
-                    by_date[row[0]] = row
+                by_date.update((row[0], row) for row in history)
                 history = sorted(by_date.values())
             rows = [(row[0].isoformat(), *row[1:]) for row in history]
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
@@ -793,8 +880,7 @@ class MarketService:
             # Both Treasury indicators come from the same published curve for each day.
             with self._treasury_lock:
                 if self._curves is None:
-                    text = csv_text(TREASURY_CSV, type="daily_treasury_yield_curve",
-                                    field_tdr_date_value="all", _format="csv")
+                    text = csv_text(TREASURY_CSV, **TREASURY_PARAMS)
                     self._curves = _treasury_curves(text, today)
                 return self._curves[info.symbol]
         if info.provider == "shiller":
@@ -803,23 +889,4 @@ class MarketService:
             if is_serverless():
                 return daily_history(client, info.symbol, today)
             return read_history_csv(csv_text(FRED_CSV, id=info.symbol), "observation_date", info.symbol, today)
-        # Yahoo's range=max can silently change the interval to monthly.
-        start = SPX_START if info == SPX else SECTOR_START if info.symbol in SECTORS else 0
-        response = client.get(
-            f"https://query1.finance.yahoo.com/v8/finance/chart/{info.symbol}",
-            params={
-                "period1": start,
-                "period2": int(now.timestamp()),
-                "interval": "1d",
-            },
-        )
-        response.raise_for_status()
-        result = response.json()["chart"]["result"][0]
-        meta = result["meta"]
-        if (
-            meta.get("currency") != "USD"
-            or meta.get("symbol", "").upper() != info.symbol
-            or meta.get("dataGranularity", "1d") != "1d"
-        ):
-            raise ValueError("Unexpected instrument, currency or interval for a daily U.S. equity quote")
-        return yahoo_closes(result, now)
+        return _equity_history(info, client, now)

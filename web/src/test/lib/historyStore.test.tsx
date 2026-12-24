@@ -77,6 +77,51 @@ it("uses an existing full SPX archive on a cold visit to Cycles", async () => {
   expect(load).not.toHaveBeenCalled();
 });
 
+it("skips an invalid stored window and uses the full archive without a network request", async () => {
+  const gapped = {...series, history: [{...series.history[0], date:"2026-03-01"}, series.history[1]]};
+  await rememberHistory({snapshot, series: gapped, years: 30});
+  await rememberHistory({snapshot, series});
+  const load = vi.fn();
+  vi.stubGlobal("fetch", load);
+  const accept = (data: Indicator) => data.history[0].date === "2026-03-31";
+  const {result} = renderHook(() => useHistory("spx", snapshot, 0, series, 30, accept));
+  await waitFor(() => expect(result.current.entry?.series).toEqual(series));
+  expect(load).not.toHaveBeenCalled();
+});
+
+it("refetches the study window when both tab and disk have an unusable full archive", async () => {
+  const gapped = {...series, history: [{...series.history[0], date:"2026-03-01"}, series.history[1]]};
+  await rememberHistory({snapshot, series: gapped});
+  const load = vi.fn().mockResolvedValueOnce(reply());
+  vi.stubGlobal("fetch", load);
+  const accept = (data: Indicator) => data.history[0].date === "2026-03-31";
+  const {result, rerender} = renderHook((windowed: boolean) =>
+    useHistory("spx", snapshot, 0, series, windowed ? 30 : undefined, windowed ? accept : undefined),
+    {initialProps: false});
+  await waitFor(() => expect(result.current.entry?.series).toEqual(gapped));
+  expect(load).not.toHaveBeenCalled();
+  rerender(true);
+  await waitFor(() => expect(result.current.entry?.series).toEqual(series));
+  expect(load).toHaveBeenCalledTimes(1);
+  expect(load.mock.calls[0][0]).toBe("/api/market/history/spx?years=30");
+});
+
+it("lets Cycles upgrade a close-only full archive from Signals without refetching the whole series", async () => {
+  const closes = {...series, history: series.history.map(({date, value}) => ({date, value}))};
+  const load = vi.fn().mockResolvedValueOnce(Response.json(closes)).mockResolvedValueOnce(reply());
+  vi.stubGlobal("fetch", load);
+  const {result, rerender} = renderHook((years: number | undefined) => useHistory("spx", snapshot, 0, series, years),
+    {initialProps: undefined as number | undefined});
+  await waitFor(() => expect(result.current.entry?.series).toEqual(closes));
+  rerender(30);
+  await waitFor(() => expect(result.current.entry?.series).toEqual(series));
+  rerender(undefined);
+  expect(result.current.entry?.series).toEqual(closes);
+  rerender(30);
+  expect(result.current.entry?.series).toEqual(series);
+  expect(load.mock.calls.map(([path]) => path)).toEqual(["/api/market/history/spx", "/api/market/history/spx?years=30"]);
+});
+
 it("refetches close-only SPX after a repair without requiring a new snapshot", async () => {
   const closes = {...series, history:series.history.map(({date,value}) => ({date,value}))};
   await rememberHistory({snapshot, series:closes});

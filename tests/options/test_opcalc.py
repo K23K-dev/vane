@@ -248,6 +248,16 @@ def test_analytics_use_same_strike_mids_and_preserve_zero_and_missing_counts():
     assert "analytics" not in provider._parse_chain(data, EXPIRY, NOW, [EXPIRY]).model_dump()
 
 
+def test_sampling_keeps_the_only_two_sided_quote():
+    # Even sampling would omit exactly the middle strike of these 121 rows.
+    records = [row(i, bid=1 if i == 610 else 0, ask=2) for i in range(550, 671)]
+    result = provider._parse_chain(chain(*records), EXPIRY, NOW, [EXPIRY])
+    strikes = [quote.strike for quote in result.puts]
+    assert len(strikes) == MAX_ROWS and strikes == sorted(set(strikes))
+    assert (strikes[0], strikes[-1]) == (550, 670)
+    assert result.has_quotes() and 610 in strikes
+
+
 def test_analytics_cover_both_ranges_without_table_sampling():
     records = [row(i) for i in range(790, 500, -1)]
     data = {**chain(*records), "calls": records}

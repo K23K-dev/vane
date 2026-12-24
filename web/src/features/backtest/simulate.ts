@@ -39,6 +39,7 @@ export type Result = {
 export const earliest = "1900-01-01";
 const frequency = { never: Infinity, monthly: 1, quarterly: 3, annually: 12 };
 const day = 86_400_000;
+const drawdownTolerance = 1e-10; // Percentage points.
 
 export const validWeight = (weight: number) => Number.isFinite(weight) && weight > 0 && weight <= 100;
 // Allow half a basis point for rounded allocations and a tiny floating-point error.
@@ -240,13 +241,13 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, 
     dailyReturns.push(daily);
     wealth *= 1 + daily;
     peak = Math.max(peak, wealth);
-    // Treat an exact recovery rounded just below the high as a return to peak.
-    const drawdown = wealth >= peak * (1 - 1e-12) ? 0 : 100 * (wealth / peak - 1);
-    if (drawdown < maxDrawdown) {
+    // Ignore rounding drift at both the first deepest trough and the recovery.
+    const drawdown = 100 * (wealth / peak - 1);
+    if (drawdown < maxDrawdown - drawdownTolerance) {
       maxDrawdown = drawdown;
       trough = i;
       recovered = -1;
-    } else if (drawdown === 0 && recovered < 0) {
+    } else if (drawdown >= -drawdownTolerance && recovered < 0) {
       recovered = i;
     }
 

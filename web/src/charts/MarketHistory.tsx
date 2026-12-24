@@ -209,6 +209,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const debt = current && margin?.readings.get(current.date);
   const isBitcoinSeries = isBitcoin || indicator.id.startsWith("btc_");
   const isLatestBTC = isBitcoinSeries && current?.date === isoDay();
+  const bitcoinClose = isBitcoin && indicator.value == null && hover == null;
   const rolling = isBitcoin && isLatestBTC && (!candle || hover == null);
   const drawdown = isDrawdown ? indicator.history[(start ?? 0) + currentIndex] : undefined;
   const externalChart = tradingViewChart(indicator.id);
@@ -245,7 +246,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
   const fromPrice = (base: number) => volatility ? current.value - base : (current.value / base - 1) * 100;
-  const change = day ? day.previous && current ? fromPrice(day.previous) : null
+  const change = bitcoinClose ? null : day ? day.previous && current ? fromPrice(day.previous) : null
     : debt ? debt.monthly : candle && !rolling && !liveDay ? fromPrice(candle.open)
     : indicator.unit === "usd" ? indicator.change_pct : indicator.change;
   const dates = useMemo(() => {
@@ -320,6 +321,9 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
           {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
           {rolling && " 24h"}{liveDay && " 1D"}
         </span>}
+      {bitcoinClose && current && <time className="market-reading-date" dateTime={current.date}>
+        Close · {formatDate(current.date)} UTC
+      </time>}
       {!isBitcoin && (current || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + " · " + barTime(current.date)
         : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
         {sessionTime && " · " + sessionTime}

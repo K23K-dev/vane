@@ -43,7 +43,7 @@ from backend.market.indicators import (
     MarketIndicator,
     MarketSnapshot,
     _indicator,
-    supplement_spx,
+    merge_equity_history,
 )
 from backend.market.intraday import INTRADAY_SYMBOLS
 from backend.market.sessions import EASTERN, latest_close_check
@@ -276,7 +276,7 @@ def _with_settlement(market: MarketSnapshot, slot: date, now: datetime) -> Marke
     # so a complete set of closing prices cannot hide a late monthly release.
     if (now.astimezone(UTC) - timedelta(hours=4)).date() <= slot:
         return market
-    if not _monthly_pending(market, slot) and not pending_closes(market, slot):
+    if not _monthly_pending(market, slot) and not pending_closes(market, slot, settle=True):
         return market
     found = _cached("settlement", slot)
     if found and isinstance(found[1], MarketSnapshot) and _market_usable(found[1], market):
@@ -385,13 +385,13 @@ def _calendar_snapshot(
 
 def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketIndicator | None:
     """Keep earlier history when a cold worker receives only a short update."""
+    if fresh.id in CHARTS:
+        return merge_equity_history(fresh, saved)
     if fresh.id in MONTHLY_INDICATORS:
         # Publishers can revise prior months. Keep omitted months and recompute the change.
         values = {p.date: p.value for p in saved.history}
         values.update((p.date, p.value) for p in fresh.history)
         return _indicator(MONTHLY_INDICATORS[fresh.id], sorted(values.items()))
-    if fresh.id == SPX.id:
-        fresh = supplement_spx(fresh, saved.history)
     if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
         # A stock split can change the scale. Join only at an identical close.
         first = fresh.history[0]
@@ -408,23 +408,40 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
     indicators = current.indicators.copy()
     warnings = current.warnings.copy()
     for saved in previous.indicators:
+        if not saved.as_of or saved.value is None:
+            continue
+        index = next((i for i, row in enumerate(indicators) if row.id == saved.id), None)
+        if saved.id in {"spy", "qqq"}:
+            # Leave missing, malformed or older required quotes for _market_usable to reject.
+            if index is None or not saved.history_matches_latest:
+                continue
+            fresh = indicators[index]
+            if not fresh.history_matches_latest or fresh.as_of < saved.as_of:
+                continue
+            merged = merge_equity_history(fresh, saved)
+            indicators[index] = merged or saved
+            if merged is None:
+                warnings.append(f"{saved.label}: incomplete history, showing the saved reading from {saved.as_of}.")
+            continue
         info = OPTIONAL_INDICATORS.get(saved.id)
-        if info is None or saved.value is None or not info.can_fallback(saved.as_of, today):
+        if info is None or not info.can_fallback(saved.as_of, today):
             continue
         if info == FEAR_GREED:
             if not 0 <= saved.value <= 100:
                 continue
         elif saved.value <= 0:
             continue
-        index = next((i for i, row in enumerate(indicators) if row.id == info.id), None)
         if index is None:
             indicators.append(saved)
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
-                if info == SPX or info.monthly:
-                    indicators[index] = _preserve_history(fresh, saved) or fresh
-                continue
+                if info != SPX and not info.monthly:
+                    continue
+                merged = _preserve_history(fresh, saved)
+                if merged is not None:
+                    indicators[index] = merged
+                    continue
             indicators[index] = saved
         warnings.append(f"{info.label}: showing the saved reading from {saved.as_of}.")
     return current.model_copy(update={"indicators": indicators, "warnings": warnings})
@@ -438,7 +455,9 @@ def _market_usable(current: MarketSnapshot, previous: MarketSnapshot | None) -> 
         return False
     required = [row for row in current.indicators if row.id not in OPTIONAL_INDICATORS]
     indicators = {row.id: row.as_of for row in required if row.value is not None and row.as_of}
-    sectors = {row.ticker: row.as_of for row in current.sectors if row.day_pct is not None and row.as_of}
+    # A current close can be missing its 1D baseline. Keep the other periods
+    # and let settlement retry the missing return independently.
+    sectors = {row.ticker: row.as_of for row in current.sectors if row.as_of}
     # A missing reading or duplicate key must not replace a verified snapshot.
     if not indicators or len(indicators) != len(required):
         return False
@@ -480,14 +499,24 @@ def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set
     for series in fresh.indicators:
         old = previous.get(series.id)
         if (not old or not series.as_of or series.as_of > day or series.value is None
-                or (old.as_of and old.value is not None and series.as_of <= old.as_of)
+                or (old.as_of and old.value is not None and series.as_of < old.as_of)
                 or not series.history_matches_latest):
             continue
-        merged = _preserve_history(series, old)
+        if series.as_of == old.as_of and old.value is not None:
+            # Settlement may fill a missing prior session but must not revise the published close.
+            if (series.as_of != day or not old.has_prior_gap or series.value != old.value
+                    or len(series.history) < 2 or series.has_prior_gap):
+                continue
+            merged = merge_equity_history(series, old)
+        else:
+            merged = _preserve_history(series, old)
         if merged is not None:
             updates[series.id] = merged
     sectors = {s.ticker: s for s in fresh.sectors if s.day_pct is not None and s.as_of == day}
-    advanced = [sectors.get(s.ticker, s) if not s.as_of or s.as_of < day else s for s in saved.sectors]
+    advanced = [
+        sectors.get(s.ticker, s) if not s.as_of or s.as_of < day or (s.as_of == day and s.day_pct is None)
+        else s for s in saved.sectors
+    ]
     if not updates and advanced == saved.sectors:
         return saved
     resolved = tuple(previous[key].label + ": " for key in updates)
@@ -620,7 +649,7 @@ def _capture(section: str, today: date, deadline: float, settle: bool) -> str:
         if not settle:
             return existing
         now = datetime.now(UTC)
-        daily = pending_closes(previous, today) if latest_close_check(now).date() == today else set()
+        daily = pending_closes(previous, today, settle=True) if latest_close_check(now).date() == today else set()
         pending = daily | _monthly_pending(previous, today)
         if not pending:
             return existing
@@ -638,8 +667,7 @@ def _capture(section: str, today: date, deadline: float, settle: bool) -> str:
     if section == "market":
         if previous:
             # An outage tomorrow must not roll back a release recovered overnight.
-            if _monthly_pending(previous, saved[0]):
-                previous = _with_settlement(previous, saved[0], datetime.now(UTC))
+            previous = _with_settlement(previous, saved[0], datetime.now(UTC))
             result = _with_saved_indicators(result, previous, datetime.now(EASTERN).date())
         if not _market_usable(result, previous):
             return "upstream_partial"

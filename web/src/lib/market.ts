@@ -24,6 +24,7 @@ export type Indicator = {
 };
 export type Sector = {
   ticker: string; name: string; as_of: string | null;
+  previous_session?: string | null;
   day_pct: number | null; month_pct: number | null; ytd_pct: number | null;
 };
 export type MarketSnapshot = {

@@ -28,7 +28,8 @@ def check_dashboard(client: TestClient) -> None:
         assert chunk, f"Missing {view} in the Vite build"
         module = get("/assets/" + chunk.group())
         if view == "Backtest":
-            assert "vane.backtest.public." in module.text, "Build with VITE_HOSTED_RESEARCH=1"
+            # Only the hosted backtester loads the bundled price archive.
+            assert "/data/history/" in module.text, "Build with VITE_HOSTED_RESEARCH=1"
 
     for symbol in ("SPY", "QQQ", "TSP-C", "TSP-F"):
         path = f"/api/backtest/{symbol}" if symbol.startswith("TSP-") else f"/data/history/{symbol}.json"

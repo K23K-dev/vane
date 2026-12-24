@@ -39,6 +39,17 @@ it.each([
   expect(chart.getAttribute("aria-valuetext")).toContain("profit / loss " + cap);
 });
 
+it("keeps decimal break-evens exact without rounding away half-cent fills", () => {
+  const exact = expirationPosition(510, 2.07, 512.07);
+  expect(exact.breakeven).toBe(510);
+  expect(exact.bestPnl).toBe(0);
+  expect(exact.pnlAt(525)).toBe(0);
+  expect(expirationPosition(510, 2.075, 512.07).bestPnl).toBeCloseTo(.50, 8);
+  const loss = expirationPosition(510, 2.065, 512.07);
+  expect(loss.breakeven).toBeNull();
+  expect(loss.bestPnl).toBeCloseTo(-.50, 8);
+});
+
 it("keeps a zero-dollar cap neutral with no artificial gain segment", () => {
   const chart = renderCall(107);
   fireEvent.keyDown(chart, { key: "End" });

@@ -274,6 +274,39 @@ def test_hosted_call_chain_keeps_last_trade_without_desktop_key_prompt(api, monk
     assert api.yahoo_calls.call_count == 2
 
 
+@pytest.mark.parametrize("configured", [False, True])
+def test_removed_expiry_cannot_be_restored_by_a_saved_quote(api, configured):
+    if configured:
+        api.config["token"] = "test-token"
+    assert api.client.get(CALL_URL).json()["calls"]
+    unavailable = CallSnapshot(
+        fetched_at=NOW, expirations=[JAN_15], warnings=["This expiration is unavailable."],
+    )
+    if configured:
+        api.opc_calls.side_effect = lambda *_: unavailable
+        api.yahoo_calls.side_effect = RuntimeError("Provider unavailable")
+    else:
+        api.yahoo_calls.side_effect = lambda *_: unavailable
+    result = api.client.get(CALL_URL, params={"expiry": JAN_8.isoformat()}).json()
+    assert result["expirations"] == [JAN_15.isoformat()]
+    assert not result["calls"] and not result["quote_cached"]
+    # A reload must not bring the retired contract back through the default alias.
+    assert api.client.get(CALL_URL + "/saved").status_code == 404
+    api.opc_calls.side_effect = opcalc.OpCalcError("Provider unavailable")
+    api.yahoo_calls.side_effect = RuntimeError("Provider unavailable")
+    assert not api.client.get(CALL_URL).json()["calls"]
+    assert not api.client.get(CALL_URL, params={"expiry": JAN_8.isoformat()}).json()["calls"]
+
+
+def test_new_default_does_not_reuse_quotes_from_a_different_listed_expiry(api):
+    assert api.client.get(CALL_URL).json()["expiry"] == JAN_8.isoformat()
+    api.config["now"] = NOW + timedelta(days=1)
+    api.yahoo_calls.side_effect = lambda _, now, ticker: call_snapshot(JAN_15, now, ticker, two_sided=False)
+    result = api.client.get(CALL_URL).json()
+    assert result["expiry"] == JAN_15.isoformat()
+    assert result["calls"][0]["bid"] is None and not result["quote_cached"]
+
+
 def test_saved_default_two_sided_quote_survives_empty_feeds_for_same_expiry_only(api):
     api.config["token"] = "first-test-token"
     initial = api.client.get(URL).json()

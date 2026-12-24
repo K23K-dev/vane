@@ -8,7 +8,7 @@ import {
 import { todayEastern } from "../../lib/format";
 import { recentlyLoaded } from "../../lib/refresh";
 import { yearsBefore } from "../../lib/returns";
-import { readLocalJson, saveLocal } from "../../lib/storage";
+import { readLocalJson, saveLocal, storageKeys } from "../../lib/storage";
 import { yahooTicker } from "../../lib/ticker";
 import { useTabCache } from "../../lib/tabCache";
 import { entryBudget, usesDipOrders } from "./entry";
@@ -43,7 +43,7 @@ export function sizeOrders(entry: EntryDraft, initial: number): EntryDraft {
   return {...entry, autoAmounts: true, tiers};
 }
 
-const storageKey = hosted ? "vane.backtest.public.v1" : "vane.backtest.v1";
+const storageKey = hosted ? storageKeys.publicBacktest : storageKeys.localBacktest;
 
 export function example(): Draft {
   const end = todayEastern();

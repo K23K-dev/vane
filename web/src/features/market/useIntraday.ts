@@ -22,6 +22,7 @@ type Feed = {
   previous_closes?: Record<string, number>;
   sectors: Record<string, number>;
   sector_as_of: string | null;
+  sector_at_close?: boolean;
   warning: string | null;
 };
 
@@ -56,28 +57,37 @@ export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intrad
   const bars = rows.map(bar => ({
     ...bar, date: new Date(Date.parse(bar.date) + (bar.closing_print === true ? 0 : intradayIntervalMs)).toISOString(),
   }));
-  // An old daily snapshot must not turn a multi-session gain into a 1D move.
-  const previous = daily.history.slice(-2).reverse().find(p => p.value > 0 && p.date < day &&
-    (feed.previous_session ? p.date === feed.previous_session :
-      !volatility && Date.parse(day) - Date.parse(p.date) <= 7 * 86400000));
+  // Without a session date, prefer the provider's prior close. Legacy ETF
+  // feeds can still use adjacent weekdays, including Friday to Monday.
+  const prior = feed.previous_closes?.[id];
+  const previous = daily.history.slice(-2).reverse().find(p => {
+    if (p.value <= 0 || p.date >= day) return false;
+    if (feed.previous_session) return p.date === feed.previous_session;
+    if (prior || volatility) return false;
+    const days = (Date.parse(day) - Date.parse(p.date)) / 86400000;
+    return days === 1 || (days === 3 && new Date(day).getUTCDay() === 1);
+  });
   const candle = daily.as_of === day ? undefined : {
     date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
     low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
   };
   return {
     day, bars, candle, source: volatility ? "Yahoo Finance" : feed.source ?? "Tiingo",
-    previous: previous?.value ?? feed.previous_closes?.[id],
+    previous: previous?.value ?? prior,
   };
 }
 
-// Overlay a single provisional session after loading the daily history. An
-// official close always wins, and no cached indicator or price is mutated.
+// Keep the official close once it arrives, but keep using the 1D chart's
+// baseline. A saved daily change may span multiple sessions after a gap.
 export function withSession(daily: Indicator, session: Intraday): Indicator {
   const {day, candle, previous} = session;
-  if (!candle || (daily.as_of && daily.as_of >= day)) return daily;
-  return {...daily, history: [...daily.history, candle], value: candle.value, as_of: day,
-    change: previous ? candle.value - previous : null,
-    change_pct: previous ? (candle.value / previous - 1) * 100 : null};
+  const current = candle && (!daily.as_of || daily.as_of < day)
+    ? {...daily, history: [...daily.history, candle], value: candle.value, as_of: day}
+    : daily;
+  if (current.as_of !== day || current.value == null) return current;
+  return {...current,
+    change: previous ? current.value - previous : null,
+    change_pct: previous ? (current.value / previous - 1) * 100 : null};
 }
 
 export const barTime = (stamp: string) => timeEastern(new Date(stamp)) + " ET";
@@ -148,7 +158,12 @@ function validatedPrices(frame: Frame): Feed {
   const stamp = frame.sector_as_of;
   const sector_as_of = typeof stamp === "string" && stamp.startsWith(day + "T") && Number.isFinite(Date.parse(stamp))
     && frame.sectors && Object.keys(frame.sectors).length && Object.values(frame.sectors).every(Number.isFinite) ? stamp : null;
-  return {configured: true, source: frame.source, session: day, previous_session: frame.previous_session,
+  // Older hosted responses lack the exchange calendar flag. Only use a
+  // standard 16:00 ET close from those versions, never a midday batch.
+  const sector_at_close = !!sector_as_of && (frame.sector_at_close === true ||
+    (frame.sector_at_close === undefined && timeEastern(new Date(sector_as_of)) === "16:00"
+      && Date.parse(sector_as_of) % 60000 === 0));
+  return {configured: true, source: frame.source, session: day, previous_session: frame.previous_session, sector_at_close,
     bars, previous_closes, sectors: sector_as_of ? frame.sectors! : {}, sector_as_of, warning};
 }
 
@@ -168,11 +183,11 @@ function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
   }
   const keepSectors = prior.sector_as_of && (!next.sector_as_of ||
     Date.parse(prior.sector_as_of) > Date.parse(next.sector_as_of));
-  const {sectors, sector_as_of} = keepSectors ? prior : next;
+  const {sectors, sector_as_of, sector_at_close} = keepSectors ? prior : next;
   const fallback = retained || keepSectors ? incomplete : null;
   const warning = next.warning ?? (completed ? fallback : prior.warning);
   return {...next, bars, previous_closes: {...prior.previous_closes, ...next.previous_closes},
-    sectors, sector_as_of, warning};
+    sectors, sector_as_of, sector_at_close, warning};
 }
 
 // The intraday feed stays in the visible dashboard and never enters the daily cache.

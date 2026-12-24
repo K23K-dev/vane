@@ -1,10 +1,8 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUpRight, Bookmark, Check, RefreshCw } from "lucide-react";
 import { formatDate, formatDateTime, money, signed, todayEastern } from "../../lib/format";
-import { pollVisible, recentlyLoaded } from "../../lib/refresh";
 import { normalizeTicker } from "../../lib/ticker";
-import { readLocal, readLocalJson, saveLocal } from "../../lib/storage";
-import { useTabCache } from "../../lib/tabCache";
+import { readLocal, readLocalJson, saveLocal, storageKeys } from "../../lib/storage";
 import { tradingViewChart, tradingViewStockChart } from "../../lib/tradingView";
 import Payoff from "./Payoff";
 import ChainInsights from "./ChainInsights";
@@ -12,26 +10,21 @@ import Dropdown from "../../components/Dropdown";
 import { LoadingChart, LoadingRows } from "../../components/Loading";
 import { TickerSearch } from "../../components/TickerInput";
 import {
-  daysToExpiration, expirationPosition, loadChain, positive, selectStrike,
+  daysToExpiration, expirationPosition, positive,
   strikePrice, twoSided, type OptionChain, type OptionSide,
 } from "./options";
+import { useOptionChain } from "./useOptionChain";
 import "./OptionsMonitor.css";
 
 type Observation = { kind: "bid" | "last trade"; premium: number; iv: number | null; observedAt: string | null; session?: string };
 type Pin = { symbol: string; expiry: string; strike: number; baseline?: Observation };
-const tickerKey = "disclosed.put-ticker.v1";
-const pinKey = (ticker: string, side: OptionSide) => "disclosed." + ticker.toLowerCase() + ".pinned-" + side + ".v1";
 const ivText = (iv: number) => (iv * 100).toFixed(1) + "%";
 function lastTicker() {
-  return normalizeTicker(readLocal(tickerKey) ?? "") || "QQQ";
-}
-
-function savedChain(chain?: OptionChain | null): OptionChain | null {
-  return chain ? { ...chain, quote_cached: true } : null;
+  return normalizeTicker(readLocal(storageKeys.optionTicker) ?? "") || "QQQ";
 }
 
 function readPin(ticker: string, side: OptionSide): Pin | null {
-  const value = readLocalJson(pinKey(ticker, side)) as Partial<Pin> | null;
+  const value = readLocalJson(storageKeys.optionPin(ticker, side)) as Partial<Pin> | null;
   if (typeof value?.expiry !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.expiry) || !positive(value.strike)) return null;
   const expected = ticker.replace("-", "") + value.expiry.slice(2).replaceAll("-", "") + (side === "call" ? "C" : "P")
     + String(Math.round(value.strike * 1000)).padStart(8, "0");
@@ -151,93 +144,24 @@ type WorkspaceProps = MonitorProps & {
 };
 
 function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customCost, onCostChange }: WorkspaceProps) {
-  const cache = useTabCache();
   const covered = side === "call";
   const index = ticker === "QQQ" ? "VXN" : ticker === "SPY" ? "VIX" : null;
   const volatility = index === "VXN" ? vxn : vix;
   const chart = index ? tradingViewChart(ticker.toLowerCase()) : tradingViewStockChart(ticker);
   const cboeChain = "https://www.cboe.com/data/quotes/" + ticker.replace("-", ".") + "/options";
-  const today = todayEastern();
   const [pin, setPin] = useState<Pin | null>(() => readPin(ticker, side));
-  const [expiry, setExpiry] = useState(() => pin && pin.expiry >= today ? pin.expiry : "");
-  const [symbol, setSymbol] = useState<string | null>(pin?.symbol ?? null);
-  const [data, setData] = useState(() => savedChain(cache.chain(ticker, side, expiry)?.data));
-  const [loading, setLoading] = useState(!data);
-  const [error, setError] = useState("");
-  const [version, setVersion] = useState(0);
+  const quotes = useOptionChain(ticker, side, pin);
+  const { today, data, chain, contract, expiry, displayedExpiry, loading, error, refresh } = quotes;
   const [fillChoice, setFillChoice] = useState("bid");
   const [pinWarning, setPinWarning] = useState("");
-  const displayedExpiry = expiry || data?.expiry || "";
   const waitingForChain = loading && !data;
   const placeholder = waitingForChain ? <span className="skeleton" aria-hidden="true"/> : null;
 
-  function refresh() {
-    setExpiry(displayedExpiry);
-    setVersion(value => value + 1);
-  }
-
   const loadedTicker = data?.rows.length ? data.ticker : null;
   useEffect(() => {
-    if (loadedTicker) saveLocal(tickerKey, loadedTicker);
+    if (loadedTicker) saveLocal(storageKeys.optionTicker, loadedTicker);
   }, [loadedTicker]);
 
-  useEffect(() => {
-    let last: OptionChain | undefined = cache.chain(ticker, side, expiry)?.data;
-    setError("");
-    return pollVisible(async (signal, background) => {
-      if (background && last?.refresh_after && Date.parse(last.refresh_after) > Date.now()) return;
-      const requested = expiry || (background && last?.expiry && last.expiry >= todayEastern() ? last.expiry : "");
-      const manual = !background && version > 0;
-      const hit = cache.chain(ticker, side, requested);
-      if (!manual && hit && recentlyLoaded(hit.received)) {
-        setLoading(false);
-        return;
-      }
-      setLoading(true);
-      // A delayed chain can outlive the short tab cache. Keep it visible during revalidation.
-      const visible = hit?.data ?? (background && last?.expiry && last.expiry > todayEastern() ? last : null);
-      setData(savedChain(visible));
-      // A fresh disk hit usually finishes in milliseconds. Only race slower provider
-      // requests against the server's saved chain, and never let it replace a new quote.
-      let pending = true;
-      let preview: OptionChain | undefined;
-      const timer = visible ? undefined : window.setTimeout(async () => {
-        if (signal.aborted) return;
-        try {
-          const cached = await loadChain(side, ticker, requested, signal, "saved");
-          if (signal.aborted || !pending || !cached.quote_cached || !cached.rows.length) return;
-          preview = cached;
-          setData(cached);
-        } catch { /* A matching recent chain may not exist. */ }
-      }, 90);
-      try {
-        const result = await loadChain(side, ticker, requested, signal, manual ? "refresh" : "normal");
-        if (signal.aborted) return;
-        // Keep a matching prior chain on temporary failure, never a retired expiry.
-        const prior = hit?.data ?? preview;
-        if (!result.rows.length && prior?.expiry && (!result.expirations.length || result.expirations.includes(prior.expiry))) {
-          throw new Error("No updated quotes.");
-        }
-        cache.remember(result, requested);
-        last = result;
-        setData(result);
-        setSymbol(previous => selectStrike(result.rows, result.spot, previous, side)?.symbol ?? previous);
-        setError("");
-      } catch {
-        if (signal.aborted) return;
-        const fallback = cache.chain(ticker, side, requested)?.data ?? preview;
-        setData(savedChain(fallback));
-        setError(fallback ? "Refresh failed" : "The option chain is unavailable.");
-      } finally {
-        pending = false;
-        window.clearTimeout(timer);
-        if (!signal.aborted) setLoading(false);
-      }
-    });
-  }, [cache, side, ticker, expiry, version]);
-
-  const chain = data?.expiry && data.expiry >= today ? data : null;
-  const contract = useMemo(() => chain ? selectStrike(chain.rows, chain.spot, symbol, side) : undefined, [chain, symbol, side]);
   const { strike, bid, ask } = contract ?? {};
   const spot = chain?.spot;
   const exp = chain?.expiry;
@@ -262,21 +186,15 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
   const cushion = positive(spot) && breakeven !== null ? 100 * (spot - breakeven) / spot : null;
 
   function selectExpiry(next: string, nextSymbol: string | null = null) {
-    setExpiry(next);
-    setVersion(0);
-    selectContract(nextSymbol);
-    if (next !== expiry) {
-      const hit = cache.chain(ticker, side, next);
-      setData(savedChain(hit?.data));
-      setLoading(!hit);
-    }
+    quotes.selectExpiry(next, nextSymbol);
+    setFillChoice("bid");
   }
-  function selectContract(next: string | null) {
-    setSymbol(next);
+  function selectContract(next: string) {
+    quotes.selectContract(next);
     setFillChoice("bid");
   }
   function savePin(next: Pin | null) {
-    if (!saveLocal(pinKey(ticker, side), next)) {
+    if (!saveLocal(storageKeys.optionPin(ticker, side), next)) {
       setPinWarning("This browser could not save the pinned contract.");
       return;
     }

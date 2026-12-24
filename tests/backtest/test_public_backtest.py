@@ -10,10 +10,10 @@ from backend.cache import DiskCache
 from scripts.build_pages import build_backtest
 
 
-def csv_file(*rows):
+def csv_file(*rows, missing=None):
     header = "Date," + ",".join(feed._FUNDS.values())
     data = [f"{day}," + ",".join(
-        "" if column.startswith("L ") and day < "2024-07-02" else value
+        "" if (day, column) == missing or (column.startswith("L ") and day < "2024-07-02") else value
         for column in feed._FUNDS.values()
     ) for day, value in rows]
     return "\n".join([header, *data, "," * len(feed._FUNDS)])
@@ -101,6 +101,25 @@ def test_offline_fallback_then_refresh_never_regresses_to_older_or_malformed_dat
     assert requests == [feed._SOURCE] * 4
 
 
+@pytest.mark.parametrize("missing", ["session", "lifecycle_start"])
+def test_fund_refresh_rejects_entire_batch_if_history_shrinks(hosted, missing):
+    client, _, responses = hosted
+    rows = [("2024-07-01", "11"), ("2024-07-02", "12"), ("2024-07-03", "13.5"), ("2024-07-05", "15")]
+    feed._BUNDLE.write_text(csv_file(*rows), encoding="utf-8")
+    rows.append(("2024-07-08", "14"))
+    if missing == "session":
+        rows.pop(2)
+        candidate = csv_file(*rows)
+    else:
+        # One lifecycle fund loses its first date while all core funds advance.
+        candidate = csv_file(*rows, missing=("2024-07-02", "L 2075"))
+    responses.append(httpx.Response(200, text=candidate))
+    for symbol in ("TSP-C", "TSP2075"):
+        prices = client.get("/api/backtest/" + symbol).json()["prices"]
+        assert prices[-1]["date"] == "2024-07-05"
+        assert [p["date"] for p in prices[-3:]] == ["2024-07-02", "2024-07-03", "2024-07-05"]
+
+
 def test_treasury_uses_only_the_three_month_series_and_reuses_it(hosted, monkeypatch):
     monkeypatch.setattr(feed, "latest_close", lambda now: datetime(2024, 7, 1, 20, tzinfo=UTC))
     client, requests, responses = hosted
@@ -110,6 +129,13 @@ def test_treasury_uses_only_the_three_month_series_and_reuses_it(hosted, monkeyp
             "rates": [{"date": "2024-07-01", "value": 4.25}],
         }
     assert requests == ["https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS3MO"]
+
+
+def test_treasury_updates_reject_duplicate_observations():
+    body = "Date,3 Mo\n07/01/2024,5.12\n07/01/2024,5.13\n"
+    with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=body))) as client:
+        with pytest.raises(ValueError, match="Duplicate Treasury observation"):
+            feed.treasury_updates(client, date(2024, 7, 1), published=True)
 
 
 def test_treasury_fallback_extends_the_bundle_without_revising_past_data(hosted, tmp_path, monkeypatch):

@@ -100,7 +100,10 @@ export function daysToExpiration(expiry: string, today = todayEastern()) {
 // For a cash-secured put the reserved cash is strike × 100. A covered call
 // starts with 100 shares at their cost basis. Both cap share value at the strike.
 export function expirationPosition(strike: number, credit: number, shareCost = strike) {
-  const netCost = shareCost - credit;
+  // Remove subtraction noise at the payoff boundaries without rounding midpoint fills.
+  const cost = shareCost - credit;
+  const tolerance = 2 * Number.EPSILON * Math.max(shareCost, credit, strike);
+  const netCost = Math.abs(cost - strike) <= tolerance ? strike : Math.abs(cost) <= tolerance ? 0 : cost;
   const pnlAt = (price: number) => (Math.min(price, strike) - netCost) * 100;
   return {
     pnlAt,

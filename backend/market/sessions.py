@@ -58,11 +58,19 @@ def federal_session_on_or_before(day: date) -> date:
         day -= DAY
 
 
-def session(now: datetime) -> tuple[datetime, datetime]:
-    local = now.astimezone(EASTERN)
-    day = local.date() if local.time() >= OPEN else local.date() - DAY
+def previous_trading_day(day: date) -> date:
+    """The last equity session strictly before this date."""
+    day -= DAY
     while not trading_day(day):
         day -= DAY
+    return day
+
+
+def session(now: datetime) -> tuple[datetime, datetime]:
+    local = now.astimezone(EASTERN)
+    day = local.date()
+    if local.time() < OPEN or not trading_day(day):
+        day = previous_trading_day(day)
     return datetime.combine(day, OPEN, EASTERN), regular_close(day)
 
 

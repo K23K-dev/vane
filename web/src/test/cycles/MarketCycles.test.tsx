@@ -38,10 +38,13 @@ it("opens old QQQ links on SPX without an asset switch and preserves the search 
   expect(requests.mock.calls.map(([path]) => path)).not.toContain("/api/market/history/qqq");
 });
 
-it("retries an unavailable SPX history", async () => {
+it.each([
+  ["missing", Response.json({}, {status: 404})],
+  ["gapped", Response.json({...spx, history: [{date: "2023-12-20", value: 85}, ...spx.history]})],
+] as const)("retries a %s SPX history even when the summary timestamp stays the same", async (_, first) => {
   const user = userEvent.setup();
   const history = vi.fn(async () => Response.json(spx))
-    .mockResolvedValueOnce(Response.json({}, {status: 404}));
+    .mockResolvedValueOnce(first);
   openCycles(history);
   expect(await screen.findByRole("alert")).toHaveTextContent("SPX history is unavailable");
   expect(screen.queryByRole("region", {name: "Historical pattern search"})).toBeNull();
@@ -49,6 +52,26 @@ it("retries an unavailable SPX history", async () => {
   expect(await screen.findByRole("region", {name: "Historical pattern search"})).toBeVisible();
   expect(history).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
+});
+
+it("rechecks close-only SPX when returning to Cycles, then reuses the repaired candles", async () => {
+  const user = userEvent.setup();
+  const bars = Array.from({length: 280}, (_, i) => ({
+    date: new Date(Date.parse(spx.as_of) - (279 - i) * 86_400_000).toISOString().slice(0, 10),
+    value: spx.value, open: 90, low: 85, high: 100,
+  }));
+  const closes = bars.map(({date, value}) => ({date, value}));
+  const history = vi.fn(async () => Response.json({...spx, history: bars}))
+    .mockResolvedValueOnce(Response.json({...spx, history: closes}));
+  openCycles(history);
+  expect(await screen.findByRole("slider", {name: /matching daily closes only/})).toBeVisible();
+  expect(history).toHaveBeenCalledTimes(1);
+  for (let visit = 0; visit < 2; visit++) {
+    await user.click(screen.getByRole("link", {name: "Market"}));
+    await user.click(screen.getByRole("link", {name: "Cycles"}));
+    expect(await screen.findByRole("button", {name: "Compare candlesticks"})).toBeVisible();
+    expect(history).toHaveBeenCalledTimes(2);
+  }
 });
 
 it("requests only the 30-year window and ignores older gaps in an unsliced response", async () => {

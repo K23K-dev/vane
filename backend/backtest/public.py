@@ -9,6 +9,7 @@ from datetime import date, datetime
 from itertools import pairwise
 from threading import Lock
 from time import monotonic
+from typing import NamedTuple
 
 import httpx
 from fastapi import APIRouter, HTTPException
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from backend.backtest.api import parse_treasury_csv, treasury_rates
 from backend.cache import DiskCache
 from backend.feed_http import market_client
-from backend.market.indicators import TREASURY_CSV, _official_rows, _reading
+from backend.market.history_csv import TREASURY_CSV, TREASURY_PARAMS, official_rows, parse_reading
 from backend.market.sessions import EASTERN, latest_close
 from backend.settings import PAGES_URL, PROJECT_ROOT, is_serverless
 
@@ -81,23 +82,40 @@ def checked_funds(text: str, today: date) -> dict[str, list[dict]]:
     return histories
 
 
+class FundCoverage(NamedTuple):
+    dates: set[str]
+    starts: dict[str, str]
+    through: str
+
+
+def check_fund_update(funds: dict[str, list[dict]], previous: FundCoverage | None = None) -> FundCoverage:
+    # checked_funds guarantees every history is a suffix of the C Fund calendar.
+    # One calendar and the inception dates suffice to check all 16 histories.
+    dates = {row["date"] for row in funds["TSP-C"]}
+    starts = {symbol: prices[0]["date"] for symbol, prices in funds.items()}
+    if previous and (not previous.dates <= dates or any(starts[s] > day for s, day in previous.starts.items())):
+        raise ValueError("TSP history lost observations")
+    return FundCoverage(dates, starts, funds["TSP-C"][-1]["date"])
+
+
 class _FundPrices:
-    """Share one download across all funds and retain the newest complete history for each."""
+    """Share one download across all funds and retain the newest complete batch."""
 
     def __init__(self) -> None:
         self._lock = Lock()
-        self._saved: dict[str, tuple[str, str, bytes]] = {}
+        self._saved: dict[str, bytes] = {}
+        self._coverage: FundCoverage | None = None
         self._refresh_at = 0.0
         self._checked_for: str | None = None
 
     def _update(self, text: str, today: date) -> None:
-        for symbol, prices in checked_funds(text, today).items():
-            first, last = prices[0]["date"], prices[-1]["date"]
-            previous = self._saved.get(symbol)
-            if previous and (first > previous[0] or last < previous[1]):
-                continue
-            body = JSONResponse({"symbol": symbol, "prices": prices}).body
-            self._saved[symbol] = (first, last, body)
+        funds = checked_funds(text, today)
+        coverage = check_fund_update(funds, self._coverage)
+        self._saved = {
+            symbol: JSONResponse({"symbol": symbol, "prices": prices}).body
+            for symbol, prices in funds.items()
+        }
+        self._coverage = coverage
 
     def read(self, symbol: str) -> bytes:
         with self._lock:
@@ -116,31 +134,29 @@ class _FundPrices:
                         response = market_client.get().get(source, timeout=6)
                         response.raise_for_status()
                         self._update(response.text, today)
-                        if self._saved["TSP-C"][1] >= expected:
+                        if self._coverage and self._coverage.through >= expected:
                             break
                     except (httpx.HTTPError, csv.Error, ValueError):
                         continue
-                ready = self._saved and self._saved["TSP-C"][1] >= expected
+                ready = self._coverage and self._coverage.through >= expected
                 self._refresh_at = monotonic() + (3600 if ready else 900 if self._saved else 60)
                 self._checked_for = expected
             if not self._saved:
                 raise HTTPException(502, "TSP share price history is unavailable. Please try again later.")
             if symbol not in self._saved:
                 raise HTTPException(404, f"{symbol} needs at least two published share prices.")
-            return self._saved[symbol][2]
+            return self._saved[symbol]
 
 
 def treasury_updates(client: httpx.Client, today: date, *, published: bool) -> dict[date, float]:
     if published:
         response = client.get(f"{PAGES_URL}/{YIELD_FILE}", timeout=4)
     else:
-        response = client.get(TREASURY_CSV, params={
-            "type": "daily_treasury_yield_curve", "field_tdr_date_value": "all", "_format": "csv",
-        }, timeout=6)
+        response = client.get(TREASURY_CSV, params=TREASURY_PARAMS, timeout=6)
     response.raise_for_status()
     updates = {}
-    for day, entry in _official_rows(response.text, "Date", {"3 Mo"}, today):
-        rate = _reading(entry["3 Mo"])
+    for day, entry in official_rows(response.text, "Date", {"3 Mo"}, today):
+        rate = parse_reading(entry["3 Mo"])
         if day in updates:
             raise ValueError("Duplicate Treasury observation")
         if rate is not None and day.weekday() < 5:

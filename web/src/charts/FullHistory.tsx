@@ -7,6 +7,9 @@ import type { Indicator } from "../lib/market";
 import { withSession, type Intraday } from "../features/market/useIntraday";
 import MarketHistory from "./MarketHistory";
 
+// An incomplete Bitcoin archive can still plot prices but cannot establish an all-time high.
+const validBitcoinDrawdown = (series: Indicator) => !!drawdownSeries(series);
+
 export function LoadingHistory({ focus, label = "Loading history…" }: { focus: string; label?: string }) {
   return <section className="market-panel market-history loading-history" data-indicator={focus}>
     <LoadingChart label={label}/>
@@ -33,7 +36,8 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
     const timer = window.setTimeout(() => setRequests(1), 1200);
     return () => window.clearTimeout(timer);
   }, [deferred, snapshot, intraday, quotePending]);
-  const { entry, failed } = useHistory(deferred ? undefined : id, snapshot, (revision ?? 0) + requests, preview);
+  const { entry, failed } = useHistory(deferred ? undefined : id, snapshot, (revision ?? 0) + requests, preview,
+    undefined, focus === "btc_drawdown" ? validBitcoinDrawdown : undefined);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
   const spy = useHistory(id === "margin_debt" ? "spy" : undefined, snapshot, revision, comparison);
   // A newer summary can arrive before its history. Keep the current session
