@@ -25,6 +25,16 @@ Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional del
 
 For hosted Options, set `OPC_API_KEY` as a server-side production secret. Calls, puts and analytics reuse one chain per symbol and expiration. Workers in the same Vercel region and environment share expiration lists for the Eastern trading date and chains for up to 30 minutes from the original fetch. Entries over 512 KiB stay local. Automatic checks pause after the final delayed quote until the next market open. Usage counters are per worker, so simultaneous cache misses can still consume separate requests against the same provider quota.
 
+## Refresh ticker suggestions
+
+Technicals, Options and local Backtest search a bundled list of U.S. listings. Typing runs entirely in the browser. To refresh the list from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
+
+```sh
+uv run --locked python -m scripts.build_ticker_directory
+```
+
+For an offline rebuild, pass the folder containing [nasdaqlisted.txt](https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt) and [otherlisted.txt](https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt) from the same day. The script checks both files before replacing [listings.tsv](../web/src/lib/listings.tsv). Review the changes and rebuild the web app. Keep preferred labels in [symbols.json](../web/src/lib/symbols.json) so a refresh preserves them. Hosted Backtest uses its own price archive.
+
 ## Local intraday prices
 
 Save `TIINGO_API_KEY=your_key` in the repository's private `.env` file, then refresh **Market → Stocks**. The server reads the key on demand. Keep the key out of browser code, version control and public deployments. The [Tiingo Starter plan](https://www.tiingo.com/pricing) is for personal use. Vane enables the feed only on the local machine.

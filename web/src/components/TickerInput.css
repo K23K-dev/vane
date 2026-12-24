@@ -28,6 +28,7 @@
   color: var(--muted); cursor: pointer; border-radius: var(--radius-small);
 }
 .ticker-list strong { flex: 0 0 57px; color: var(--ink); font-weight: 610; }
+.ticker-list [role=option] span { min-width: 0; overflow-wrap: anywhere; }
 .ticker-list [aria-disabled=true] { cursor: default; }
 .ticker-list [aria-selected]:hover { background: var(--surface-soft); color: var(--ink); }
 .ticker-list [aria-selected=true] { background: var(--accent-soft); color: var(--ink); }

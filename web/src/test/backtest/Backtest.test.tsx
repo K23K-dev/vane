@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import App from "../../App";
 import { equalWeights, example } from "../../features/backtest/useBacktest";
 import { yearsBefore } from "../../lib/returns";
+import { storageKeys } from "../../lib/storage";
 import Backtest from "../../features/backtest/Backtest";
 
 beforeEach(() => {
@@ -148,6 +149,35 @@ it("opens by URL, normalizes BRK.B and shares one price request per symbol acros
   click("Run backtest");
   expect(await within(table()).findByRole("row", {name: /Berkshire.*\$11,210.00/})).toBeVisible();
   expect(request).toHaveBeenCalledTimes(4);
+});
+
+it("resolves MercadoLibre on Run without requiring a suggestion click", async () => {
+  const request = install();
+  render(<Backtest/>);
+  await screen.findByRole("table", {name: "Portfolio comparison"});
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+  request.mockClear();
+  edit("Portfolio 1 ticker 1", "MercadoLibre");
+  expect(request).not.toHaveBeenCalled();
+  click("Run backtest");
+  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toEqual(["/api/backtest/MELI"]));
+  expect(screen.getByLabelText("Portfolio 1 ticker 1")).toHaveValue("MELI");
+  await waitFor(() => {
+    const saved = JSON.parse(localStorage.getItem(storageKeys.localBacktest) ?? "null");
+    expect(saved?.draft.portfolios[0].holdings[0].symbol).toBe("MELI");
+  });
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("asks for a specific share class before running an ambiguous company name", async () => {
+  const request = install();
+  render(<Backtest/>);
+  await screen.findByRole("table", {name: "Portfolio comparison"});
+  request.mockClear();
+  edit("Portfolio 1 ticker 1", "Google");
+  click("Run backtest");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Several tickers match GOOGLE/);
+  expect(request).not.toHaveBeenCalled();
 });
 
 it("projects the completed backtest, ignoring unsaved edits and retaining the chosen return", async () => {

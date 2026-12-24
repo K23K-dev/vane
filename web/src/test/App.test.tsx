@@ -165,7 +165,9 @@ describe("Vane", () => {
     const ticker = screen.getByRole("combobox", {name: "Stock or ETF ticker"});
     await user.clear(ticker);
     await user.type(ticker, "Apple");
-    await user.click(screen.getByRole("option", {name: /AAPL/}));
+    const firstMatch = screen.getAllByRole("option")[0];
+    expect(firstMatch).toHaveAccessibleName("AAPL Apple");
+    await user.click(firstMatch);
     const forming = await screen.findByRole("button", {name: /Bull flag Forming/, pressed: true});
     expect(screen.getByRole("img", {name: /AAPL daily candlesticks with Bull flag/})).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Trendlines"}));

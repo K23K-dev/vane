@@ -10,6 +10,7 @@ import { recentlyLoaded } from "../../lib/refresh";
 import { yearsBefore } from "../../lib/returns";
 import { readLocalJson, saveLocal, storageKeys } from "../../lib/storage";
 import { yahooTicker } from "../../lib/ticker";
+import { companyTicker } from "../../lib/tickerSearch";
 import { useTabCache } from "../../lib/tabCache";
 import { entryBudget, usesDipOrders } from "./entry";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
@@ -70,6 +71,22 @@ export function entryFrom(entry: EntryDraft): EntryPlan {
     mode: entry.mode, reservePct: Number(entry.reservePct), months: Number(entry.months),
     tiers: entry.tiers.map(t => ({drop: Number(t.drop), amount: Number(t.amount)})),
   };
+}
+
+// Store the ticker selected by a full name so a directory refresh cannot
+// change the meaning of a saved portfolio.
+function resolveHoldingNames(draft: Draft): Draft {
+  if (hosted) return draft;
+  const portfolios = draft.portfolios.map(p => ({
+    ...p, holdings: p.holdings.map(holding => {
+      const ticker = companyTicker(holding.symbol);
+      if (ticker === null) {
+        throw new Error("Several tickers match " + holding.symbol + ". Select one from the suggestions.");
+      }
+      return ticker ? {...holding, symbol: ticker} : holding;
+    }),
+  }));
+  return {...draft, portfolios};
 }
 
 function configFrom(draft: Draft): Config {
@@ -174,9 +191,11 @@ export function useBacktest() {
     if (!request) return;
     const controller = new AbortController();
     const {signal} = controller;
-    async function execute(next: Draft) {
+    async function execute(submitted: Draft) {
       try {
+        const next = resolveHoldingNames(submitted);
         const config = configFrom(next);
+        setDraft(current => current === submitted ? next : current);
         const [histories, rates] = await Promise.all([
           loadPrices(config, signal, prices),
           needsCashRates(config) ? loadRates(cache, signal) : undefined,

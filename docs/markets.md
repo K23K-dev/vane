@@ -131,7 +131,7 @@ Unresolved shapes expire and overlapping setups can be missed. A tentative label
 
 ## Options
 
-Type a ticker or company name and choose a suggestion with a click or the arrow keys and Enter. Suggestions come from a local list. You can still submit a ticker that isn’t listed.
+Options, Technicals and local Backtest share a [searchable directory](operations.md#refresh-ticker-suggestions). Try `REMX` or `rare earth` and select the fund with a click or the arrow keys and Enter. When a company has multiple share classes, choose the one you want. You can still type a valid ticker outside the list. Some listed stocks and ETFs have no options data.
 
 Each scenario covers one standard 100-share USD contract at expiration. A cash-secured put reserves enough cash to buy 100 shares at the strike. A [covered call](https://www.optionseducation.org/strategies/all-strategies/covered-call-buy-write) includes the shares and caps gains at the strike. Cost above the strike plus premium leaves no break-even price.
 

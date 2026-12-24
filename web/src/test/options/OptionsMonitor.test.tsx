@@ -400,6 +400,21 @@ describe("Options monitor tickers", () => {
     expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["/api/puts/QQQ", "/api/puts/NVDA", "/api/puts/BRK-B"]);
   });
 
+  it("finds REMX by a partial fund name and loads puts only after a click", async () => {
+    const user = userEvent.setup();
+    const load = vi.fn().mockResolvedValueOnce(Response.json(payload))
+      .mockResolvedValueOnce(Response.json(chainFor("REMX")));
+    vi.stubGlobal("fetch", load);
+    render(<OptionsMonitor {...putMode}/>);
+    await screen.findByRole("table");
+    await user.clear(screen.getByRole("combobox", {name: "Stock or ETF ticker"}));
+    await user.keyboard("rare earth");
+    expect(load).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("option", {name: /REMX .*Rare Earth/i}));
+    expect(await screen.findByRole("table", {name: /REMX puts/})).toBeVisible();
+    expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/puts/QQQ", "/api/puts/REMX"]);
+  });
+
   it("cancels suggestions and accepts both a full name and a ticker outside the list", async () => {
     const user = userEvent.setup();
     vi.stubGlobal("fetch", vi.fn(async (url: string) => ({

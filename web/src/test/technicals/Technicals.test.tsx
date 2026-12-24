@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
+import App from "../../App";
 import TechnicalChart from "../../features/technicals/TechnicalChart";
 import Technicals from "../../features/technicals/Technicals";
 import type { Bar } from "../../features/technicals/types";
@@ -23,6 +25,26 @@ async function refocusAt(time: string) {
   vi.setSystemTime(new Date(time));
   await act(async () => { window.dispatchEvent(new Event("focus")); });
 }
+
+it("selects REMX by exact ticker from the keyboard before requesting its chart", async () => {
+  const user = userEvent.setup();
+  const prices = history().slice(-3);
+  const load = vi.fn().mockResolvedValueOnce(chart("QQQ", prices)).mockResolvedValueOnce(chart("REMX", prices));
+  vi.stubGlobal("fetch", load);
+  window.history.replaceState({}, "", "/?view=technicals");
+  render(<App/>);
+  await screen.findByRole("img");
+  const input = screen.getByRole("combobox", {name: "Stock or ETF ticker"});
+  await user.clear(input);
+  await user.keyboard("remx{ArrowDown}");
+  const match = screen.getByRole("option", {name: /REMX .*Rare Earth/i, selected: true});
+  expect(input).toHaveAttribute("aria-activedescendant", match.id);
+  expect(load).toHaveBeenCalledTimes(1);
+  await user.keyboard("{Enter}");
+  expect(await screen.findByRole("heading", {name: /REMX Fund/})).toBeVisible();
+  expect(window.location.search).toBe("?view=technicals&symbol=REMX");
+  expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/chart/QQQ?range=5y", "/api/chart/REMX?range=5y"]);
+});
 
 it("flags a missing close, retries when due and stops after the late candle arrives", async () => {
   vi.useFakeTimers({toFake: ["Date"]});

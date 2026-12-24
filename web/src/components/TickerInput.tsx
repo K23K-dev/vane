@@ -1,36 +1,10 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowRight, Search } from "lucide-react";
-import symbols from "../lib/symbols.json";
-import { displayTicker, normalizeTicker, yahooTicker } from "../lib/ticker";
+import { displayTicker, normalizeTicker } from "../lib/ticker";
+import { companyTicker, suggestions } from "../lib/tickerSearch";
 import { usePopover } from "../lib/usePopover";
 import "./TickerInput.css";
-
-const shortcuts = ["SPY", "QQQ", "AAPL", "NVDA", "MSFT", "TSLA", "AMZN", "AMD", "META", "GOOGL", "IWM"];
-const names: Record<string, string> = symbols;
-const directory = [...new Set([...shortcuts, ...Object.keys(names)])]
-  .map(ticker => ({ticker, name: names[ticker].toLowerCase()}));
-const byName = new Map(directory.map(({ticker, name}) => [name, ticker]));
-
-// Match locally so typing never requests prices or option chains.
-function suggestions(value: string) {
-  const symbol = yahooTicker(value);
-  if (!symbol) return shortcuts.slice(0, 6);
-  const query = value.trim().toLowerCase();
-  const prefix: string[] = [], companies: string[] = [], other: string[] = [];
-  for (const {ticker, name} of directory) {
-    if (ticker === symbol) prefix.unshift(ticker);
-    else if (ticker.startsWith(symbol)) prefix.push(ticker);
-    else if (name === query) companies.unshift(ticker);
-    else if (name.startsWith(query)) companies.push(ticker);
-    else if (query.length > 1 && name.includes(query)) other.push(ticker);
-  }
-  return [...prefix, ...companies, ...other].slice(0, 6);
-}
-
-function companyTicker(value: string) {
-  if (!names[yahooTicker(value)]) return byName.get(value.trim().toLowerCase());
-}
 
 export function TickerSearch({ ticker, onSelect, label, action }: {
   ticker: string; onSelect: (ticker: string) => void; label: string; action: string;
@@ -45,7 +19,8 @@ export function TickerSearch({ ticker, onSelect, label, action }: {
   }
   return <form className="ticker-search" role="search" aria-label={label} onSubmit={event => {
     event.preventDefault();
-    const next = companyTicker(draft) ?? normalizeTicker(draft);
+    const company = companyTicker(draft);
+    const next = company === undefined ? normalizeTicker(draft) : company;
     if (!next) { setInvalid(true); return; }
     choose(next);
   }}>
@@ -57,7 +32,7 @@ export function TickerSearch({ ticker, onSelect, label, action }: {
         onCancel={() => { setDraft(ticker); setInvalid(false); }}/>
       <button type="submit" aria-label={action} title={action}><ArrowRight size={16} aria-hidden="true"/></button>
     </div>
-    {invalid && <span className="ticker-error" role="alert" id={messageId}>Enter a symbol like AAPL, SPY or BRK.B.</span>}
+    {invalid && <span className="ticker-error" role="alert" id={messageId}>Choose a suggestion or enter a ticker like AAPL or BRK.B.</span>}
   </form>;
 }
 
@@ -117,7 +92,7 @@ export default function TickerInput({value, label, onChange, onSelect, onCancel,
           setActive(!open || active < 0 ? (down ? 0 : size - 1) : (active + (down ? 1 : -1) + size) % size);
           setOpen(true);
         } else if (event.key === "Enter") {
-          const selection = matches[active] ?? companyTicker(value);
+          const selection = matches[active]?.ticker ?? companyTicker(value);
           if (selection) {
             event.preventDefault();
             choose(selection);
@@ -125,9 +100,9 @@ export default function TickerInput({value, label, onChange, onSelect, onCancel,
         }
       }}/>
     {open && createPortal(<div ref={list} id={id} className="popover ticker-list" role="listbox" aria-label="Ticker suggestions">
-      {matches.map((ticker, index) => <div key={ticker} id={id + "-" + index} role="option"
+      {matches.map(({ticker, name}, index) => <div key={ticker} id={id + "-" + index} role="option"
         aria-selected={index === active} onMouseDown={event => event.preventDefault()} onClick={() => choose(ticker)}>
-        <strong>{displayTicker(ticker)}</strong><span>{names[ticker]}</span>
+        <strong>{displayTicker(ticker)}</strong><span>{name}</span>
       </div>)}
       {!matches.length && <div role="option" aria-disabled="true">
         {normalizeTicker(value) ? "No matches in this list. You can still enter the ticker." : "No matching stocks or ETFs."}
