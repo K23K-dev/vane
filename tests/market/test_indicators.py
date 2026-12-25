@@ -16,6 +16,7 @@ from backend.market.indicators import (
     INDICATORS,
     MARGIN_DEBT,
     NYFED_EFFR_CSV,
+    PUT_CALL,
     SECTORS,
     SPX,
     Candle,
@@ -29,6 +30,7 @@ from backend.market.indicators import (
     _volatility_closes,
     yahoo_closes,
 )
+from backend.market.put_call import with_archive
 from backend.market.sessions import EASTERN, latest_close_check, previous_trading_day
 
 
@@ -591,6 +593,8 @@ def test_first_snapshot_from_disk_needs_no_http_client(tmp_path, monkeypatch):
     def download(info, *_):
         if info == FEAR_GREED:
             return [(now.date(), 40.0, "fear")]
+        if info == PUT_CALL:
+            return with_archive(now.date(), {})
         return [(now.date(), 100.0)]
 
     monkeypatch.setattr(httpx, "Client", lambda **_: pytest.fail("cache hit initialized HTTPX"))

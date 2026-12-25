@@ -18,6 +18,7 @@ from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
 from backend.market.indicators import (
     MONTHLY_INDICATORS,
+    PUT_CALL,
     VXO,
     MarketIndicator,
     MarketService,
@@ -160,8 +161,8 @@ def market_summary(snapshot: MarketSnapshot) -> MarketSummary:
             indicators.append(series)
             continue
         partial.append(series.id)
-        # Let the 1D chart offer only supported ranges before downloading the daily candles.
-        if series.id in FUNDS:
+        # Advertise the available range even when the preview only includes recent sessions.
+        if series.id in FUNDS or series.id == PUT_CALL.id:
             history_start[series.id] = series.history[0].date
         # Seed the first visible drawdown with only the omitted closes. A record
         # inside the sparkline must not change the drawdowns before it.

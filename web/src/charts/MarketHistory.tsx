@@ -173,7 +173,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const day = intraday && (intradayOnly || period === "1D" || period === undefined) ? intraday : undefined;
   const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
-    : isCape ? null : isBitcoin || isPutCall ? 3 : isCta ? 12 : 60;
+    : isCape ? null : isBitcoin ? 3 : isCta ? 12 : 60;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
   const cursor = useRef<HTMLDivElement>(null);

@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_va
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
+from backend.market import put_call
 from backend.market.finra import margin_debt
 from backend.market.fred_daily import FRED_CSV, daily_history
 from backend.market.history_csv import (
@@ -29,7 +30,6 @@ from backend.market.history_csv import (
     parse_reading,
     read_history_csv,
 )
-from backend.market.put_call import put_call_history
 from backend.market.sessions import (
     CLOSE_GRACE,
     DAY,
@@ -710,7 +710,7 @@ class MarketService:
 
             def load(info: SeriesInfo):
                 if info == PUT_CALL and previous is not None:
-                    # A cold hosted worker can resume the daily backfill from the last publication.
+                    # A cold worker can reuse every daily report since the bundled archive.
                     prior = next((s.history for s in previous.indicators if s.id == info.id), [])
                     return info, *self._series(info, None, now, prior=prior)
                 # The overnight retry can run less than six hours after the first check.
@@ -811,7 +811,9 @@ class MarketService:
             try:
                 if info == PUT_CALL:
                     values = {date.fromisoformat(day): value for day, value in rows if valid_price(value)}
-                    return sorted((day, v) for day, v in values.items() if day <= close_check.date() and trading_day(day))
+                    return put_call.with_archive(close_check.date(), {
+                        day: v for day, v in values.items() if trading_day(day)
+                    })
                 if candles:
                     restored = []
                     for raw_day, value, *ohl in rows:
@@ -836,14 +838,14 @@ class MarketService:
             # Check a lagging daily feed every five minutes around closing time.
             history = cached(300, current_window=True)
         if not history:
-            # Each Cboe ratio report covers one session. Keep older history for backfill,
-            # but still enforce the observation age limit before returning any readings.
+            # Keep older Cboe reports while enforcing freshness on the last reading.
             saved = cached(None if info == PUT_CALL else fallback_seconds, allow_legacy=True)
+            through = put_call.archive_end() if info == PUT_CALL else date.min
             known = None
             if info == PUT_CALL:
                 known = {p.date: p.value for p in prior or ()
-                         if p.date <= close_check.date() and trading_day(p.date) and valid_price(p.value)}
-                known.update((row[0], row[1]) for row in saved)
+                         if through < p.date <= close_check.date() and trading_day(p.date) and valid_price(p.value)}
+                known.update((row[0], row[1]) for row in saved if row[0] > through)
             try:
                 history = self._download(info, client, now, known)
                 if not history:
@@ -876,7 +878,9 @@ class MarketService:
                 by_date = {row[0]: row for row in saved}
                 by_date.update((row[0], row) for row in history)
                 history = sorted(by_date.values())
-            rows = [(row[0].isoformat(), *row[1:]) for row in history]
+            # The immutable prefix is already on disk. Cache only subsequent daily reports.
+            to_cache = [row for row in history if row[0] > through] if info == PUT_CALL else history
+            rows = [(row[0].isoformat(), *row[1:]) for row in to_cache]
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
             self.cache.put_json("market", keys[0], data)
 
@@ -905,7 +909,7 @@ class MarketService:
         if info.provider == "cnn":
             return _fear_greed(csv_text(FEAR_GREED_CSV), today)
         if info == PUT_CALL:
-            return put_call_history(client, latest_close_check(now).date(), known or {})
+            return put_call.put_call_history(client, latest_close_check(now).date(), known or {})
         if info.provider == "cboe":
             return _volatility_closes(csv_text(CBOE_HISTORIES[info.symbol]), latest_close_check(now).date())
         if info.provider == "nyfed":

@@ -8,7 +8,7 @@
   "functions": {
     "backend/main.py": {
       "maxDuration": 300,
-      "includeFiles": "{web/dist/**,data/bls-calendar.json,data/tsp-fund-prices.csv,data/treasury-3mo.csv}",
+      "includeFiles": "{web/dist/**,data/bls-calendar.json,data/cboe-put-call.csv,data/tsp-fund-prices.csv,data/treasury-3mo.csv}",
       "excludeFiles": "{web/node_modules/**,web/src/**,web/public/**,data/cache/**,tests/**,scripts/**,.venv/**,.env*,.git/**}"
     }
   },

@@ -138,6 +138,7 @@ def test_legacy_publication_serves_put_call_on_first_request_without_rewriting_o
         assert client.get("/api/market/history/spy").status_code == 200 and not calls
         brief = client.get("/api/market/summary").json()
         assert brief["partial_history"] == ["put_call"]
+        assert brief["history_start"]["put_call"] == days[-1].isoformat()
         row = brief["indicators"][-1]
         assert (row["id"], row["value"], row["change"]) == ("put_call", .61, -.11)
         assert len(row["history"]) == 28
@@ -148,6 +149,34 @@ def test_legacy_publication_serves_put_call_on_first_request_without_rewriting_o
         assert calls == [{"put_call"}] * 3
     assert store.files == original
     assert [s.id for s in cloud.read_snapshot("market").indicators] == ["spy"]
+
+
+@pytest.mark.parametrize("size", [4, 70])
+def test_existing_short_ratio_is_extended_without_rewriting_the_published_close(deployed, size):
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 24, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    days = [clock.now.date()]
+    for _ in range(size - 1):
+        days.append(previous_trading_day(days[-1]))
+    ratio = _indicator(PUT_CALL, [(d, .72) for d in reversed(days[1:])] + [(days[0], .65)])
+    data["market"]["indicators"].append(ratio.model_dump(mode="json"))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    original = store.files.copy()
+    cloud._memory.clear()
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        brief = client.get("/api/market/summary").json()
+        assert brief["partial_history"] == ["put_call"]
+        assert brief["history_start"]["put_call"] == "1995-09-27"
+        full = client.get("/api/market/history/put_call")
+        assert full.headers["x-market-snapshot"] == brief["as_of"]
+        chart = full.json()
+        assert chart["history"][0] == {"date": "1995-09-27", "value": .79}
+        assert chart["history"][-size:] == ratio.model_dump(mode="json")["history"]
+        assert brief["indicators"][-1]["history"] == chart["history"][-28:]
+        assert (chart["value"], chart["change"]) == (.65, -.07)
+        assert client.get("/api/market").json()["indicators"][-1] == chart
+    assert store.files == original
 
 
 def test_put_call_keeps_published_history_across_cold_workers_and_late_reports(deployed, monkeypatch):

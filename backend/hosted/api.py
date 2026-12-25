@@ -21,28 +21,42 @@ from backend.hosted import crypto, snapshots
 from backend.hosted.quotes import QuoteCache
 from backend.market.api import MarketSummary, market_service, market_snapshot, market_summary
 from backend.market.api import router as market_router
-from backend.market.indicators import PUT_CALL, MarketSnapshot
+from backend.market.indicators import PUT_CALL, MarketSnapshot, _indicator
 from backend.market.intraday import YahooFeed
+from backend.market.put_call import archived_ratios, with_archive
 from backend.settings import Settings
 
 
 def _with_put_call(saved: MarketSnapshot) -> MarketSnapshot:
-    """Older immutable publications lack the row that normal close repair checks."""
-    if any(s.id == PUT_CALL.id for s in saved.indicators):
-        return saved
-    try:
-        extra = market_service().snapshot(only={PUT_CALL.id})
-    except OSError:
-        # A failed local cache write must not take the saved dashboard offline.
-        return saved
+    """Older immutable publications can have a short ratio series or no row at all."""
+    ratio = next((s for s in saved.indicators if s.id == PUT_CALL.id), None)
+    if ratio is None:
+        try:
+            extra = market_service().snapshot(only={PUT_CALL.id})
+        except OSError:
+            # A failed local cache write must not take the saved dashboard offline.
+            return saved
+    else:
+        if not ratio.as_of or not ratio.history_matches_latest:
+            return saved
+        archive = archived_ratios()
+        start = ratio.history[0].date
+        if isinstance(saved, MarketSummary):
+            start = saved.history_start.get(PUT_CALL.id, start)
+        if not archive or start <= archive[0][0]:
+            return saved
+        rows = with_archive(ratio.as_of, {p.date: p.value for p in ratio.history})
+        extra = MarketSnapshot(as_of=saved.as_of, indicators=[_indicator(PUT_CALL, rows)], sectors=[], warnings=[])
     if not extra.indicators or extra.indicators[0].value is None:
         return saved
     updates = {"warnings": saved.warnings + extra.warnings}
     if isinstance(saved, MarketSummary):
         extra = market_summary(extra)
-        updates["partial_history"] = saved.partial_history + extra.partial_history
+        updates["partial_history"] = list(dict.fromkeys(saved.partial_history + extra.partial_history))
+        updates["history_start"] = saved.history_start | extra.history_start
     # Preserve the publication timestamp used by every other cached chart.
-    updates["indicators"] = saved.indicators + extra.indicators
+    updates["indicators"] = (saved.indicators + extra.indicators if ratio is None else
+                             [extra.indicators[0] if s is ratio else s for s in saved.indicators])
     return saved.model_copy(update=updates)
 
 

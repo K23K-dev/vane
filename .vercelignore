@@ -6,6 +6,7 @@
 .github/
 data/*
 !data/bls-calendar.json
+!data/cboe-put-call.csv
 !data/tsp-fund-prices.csv
 !data/treasury-3mo.csv
 tests/

@@ -5,9 +5,19 @@ import pytest
 
 from backend.cache import DiskCache
 from backend.feed_http import market_client
+from backend.market import put_call
 from backend.market.indicators import PUT_CALL, MarketService, _indicator
 from backend.market.put_call import DAILY_OPTIONS, _total_ratio
-from backend.market.sessions import EASTERN
+from backend.market.sessions import EASTERN, latest_close_check
+
+
+@pytest.fixture
+def no_archive(monkeypatch, tmp_path):
+    # Exercise daily downloads and outages independently of the fixed history.
+    monkeypatch.setattr(put_call, "ARCHIVE", tmp_path / "missing.csv")
+    put_call.archived_ratios.cache_clear()
+    yield
+    put_call.archived_ratios.cache_clear()
 
 
 def report(value):
@@ -17,7 +27,7 @@ def report(value):
     ]})
 
 
-def test_total_volume_uses_completed_sessions_and_reuses_prior_reports(tmp_path):
+def test_total_volume_uses_completed_sessions_and_reuses_prior_reports(tmp_path, no_archive):
     requests = []
 
     def respond(request):
@@ -42,7 +52,7 @@ def test_total_volume_uses_completed_sessions_and_reuses_prior_reports(tmp_path)
         assert (ratio.as_of, ratio.value, ratio.change, ratio.change_pct) == (early_close.date(), .61, -.11, None)
 
 
-def test_cold_worker_resumes_backfill_from_previous_publication(tmp_path, monkeypatch):
+def test_cold_worker_resumes_backfill_from_previous_publication(tmp_path, monkeypatch, no_archive):
     now = datetime(2026, 12, 24, 18, tzinfo=EASTERN)
     requests = []
 
@@ -66,7 +76,7 @@ def test_rejects_invalid_totals_instead_of_substituting_equity_ratio(invalid):
         assert _total_ratio(client, date(2026, 12, 24)) is None
 
 
-def test_missing_reports_never_create_a_multiday_change_or_an_unbounded_fallback(tmp_path):
+def test_missing_reports_never_create_a_multiday_change_or_an_unbounded_fallback(tmp_path, no_archive):
     now = datetime(2026, 12, 24, 18, tzinfo=EASTERN)
     available = {"2026-12-22": "0.89"}
 
@@ -87,3 +97,52 @@ def test_missing_reports_never_create_a_multiday_change_or_an_unbounded_fallback
         assert service._series(PUT_CALL, client, now + timedelta(days=7))[0] == rows
         expired, warning = service._series(PUT_CALL, client, now + timedelta(days=8))
         assert expired == [] and "unavailable" in warning
+
+
+def test_full_archive_is_available_on_first_visit_and_with_a_short_legacy_cache(tmp_path):
+    def offline(request):
+        pytest.fail(f"An archived session triggered a network request: {request.url}")
+
+    now = datetime(2026, 12, 24, 18, tzinfo=EASTERN)
+    cache = DiskCache(tmp_path)
+    with httpx.Client(transport=httpx.MockTransport(offline)) as client:
+        history, warning = MarketService(cache)._series(PUT_CALL, client, now)
+        assert not warning and len(history) >= 7800
+        assert history[0] == (date(1995, 9, 27), .79)
+        assert history[-1] == (date(2026, 12, 24), .61)
+        assert history == sorted(dict(history).items()) and all(v > 0 for _, v in history)
+        values = dict(history)
+        assert values[date(2019, 10, 4)] == values[date(2019, 10, 7)] == 1.05
+        assert values[date(2020, 6, 19)] == .91 and values[date(2021, 6, 18)] == .90
+        assert date(2002, 3, 28) not in values
+        assert MarketService(cache)._series(PUT_CALL, client, now) == (history, None)
+        cache.put_json("market", "v2:cboe:TOTALPC", {
+            "close_check": latest_close_check(now).isoformat(),
+            "rows": [(day.isoformat(), value) for day, value in history[-4:]],
+        })
+        assert MarketService(cache)._series(PUT_CALL, client, now) == (history, None)
+        # An archive update must never leak future sessions into an earlier snapshot.
+        early = now.replace(hour=13)
+        assert MarketService(cache)._series(PUT_CALL, client, early) == (history[:-1], None)
+
+
+def test_new_daily_reports_extend_the_archive_across_workers_without_redownloading(tmp_path, monkeypatch):
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        return report("0.82")
+
+    now = datetime(2026, 12, 28, 18, tzinfo=EASTERN)
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(market_client, "get", lambda: client)
+        first = MarketService(DiskCache(tmp_path / "a")).snapshot(now=now, only={PUT_CALL.id})
+        second = MarketService(DiskCache(tmp_path / "b")).snapshot(
+            now=now + timedelta(days=1), only={PUT_CALL.id}, previous=first,
+        )
+    assert calls == [f"{DAILY_OPTIONS}/2026-12-{day}_daily_options" for day in (28, 29)]
+    assert first.indicators[0].change == .21
+    history = second.indicators[0].history
+    assert history[0].date == date(1995, 9, 27)
+    assert history[:-1] == first.indicators[0].history
+    assert history[-1].date == date(2026, 12, 29)

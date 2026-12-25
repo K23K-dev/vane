@@ -36,8 +36,13 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
     const timer = window.setTimeout(() => setRequests(1), 1200);
     return () => window.clearTimeout(timer);
   }, [deferred, snapshot, intraday, quotePending]);
+  const accept = useMemo(() => {
+    if (focus === "btc_drawdown") return validBitcoinDrawdown;
+    // A hosted publication can gain the full Cboe archive without changing its timestamp.
+    if (id === "put_call" && historyStart) return (series: Indicator) => series.history[0].date <= historyStart;
+  }, [focus, id, historyStart]);
   const { entry, failed } = useHistory(deferred ? undefined : id, snapshot, (revision ?? 0) + requests, preview,
-    undefined, focus === "btc_drawdown" ? validBitcoinDrawdown : undefined);
+    undefined, accept);
   // Reuse the opening chart. A missing comparison must not hide FINRA's own data.
   const spy = useHistory(id === "margin_debt" ? "spy" : undefined, snapshot, revision, comparison);
   // A newer summary can arrive before its history. Keep the current session

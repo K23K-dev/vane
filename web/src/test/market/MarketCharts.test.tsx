@@ -598,7 +598,7 @@ it("opens daily put/call history on demand with a unitless change and equal-volu
   expect(chart.getByRole("link", {name: "Cboe"})).toHaveAttribute("href", ratio.source_url);
   expect(panel.querySelector(".market-y-labels")).toHaveTextContent("1.00");
   expect(panel.querySelector(".market-chart-grid.reference")).toBeInTheDocument();
-  expect(chart.getByRole("button", {name: "3M", pressed: true})).toBeVisible();
+  expect(chart.getByRole("button", {name: "All", pressed: true})).toBeVisible();
   fireEvent.click(chart.getByRole("button", {name: "1M"}));
   fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
   expectCursorDate("Nov 11, 2026");
@@ -607,6 +607,64 @@ it("opens daily put/call history on demand with a unitless change and equal-volu
   fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
   expectCursorDate("Jun 1, 2026");
   expect(chart.getByText(/80 puts per 100 calls/)).toBeVisible();
+});
+
+it("opens five years of put/call ratios and reuses the complete archive across ranges and visits", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-11T22:00:00Z"));
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  const history = weekdayHistory("2012-06-01", "2026-12-11").map(({date}, i) => ({date, value: .7 + i % 50 / 100}));
+  const ratio = putCall(history, .01);
+  const preview = {...ratio, history: history.slice(-28)};
+  const data = {...marketData(preview), partial_history: ["put_call"], history_start: {put_call: history[0].date}};
+  await rememberHistory({snapshot: data.as_of, series: {...ratio, history: history.slice(-70)}});
+  const fetch = vi.fn(async () => Response.json(ratio, {headers: {"X-Market-Snapshot": data.as_of}}));
+  vi.stubGlobal("fetch", fetch);
+  const view = <MarketOverview {...marketProps} data={data}/>;
+  const first = render(view);
+  const open = async () => {
+    fireEvent.click(screen.getByRole("button", {name: "View Put/call ratio history"}));
+    return within(await screen.findByRole("region", {name: "Put/call ratio history"}));
+  };
+  const chart = await open();
+  const periods = chart.getByRole("group", {name: "Chart period"});
+  expect(within(periods).getAllByRole("button").map(b => b.textContent))
+    .toEqual(["1M", "3M", "1Y", "2Y", "5Y", "10Y", "All"]);
+  expect(chart.getByRole("button", {name: "5Y", pressed: true})).toBeVisible();
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expectCursorDate("Dec 13, 2021");
+  fireEvent.click(chart.getByRole("button", {name: "10Y"}));
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expectCursorDate("Dec 12, 2016");
+  first.unmount();
+  render(view);
+  const reopened = await open();
+  fireEvent.click(reopened.getByRole("button", {name: "All"}));
+  fireEvent.keyDown(reopened.getByRole("img"), {key: "Home"});
+  expectCursorDate("Jun 1, 2012");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("replaces a saved four-day put/call summary when the same publication adds years of history", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-11T22:00:00Z"));
+  const history = weekdayHistory("2020-12-01", "2026-12-11").map(({date}) => ({date, value: .92}));
+  const ratio = putCall(history, 0);
+  const saved = {...marketData({...ratio, history: history.slice(-4)}), partial_history: []};
+  localStorage.setItem("disclosed.market-summary.v1", JSON.stringify(saved));
+  const summary = {...marketData({...ratio, history: history.slice(-28)}),
+    partial_history: ["put_call"], history_start: {put_call: history[0].date}};
+  const fetch = vi.fn(async (path: string) => Response.json(path === "/api/market/summary" ? summary : ratio));
+  vi.stubGlobal("fetch", fetch);
+  function Dashboard() {
+    return <MarketOverview {...useMarket(true)} onCryptoChange={() => {}}/>;
+  }
+  render(<Dashboard/>);
+  fireEvent.click(screen.getByRole("button", {name: "View Put/call ratio history"}));
+  expect(screen.queryByRole("group", {name: "Chart period"})).toBeNull();
+  expect(await screen.findByRole("button", {name: "5Y", pressed: true})).toBeVisible();
+  expect(fetch.mock.calls.map(([path]) => path)).toEqual(["/api/market/summary", "/api/market/history/put_call"]);
+  expect(JSON.parse(localStorage.getItem("disclosed.market-summary.v1")!)).toEqual(summary);
 });
 
 it("handles missing, single and stale put/call observations without inventing a trend", () => {
