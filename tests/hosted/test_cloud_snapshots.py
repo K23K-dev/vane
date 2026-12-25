@@ -93,6 +93,13 @@ def deployed(monkeypatch):
     monkeypatch.setattr(cloud, "_repair", None)
     monkeypatch.setattr(cloud, "_blobs", store)
     monkeypatch.setattr(cloud, "_fetch", lambda section, previous: data[section])
+    # The fixture's small legacy publications have no put/call row. Stay offline
+    # unless a test supplies a specific response from the supplementary feed.
+    def offline(*, only):
+        assert only == {PUT_CALL.id}
+        return cloud.MarketSnapshot(as_of=clock.now, indicators=[_indicator(PUT_CALL, [])], sectors=[], warnings=[])
+
+    monkeypatch.setattr(hosted_api, "market_service", lambda: SimpleNamespace(snapshot=offline))
     monkeypatch.setenv("BLOB_STORE_ID", "store_test")
     monkeypatch.setattr(cloud, "_memory", {})
     return clock, store, data
@@ -102,6 +109,45 @@ def snapshot_data(section):
     snapshot = cloud.read_snapshot(section)
     assert snapshot is not None
     return snapshot.model_dump(mode="json")
+
+
+@pytest.mark.parametrize("compact", [True, False])
+def test_legacy_publication_serves_put_call_on_first_request_without_rewriting_other_charts(
+    deployed, monkeypatch, compact,
+):
+    clock, store, data = deployed
+    clock.now = datetime(2026, 12, 24, 23, tzinfo=UTC)
+    data.update(payloads(clock.now))
+    assert cloud.refresh_snapshots()["status"] == "complete"
+    if not compact:
+        store.files.pop(cloud._key("summary", clock.now.date()))
+    original = store.files.copy()
+    cloud._memory.clear()
+    days = [clock.now.date()]
+    for _ in range(69):
+        days.append(previous_trading_day(days[-1]))
+    ratio = _indicator(PUT_CALL, [(day, .72) for day in reversed(days[1:])] + [(days[0], .61)])
+    calls = []
+
+    def supplement(*, only):
+        calls.append(only)
+        return cloud.MarketSnapshot(as_of=clock.now + timedelta(hours=3), indicators=[ratio], sectors=[], warnings=[])
+
+    monkeypatch.setattr(hosted_api, "market_service", lambda: SimpleNamespace(snapshot=supplement))
+    with TestClient(hosted_api.create_hosted_app(FastAPI())) as client:
+        assert client.get("/api/market/history/spy").status_code == 200 and not calls
+        brief = client.get("/api/market/summary").json()
+        assert brief["partial_history"] == ["put_call"]
+        row = brief["indicators"][-1]
+        assert (row["id"], row["value"], row["change"]) == ("put_call", .61, -.11)
+        assert len(row["history"]) == 28
+        full = client.get("/api/market/history/put_call")
+        assert full.status_code == 200 and full.headers["x-market-snapshot"] == brief["as_of"]
+        assert full.json() == ratio.model_dump(mode="json")
+        assert client.get("/api/market").json()["indicators"][-1] == full.json()
+        assert calls == [{"put_call"}] * 3
+    assert store.files == original
+    assert [s.id for s in cloud.read_snapshot("market").indicators] == ["spy"]
 
 
 def test_put_call_keeps_published_history_across_cold_workers_and_late_reports(deployed, monkeypatch):

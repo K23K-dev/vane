@@ -16,6 +16,7 @@ from backend.market.indicators import (
     FEAR_GREED,
     INDICATORS,
     MARGIN_DEBT,
+    PUT_CALL,
     SPX,
     Candle,
     MarketSnapshot,
@@ -133,7 +134,8 @@ def test_hosted_spx_recovers_candles_from_a_close_only_blob_on_demand(monkeypatc
     closes = [(day, 100 + i) for i, day in enumerate(dates)]
     saved = MarketSnapshot(
         as_of=datetime(2026, 3, 1, tzinfo=UTC), sectors=[], warnings=[],
-        indicators=[_indicator(SPX, closes), _indicator(_equity("SPY", "SPY"), closes)],
+        indicators=[_indicator(SPX, closes), _indicator(_equity("SPY", "SPY"), closes),
+                    _indicator(PUT_CALL, [(dates[-1], .82)])],
     )
     raw = gzip.compress(saved.model_dump_json().encode())
     monkeypatch.setattr(cloud_snapshots, "_configured", lambda: True)
@@ -196,7 +198,7 @@ def test_hosted_market_caches_only_the_fixed_successful_vxo_archive(monkeypatch,
         assert failed.headers["Vercel-CDN-Cache-Control"] == "no-store"
 
 
-def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch):
+def test_hosted_effr_uses_current_attribution_for_saved_market_data(monkeypatch, spx_service):
     info = next(item for item in INDICATORS if item.id == "effr")
     series = _indicator(info, [(date(2026, 6, 1), 4.14)])
     assert "Vane’s publication" in series.note

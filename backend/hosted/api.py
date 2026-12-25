@@ -19,11 +19,31 @@ from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import EconomicCalendar, economic_calendar
 from backend.hosted import crypto, snapshots
 from backend.hosted.quotes import QuoteCache
-from backend.market.api import MarketSummary, market_service, market_snapshot
+from backend.market.api import MarketSummary, market_service, market_snapshot, market_summary
 from backend.market.api import router as market_router
-from backend.market.indicators import MarketSnapshot
+from backend.market.indicators import PUT_CALL, MarketSnapshot
 from backend.market.intraday import YahooFeed
 from backend.settings import Settings
+
+
+def _with_put_call(saved: MarketSnapshot) -> MarketSnapshot:
+    """Older immutable publications lack the row that normal close repair checks."""
+    if any(s.id == PUT_CALL.id for s in saved.indicators):
+        return saved
+    try:
+        extra = market_service().snapshot(only={PUT_CALL.id})
+    except OSError:
+        # A failed local cache write must not take the saved dashboard offline.
+        return saved
+    if not extra.indicators or extra.indicators[0].value is None:
+        return saved
+    updates = {"warnings": saved.warnings + extra.warnings}
+    if isinstance(saved, MarketSummary):
+        extra = market_summary(extra)
+        updates["partial_history"] = saved.partial_history + extra.partial_history
+    # Preserve the publication timestamp used by every other cached chart.
+    updates["indicators"] = saved.indicators + extra.indicators
+    return saved.model_copy(update=updates)
 
 
 def create_hosted_app(dashboard: FastAPI) -> FastAPI:
@@ -106,7 +126,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         if summary:
             brief = snapshots.read_snapshot("summary")
             if isinstance(brief, MarketSummary):
-                return snapshots.current_market(brief, background)
+                return _with_put_call(snapshots.current_market(brief, background))
         ticker = request.path_params.get("indicator_id")
         saved = snapshots.read_snapshot(ticker) if ticker in snapshots.CHARTS else None
         if saved is None:
@@ -114,6 +134,8 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         if not isinstance(saved, MarketSnapshot):
             return market_service().snapshot()
         saved = snapshots.current_market(saved, background if summary else None)
+        if ticker is None or ticker == PUT_CALL.id:
+            saved = _with_put_call(saved)
         # Keep the summary and unrelated charts independent of Yahoo.
         if ticker == "spx" or request.url.path.endswith("/api/market"):
             indicators = [market_service().restore_spx(s) if s.id == "spx" else s for s in saved.indicators]
