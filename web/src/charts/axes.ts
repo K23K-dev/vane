@@ -1,8 +1,8 @@
 import { shortDate, shortMonth } from "../lib/format";
 
-export function priceScale(min: number, max: number) {
+export function priceScale(min: number, max: number, intervals = 5) {
   if (min >= max) return { step: 0, ticks: min === max ? [min] : [] };
-  const target = Math.max(.01, (max - min) / 5);
+  const target = Math.max(.01, (max - min) / intervals);
   const magnitude = 10 ** Math.floor(Math.log10(target));
   const step = [1, 2, 2.5, 5, 10].map(n => n * magnitude).find(n => n >= target) ?? target;
   const first = Math.ceil(min / step);

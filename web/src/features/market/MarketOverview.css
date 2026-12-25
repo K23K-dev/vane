@@ -193,7 +193,9 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
 .margin-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .cta-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .market-history-foot.cta-key { justify-content: space-between; color: var(--subtle); }
-.market-chart-grid.cta-zero { stroke: var(--subtle); stroke-dasharray: 4 4; }
+.market-chart-grid.reference { stroke: var(--subtle); stroke-dasharray: 4 4; }
+.market-ratio-note { flex: 1 1 34ch; align-self: center; color: var(--muted); }
+.market-no-trend { flex: 1; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .margin-stats dt { display: flex; align-items: center; gap: 7px; }
 .margin-stats[data-compare=true] > :nth-child(-n+2) dt::before {
   content: ""; width: 14px; height: 3px; background: var(--accent);
@@ -375,6 +377,10 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-metric strong { grid-area: value; font-size: 16px; }
   .market-change { grid-area: delta; font-size: 11.5px; }
   .market-metric .market-spark { display: none; }
+  .market-metric:last-child:nth-child(odd) {
+    grid-template-columns: 1fr 1fr auto; grid-template-areas: "label spark value" "label spark delta";
+  }
+  .market-metric:last-child:nth-child(odd) .market-spark { display: block; grid-area: spark; }
   .market-history { min-height: 490px; }
   .loading-history:is([data-indicator=spy], [data-indicator=qqq]) { min-height: 525px; }
   .market-valuation { padding-block: 13px 16px; }
@@ -398,6 +404,8 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-saved { order: 3; flex-basis: 100%; }
   .market-highlights > button { padding: 14px 15px; gap: 6px 8px; }
   .market-metric { grid-template-columns: 1fr; grid-template-areas: "label" "value" "delta"; padding: 11px 15px; gap: 3px; text-align: left; }
+  .market-metric:last-child:nth-child(odd) { grid-template-columns: 1fr auto; grid-template-areas: "label spark" "value spark" "delta spark"; }
+  .market-metric:last-child:nth-child(odd) .market-spark { position: static; width: 24cqw; transform: none; }
   .market-symbol > span { display: none; }
   .market-symbol[data-timed] { display: flex; align-items: baseline; justify-content: space-between; }
   .market-symbol[data-timed] > span { display: block; font-size: 10.5px; text-align: right; }

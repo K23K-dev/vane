@@ -39,6 +39,7 @@ from backend.market.indicators import (
     MONTHLY_INDICATORS,
     OPTIONAL_INDICATORS,
     OPTIONAL_WARNINGS,
+    PUT_CALL,
     SPX,
     MarketIndicator,
     MarketSnapshot,
@@ -321,9 +322,9 @@ def read_snapshot(section: str) -> SnapshotBody | None:
     return body.model_copy(update={"events": events, "warnings": warnings})
 
 
-def _fetch(section: str):
+def _fetch(section: str, previous: SnapshotBody | None = None):
     if section == "market":
-        return market_service().snapshot()
+        return market_service().snapshot(previous=previous if isinstance(previous, MarketSnapshot) else None)
     if section == "earnings":
         return earnings_calendar(wait=True)
     if section == "calendar":
@@ -387,11 +388,11 @@ def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketI
     """Keep earlier history when a cold worker receives only a short update."""
     if fresh.id in CHARTS:
         return merge_equity_history(fresh, saved)
-    if fresh.id in MONTHLY_INDICATORS:
-        # Publishers can revise prior months. Keep omitted months and recompute the change.
+    if fresh.id in MONTHLY_INDICATORS or fresh.id == PUT_CALL.id:
+        # The current report can omit older dates. Keep them and recompute the change.
         values = {p.date: p.value for p in saved.history}
         values.update((p.date, p.value) for p in fresh.history)
-        return _indicator(MONTHLY_INDICATORS[fresh.id], sorted(values.items()))
+        return _indicator(OPTIONAL_INDICATORS[fresh.id], sorted(values.items()))
     if fresh.history and saved.history and saved.history[0].date < fresh.history[0].date:
         # A stock split can change the scale. Join only at an identical close.
         first = fresh.history[0]
@@ -436,7 +437,7 @@ def _with_saved_indicators(current: MarketSnapshot, previous: MarketSnapshot, to
         else:
             fresh = indicators[index]
             if fresh.value is not None and fresh.as_of and fresh.as_of >= saved.as_of:
-                if info != SPX and not info.monthly:
+                if info == FEAR_GREED:
                     continue
                 merged = _preserve_history(fresh, saved)
                 if merged is not None:
@@ -493,7 +494,7 @@ def _monthly_pending(market: MarketSnapshot, slot: date) -> set[str]:
 def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set[str]) -> MarketSnapshot:
     if not pending:
         return saved
-    fresh = market_service().snapshot(only=pending, now=now)
+    fresh = market_service().snapshot(only=pending, now=now, previous=saved)
     previous = {s.id: s for s in saved.indicators}
     updates = {}
     for series in fresh.indicators:
@@ -507,9 +508,7 @@ def _update_closes(saved: MarketSnapshot, now: datetime, day: date, pending: set
             if (series.as_of != day or not old.has_prior_gap or series.value != old.value
                     or len(series.history) < 2 or series.has_prior_gap):
                 continue
-            merged = merge_equity_history(series, old)
-        else:
-            merged = _preserve_history(series, old)
+        merged = _preserve_history(series, old)
         if merged is not None:
             updates[series.id] = merged
     sectors = {s.ticker: s for s in fresh.sectors if s.day_pct is not None and s.as_of == day}
@@ -663,7 +662,7 @@ def _capture(section: str, today: date, deadline: float, settle: bool) -> str:
         if not _market_usable(result, previous):
             return "upstream_partial"
     else:
-        result = MODELS[section].model_validate(_fetch(section))
+        result = MODELS[section].model_validate(_fetch(section, previous))
     if section == "market":
         if previous:
             # An outage tomorrow must not roll back a release recovered overnight.

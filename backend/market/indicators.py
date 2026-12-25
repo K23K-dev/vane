@@ -29,6 +29,7 @@ from backend.market.history_csv import (
     parse_reading,
     read_history_csv,
 )
+from backend.market.put_call import put_call_history
 from backend.market.sessions import (
     CLOSE_GRACE,
     DAY,
@@ -37,6 +38,7 @@ from backend.market.sessions import (
     latest_close_check,
     previous_trading_day,
     regular_close,
+    trading_day,
 )
 from backend.settings import is_serverless
 
@@ -70,7 +72,7 @@ SECTORS = {
     "XLK": "Technology",
     "XLU": "Utilities",
 }
-Unit = Literal["usd", "index", "percent", "multiple", "count"]
+Unit = Literal["usd", "index", "percent", "multiple", "count", "ratio"]
 RatedHistory = list[tuple[date, float, str]]
 
 
@@ -122,7 +124,7 @@ class MarketIndicator(BaseModel):
 
     @property
     def has_prior_gap(self) -> bool:
-        return (self.id in {"spy", "qqq", "spx"} and len(self.history) >= 2
+        return (self.id in {"spy", "qqq", "spx", "put_call"} and len(self.history) >= 2
                 and self.as_of == self.history[-1].date
                 and self.history[-2].date != previous_trading_day(self.history[-1].date))
 
@@ -244,6 +246,12 @@ FEAR_GREED = SeriesInfo(
     "https://github.com/whit3rabbit/fear-greed-data",
 )
 
+PUT_CALL = SeriesInfo(
+    "put_call", "TOTALPC", "Put/call ratio", "ratio", "cboe", "Cboe",
+    "https://www.cboe.com/markets/us/options/market-statistics/daily",
+    "Daily put volume divided by call volume on Cboe. At 1.00, puts and calls traded in equal numbers.",
+)
+
 SPX = SeriesInfo(
     "spx", "^GSPC", "S&P 500 · SPX", "index", "yahoo", "Yahoo Finance",
     "https://finance.yahoo.com/quote/%5EGSPC/history/",
@@ -275,7 +283,7 @@ MARGIN_DEBT = SeriesInfo(
 
 # Delayed or missing supplemental feeds should not freeze a day's equity data.
 MONTHLY_INDICATORS = {info.id: info for info in (CAPE, MARGIN_DEBT)}
-OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, SPX, *MONTHLY_INDICATORS.values())}
+OPTIONAL_INDICATORS = {info.id: info for info in (FEAR_GREED, PUT_CALL, SPX, *MONTHLY_INDICATORS.values())}
 OPTIONAL_WARNINGS = tuple(info.label + ": " for info in OPTIONAL_INDICATORS.values())
 
 INDICATORS = (
@@ -317,6 +325,7 @@ INDICATORS = (
     MARGIN_DEBT,
     SECTOR_BREADTH,
     FEAR_GREED,
+    PUT_CALL,
 )
 
 
@@ -546,7 +555,7 @@ def _indicator(info: SeriesInfo, history: SeriesHistory) -> MarketIndicator:
         prior = day.replace(day=1) - DAY
         if history[-2][0] != (prior.replace(day=1) if info == CAPE else prior):
             previous = None
-    points_only = info.unit == "count" or info.provider == "cnn"
+    points_only = info.unit in {"count", "ratio"} or info.provider == "cnn"
     if points_only and previous is not None and day - history[-2][0] > timedelta(days=7):
         previous = None
     change_pct = None
@@ -680,7 +689,9 @@ class MarketService:
             self._spx_repair = series, repaired, now + ttl
             return repaired
 
-    def snapshot(self, *, now: datetime | None = None, only: set[str] | None = None) -> MarketSnapshot:
+    def snapshot(
+        self, *, now: datetime | None = None, only: set[str] | None = None, previous: MarketSnapshot | None = None,
+    ) -> MarketSnapshot:
         """Fetch the full dashboard or retry specific delayed feeds."""
         with self._lock:
             now = now or datetime.now(UTC)
@@ -698,6 +709,10 @@ class MarketService:
             self._curves = None
 
             def load(info: SeriesInfo):
+                if info == PUT_CALL and previous is not None:
+                    # A cold hosted worker can resume the daily backfill from the last publication.
+                    prior = next((s.history for s in previous.indicators if s.id == info.id), [])
+                    return info, *self._series(info, None, now, prior=prior)
                 # The overnight retry can run less than six hours after the first check.
                 if only is not None and info.monthly:
                     return info, *self._series(info, None, now, recheck=True)
@@ -758,12 +773,14 @@ class MarketService:
         return publisher, history, warning
 
     def _series(
-        self, info: SeriesInfo, client: httpx.Client | None, now: datetime, *, recheck: bool = False
+        self, info: SeriesInfo, client: httpx.Client | None, now: datetime, *, recheck: bool = False,
+        prior: list[Observation] | None = None,
     ) -> tuple[SeriesHistory, str | None]:
         series_key = f"{info.provider}:{info.symbol}"
         equity = info.provider == "yahoo"
         monthly = info.monthly
-        candles = info.provider == "cboe" or (equity and info.symbol in CHART_SYMBOLS)
+        candles = ((info.provider == "cboe" and info.symbol in CBOE_HISTORIES)
+                   or (equity and info.symbol in CHART_SYMBOLS))
         # A warm close-only cache should not delay fetching the first OHLC series.
         # Keep its closes available if the source is offline during the upgrade.
         version = 3 if candles else 1 if monthly else 2
@@ -774,7 +791,7 @@ class MarketService:
         close_check = latest_close_check(now)
         session_bound = equity or info.provider in {"cboe", "cnn", "treasury"}
 
-        def cached(max_age: float, *, current_window: bool = False, allow_legacy: bool = False) -> SeriesHistory:
+        def cached(max_age: float | None, *, current_window: bool = False, allow_legacy: bool = False) -> SeriesHistory:
             for key in keys if allow_legacy else keys[:1]:
                 entry = self.cache.get_json("market", key, max_age_seconds=max_age)
                 if entry is not None:
@@ -792,6 +809,9 @@ class MarketService:
                 saved = _sentiment_rows(rows, today)
                 return saved if saved and info.can_fallback(saved[-1][0], today) else []
             try:
+                if info == PUT_CALL:
+                    values = {date.fromisoformat(day): value for day, value in rows if valid_price(value)}
+                    return sorted((day, v) for day, v in values.items() if day <= close_check.date() and trading_day(day))
                 if candles:
                     restored = []
                     for raw_day, value, *ohl in rows:
@@ -816,19 +836,25 @@ class MarketService:
             # Check a lagging daily feed every five minutes around closing time.
             history = cached(300, current_window=True)
         if not history:
+            # Each Cboe ratio report covers one session. Keep older history for backfill,
+            # but still enforce the observation age limit before returning any readings.
+            saved = cached(None if info == PUT_CALL else fallback_seconds, allow_legacy=True)
+            known = None
+            if info == PUT_CALL:
+                known = {p.date: p.value for p in prior or ()
+                         if p.date <= close_check.date() and trading_day(p.date) and valid_price(p.value)}
+                known.update((row[0], row[1]) for row in saved)
             try:
-                history = self._download(info, client, now)
+                history = self._download(info, client, now, known)
                 if not history:
                     raise ValueError("No valid observations")
                 if info.provider == "cnn" and not info.can_fallback(history[-1][0], today):
                     raise ValueError("Outdated sentiment feed")
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, csv.Error):
-                saved = cached(fallback_seconds, allow_legacy=True)
-                if saved and (not monthly or info.can_fallback(saved[-1][0], today)):
+                if saved and (not (monthly or info == PUT_CALL) or info.can_fallback(saved[-1][0], today)):
                     return saved, f"{info.label}: source unavailable; showing saved observations."
                 return [], f"{info.label}: data unavailable from {info.source}."
 
-            saved = cached(fallback_seconds, allow_legacy=True)
             if saved and saved[-1][0] > history[-1][0]:
                 # A longer response can still be missing the latest close. Only join
                 # at an identical observation so a split cannot splice two price scales.
@@ -845,7 +871,7 @@ class MarketService:
                 if merged is None:
                     return saved, f"{info.label}: incomplete history with unverified prices. Showing saved observations."
                 history = merged
-            elif info.id in OPTIONAL_INDICATORS and saved:
+            elif info.id in OPTIONAL_INDICATORS and info != PUT_CALL and saved:
                 # A partial file with a current last row must not truncate prior history.
                 by_date = {row[0]: row for row in saved}
                 by_date.update((row[0], row) for row in history)
@@ -854,12 +880,19 @@ class MarketService:
             data = {"close_check": close_check.isoformat(), "rows": rows} if session_bound else rows
             self.cache.put_json("market", keys[0], data)
 
-        expected = info.expected_month(today) if monthly else today - 7 * DAY
+        if info == PUT_CALL:
+            if not info.can_fallback(history[-1][0], today):
+                return [], f"{info.label}: data unavailable from {info.source}."
+            expected = close_check.date()
+        else:
+            expected = info.expected_month(today) if monthly else today - 7 * DAY
         if history[-1][0] < expected:
             return history, f"{info.label}: latest source observation is dated {history[-1][0]}."
         return history, None
 
-    def _download(self, info: SeriesInfo, client: httpx.Client | None, now: datetime) -> SeriesHistory:
+    def _download(
+        self, info: SeriesInfo, client: httpx.Client | None, now: datetime, known: dict[date, float] | None = None,
+    ) -> SeriesHistory:
         if client is None:
             client = market_client.get()
         today = now.astimezone(EASTERN).date()
@@ -871,6 +904,8 @@ class MarketService:
             return margin_debt(client, today)
         if info.provider == "cnn":
             return _fear_greed(csv_text(FEAR_GREED_CSV), today)
+        if info == PUT_CALL:
+            return put_call_history(client, latest_close_check(now).date(), known or {})
         if info.provider == "cboe":
             return _volatility_closes(csv_text(CBOE_HISTORIES[info.symbol]), latest_close_check(now).date())
         if info.provider == "nyfed":

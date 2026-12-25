@@ -564,6 +564,80 @@ function marketData(...items: Indicator[]): MarketSnapshot {
   return { as_of: "2026-12-11T21:00:00Z", indicators: items, sectors: [], warnings: [] };
 }
 
+function putCall(history: Observation[], change: number | null): Indicator {
+  return {
+    id: "put_call", label: "Put/call ratio", unit: "ratio", history, change, change_pct: null,
+    as_of: history.at(-1)?.date ?? null, value: history.at(-1)?.value ?? null,
+    source: "Cboe", source_url: "https://www.cboe.com/", note: null,
+  };
+}
+
+it("opens daily put/call history on demand with a unitless change and equal-volume guide", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-11T22:00:00Z"));
+  const history = weekdayHistory("2026-06-01", "2026-12-10").map(({date}, i) => ({date, value: .8 + i % 9 / 100}));
+  history.push({date: "2026-12-11", value: .9});
+  const ratio = putCall(history, .9 - history.at(-2)!.value);
+  const preview = {...ratio, history: history.slice(-28)};
+  const fetch = vi.fn(async () => Response.json(ratio));
+  vi.stubGlobal("fetch", fetch);
+  render(<MarketOverview {...marketProps} data={{...marketData(preview), partial_history: ["put_call"]}}/>);
+  const row = screen.getByRole("button", {name: "View Put/call ratio history"});
+  const delta = "+" + ratio.change!.toFixed(2);
+  expect(row).toHaveTextContent("Cboe total · Daily");
+  expect(within(row).getByText("0.90")).toBeVisible();
+  expect(within(row).getByText(delta)).toBeVisible();
+  expect(row.querySelector(".market-spark")).toBeInTheDocument();
+  expect(fetch).not.toHaveBeenCalled();
+  fireEvent.click(row);
+  const panel = await screen.findByRole("region", {name: "Put/call ratio history"});
+  expect(fetch).toHaveBeenCalledWith("/api/market/history/put_call", expect.anything());
+  const chart = within(panel);
+  expect(chart.getByText(delta)).toBeVisible();
+  expect(chart.getByText(/90 puts per 100 calls.*1\.00 means equal volume/)).toBeVisible();
+  expect(chart.getByRole("link", {name: "Cboe"})).toHaveAttribute("href", ratio.source_url);
+  expect(panel.querySelector(".market-y-labels")).toHaveTextContent("1.00");
+  expect(panel.querySelector(".market-chart-grid.reference")).toBeInTheDocument();
+  expect(chart.getByRole("button", {name: "3M", pressed: true})).toBeVisible();
+  fireEvent.click(chart.getByRole("button", {name: "1M"}));
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expectCursorDate("Nov 11, 2026");
+  expect(chart.queryByText(delta)).toBeNull();
+  fireEvent.click(chart.getByRole("button", {name: "All"}));
+  fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
+  expectCursorDate("Jun 1, 2026");
+  expect(chart.getByText(/80 puts per 100 calls/)).toBeVisible();
+});
+
+it("handles missing, single and stale put/call observations without inventing a trend", () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-11T22:00:00Z"));
+  const {rerender} = render(<MarketOverview {...marketProps} data={marketData()}/>);
+  const row = screen.getByRole("button", {name: "View Put/call ratio history"});
+  expect(row).toHaveTextContent("——");
+  fireEvent.click(row);
+  expect(screen.getByText("Market history is unavailable.")).toBeVisible();
+  const latest = {date: "2026-12-10", value: 1};
+  const data = {...marketData(putCall([latest], null)), expected_session: "2026-12-11"};
+  rerender(<MarketOverview {...marketProps} data={data}/>);
+  expect(row).toHaveTextContent("As of Dec 10");
+  expect(row.querySelector(".market-spark")).toBeNull();
+  const chart = within(screen.getByRole("region", {name: "Put/call ratio history"}));
+  expect(chart.getByText("1.00")).toBeVisible();
+  expect(chart.getByText(/at least two daily readings/)).toBeVisible();
+  expect(chart.queryByRole("img")).toBeNull();
+  const updated = putCall([latest, {date: "2026-12-11", value: .98}], -.02);
+  rerender(<MarketOverview {...marketProps} data={{...data, indicators: [updated]}}/>);
+  expect(row).toHaveTextContent("Cboe total · Daily");
+  expect(within(row).getByText("-0.02")).toBeVisible();
+  expect(chart.getByRole("img")).toBeVisible();
+  expect(chart.queryByRole("group", {name: "Chart period"})).toBeNull();
+  vi.setSystemTime(new Date("2026-12-19T22:00:00Z"));
+  rerender(<MarketOverview {...marketProps} data={{...data, indicators: [updated]}}/>);
+  expect(row).toHaveTextContent("——");
+  expect(screen.queryByRole("region", {name: "Put/call ratio history"})).toBeNull();
+});
+
 it("opens the CTA model from SPX on demand and keeps the same daily score across periods", async () => {
   const history = weekdayHistory("2023-01-03", "2026-12-11");
   // Only the 12M trend is positive at the latest close. The other three signals are flat.

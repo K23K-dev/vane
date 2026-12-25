@@ -19,6 +19,7 @@ from backend.market.indicators import (
     CAPE,
     INDICATORS,
     MARGIN_DEBT,
+    PUT_CALL,
     SPX,
     Candle,
     MarketService,
@@ -91,7 +92,7 @@ def deployed(monkeypatch):
     monkeypatch.setattr(market_api, "datetime", Clock)
     monkeypatch.setattr(cloud, "_repair", None)
     monkeypatch.setattr(cloud, "_blobs", store)
-    monkeypatch.setattr(cloud, "_fetch", lambda section: data[section])
+    monkeypatch.setattr(cloud, "_fetch", lambda section, previous: data[section])
     monkeypatch.setenv("BLOB_STORE_ID", "store_test")
     monkeypatch.setattr(cloud, "_memory", {})
     return clock, store, data
@@ -101,6 +102,30 @@ def snapshot_data(section):
     snapshot = cloud.read_snapshot(section)
     assert snapshot is not None
     return snapshot.model_dump(mode="json")
+
+
+def test_put_call_keeps_published_history_across_cold_workers_and_late_reports(deployed, monkeypatch):
+    clock, _, data = deployed
+    today = clock.now.date()
+    old = cloud.MarketSnapshot.model_validate(data["market"])
+    old.indicators.append(_indicator(PUT_CALL, [(today - timedelta(days=2), .85)]))
+    fresh = cloud.MarketSnapshot.model_validate(data["market"])
+    fresh.indicators.append(_indicator(PUT_CALL, [(today, .88)]))
+    combined = cloud._with_saved_indicators(fresh, old, today)
+    ratio = combined.indicators[-1]
+    assert len(ratio.history) == 2 and ratio.change is None
+    assert cloud.pending_closes(combined, today, settle=True) == {"put_call"}
+
+    fresh.indicators[-1] = _indicator(PUT_CALL, [(today - timedelta(days=1), .76), (today, .88)])
+    monkeypatch.setattr(cloud, "market_service", lambda: SimpleNamespace(snapshot=lambda **_: fresh))
+    repaired = cloud._update_closes(combined, clock.now, today, {"put_call"})
+    ratio = repaired.indicators[-1]
+    assert [p.value for p in ratio.history] == [.85, .76, .88]
+    assert ratio.change == .12 and ratio.change_pct is None
+    fresh.indicators[-1] = _indicator(PUT_CALL, [])
+    fresh.warnings = ["Put/call ratio: data unavailable from Cboe."]
+    assert cloud._market_usable(fresh, repaired)
+    assert cloud._with_saved_indicators(fresh, repaired, today).indicators[-1] == ratio
 
 
 def test_missing_sector_baseline_keeps_the_snapshot_and_repairs_only_the_missing_day(deployed, monkeypatch):
@@ -255,7 +280,7 @@ def test_settlement_recovers_prior_session_only_when_saved_close_matches(deploye
     missing = date(2026, 12, 22)
     calls = []
 
-    def snapshot(*, only, now):
+    def snapshot(*, only, now, previous):
         calls.append(only)
         close = 735 if len(calls) == 1 else 734
         retry = _indicator(info, [(missing, 728), (rows[-1][0], close)])
@@ -460,7 +485,7 @@ def test_secondary_feeds_finish_after_opening_prices_and_share_one_repair(deploy
     store.reads.clear()
     calls = []
 
-    def refresh(*, only, now):
+    def refresh(*, only, now, previous):
         calls.append(only)
         updated = payloads(clock.now)["market"]
         latest = updated["indicators"][0] if only == {"spy"} else sentiment("2026-12-18")
@@ -1051,7 +1076,7 @@ def test_cold_storage_failure_falls_back_without_running_upstream_and_retention_
 def test_slow_workers_do_not_block_the_cron_response(deployed, monkeypatch):
     release = threading.Event()
     monkeypatch.setattr(cloud, "REFRESH_SECONDS", .03)
-    monkeypatch.setattr(cloud, "_fetch", lambda section: release.wait(2))
+    monkeypatch.setattr(cloud, "_fetch", lambda section, previous: release.wait(2))
     try:
         assert set(cloud.refresh_snapshots()["sections"].values()) == {"timeout"}
         assert cloud.refresh_snapshots()["status"] == "busy"

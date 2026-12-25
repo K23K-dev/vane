@@ -12,12 +12,15 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | SPY and QQQ drawdown | Percentage below each ETF’s all-time closing high (ATH) as of the selected day. The peak can predate the visible chart range. |
 | Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 must have a close on the same day. ETF prices come from Yahoo Finance. |
 | VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Changes are in index points. Percentiles compare the displayed reading with daily closes strictly before the selected day. |
+| Put/call ratio | [Cboe daily statistics](https://www.cboe.com/markets/us/options/market-statistics/daily) report total put volume divided by total call volume across products on Cboe. A reading of 0.80 means about 80 puts traded per 100 calls. The dashed line at 1.00 marks equal volumes. The change is the difference from the previous trading session, shown only when both reports are available. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
 | Margin debt | [FINRA customer balances](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics) since January 1997. The growth gap subtracts SPY annual price growth from debt growth in percentage points. The percentile compares the last 120 annual readings. FINRA reports with a lag. |
 | CNN Fear & Greed | Daily score and rating from a [community archive](https://github.com/whit3rabbit/fear-greed-data) starting February 1, 2021. Vane hides readings older than seven days. |
 | CTA model | A daily estimate of S&P 500 trend exposure, from −100 short to +100 long. The [CFTC groups CTAs with other leveraged funds](https://www.cftc.gov/sites/default/files/idc/groups/public/%40commitmentsoftraders/documents/file/tfmexplanatorynotes.pdf). The model uses SPX closes only. |
 
 The overview loads first. Charts load their full histories on demand. The browser can reuse the overview and matching daily histories for up to 24 hours. The fixed 1986–89 VXO archive can be reused for 30 days. A dash or gap indicates insufficient data.
+
+Cboe publishes a separate report for each session. Vane fetches up to four missing reports per refresh, starting with the most recent completed session. It fills in the last 70 sessions over time and retains earlier observations. If a report is late, the row shows the date of the last available reading for up to seven days. [Hedging and other trading activity](https://www.cboe.com/insights/posts/how-early-exercise-order-flow-impacts-equity-option-put-call-ratios) can affect the ratio, so it cannot establish market direction or fair value on its own.
 
 If a Signals refresh fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Refresh** to try again.
 

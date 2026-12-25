@@ -11,7 +11,7 @@ export type Observation = {
 export type Indicator = {
   id: string;
   label: string;
-  unit: "usd" | "index" | "percent" | "multiple" | "count";
+  unit: "usd" | "index" | "percent" | "multiple" | "count" | "ratio";
   value: number | null;
   rating?: string;
   as_of: string | null;
@@ -52,6 +52,7 @@ export function changeLabel(series: Indicator) {
   if (series.unit === "count") return sign + n + (Math.abs(n) === 1 ? " sector" : " sectors");
   if (series.unit === "percent") return sign + Math.round(n * 100) + " bp";
   if (series.unit === "usd") return signedPct(series.change_pct);
+  if (series.unit === "ratio") return sign + n.toFixed(2);
   return sign + n.toFixed(2) + (series.unit === "multiple" ? "×" : " pts");
 }
 

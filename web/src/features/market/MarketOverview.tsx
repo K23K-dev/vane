@@ -24,6 +24,7 @@ const metrics = [
   ["sector_breadth", "Sector breadth", "Breadth", "Above 50-day avg"],
   ["margin_debt", "Margin debt", "Margin debt", "FINRA · Monthly"],
   ["cta", "CTA positioning", "CTA model", "S&P 500 · Daily"],
+  ["put_call", "Put/call ratio", "Put/call ratio", "Cboe total · Daily"],
 ] as const;
 
 const periods = [["day_pct", "1D"], ["month_pct", "1M"], ["ytd_pct", "YTD"]] as const;
@@ -188,10 +189,12 @@ function StockOverview({data, revision, onSignals, focus, setFocus, ...status}: 
         indicators.set(id, withSession(series, session));
       }
     }
-    // A hosted snapshot can outlive the sentiment feed's seven-day fallback.
-    const day = indicators.get("fear_greed")?.as_of;
-    if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
-      indicators.delete("fear_greed");
+    // A hosted snapshot can outlive these feeds' seven-day fallback.
+    for (const id of ["fear_greed", "put_call"]) {
+      const day = indicators.get(id)?.as_of;
+      if (!day || day > today || Date.parse(today) - Date.parse(day) > 7 * 86_400_000) {
+        indicators.delete(id);
+      }
     }
     return { indicators, sessions, spy: drawdown(data, indicators.get("spy")), qqq: drawdown(data, indicators.get("qqq")) };
   }, [data, daily, today, feed, cta]);

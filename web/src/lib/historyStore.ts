@@ -4,7 +4,7 @@ import { recentlyLoaded } from "./refresh";
 import { chartDatabase, saveLocal, storageKeys } from "./storage";
 
 const eligible = new Set([
-  "spy", "spx", "vix", "cape", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt",
+  "spy", "spx", "vix", "cape", "vxo", "qqq", "sector_breadth", "vxn", "margin_debt", "put_call",
 ]);
 const {store} = chartDatabase;
 export type HistoryCheck = (series: Indicator) => boolean;

@@ -720,7 +720,7 @@ def test_daily_sector_refresh_crosses_regular_and_early_closes(
 
     monkeypatch.setattr(store, "put_json", save)
 
-    def download(info, _client, now):
+    def download(info, _client, now, _known):
         if info.provider != "yahoo":
             return [(prior, 100.0)]
         if info.symbol == "XLE":

@@ -9,7 +9,7 @@ import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
-import { dateTicks, firstAtOrAfter, logPriceTicks, nearest, priceTicks } from "./axes";
+import { dateTicks, firstAtOrAfter, logPriceTicks, nearest, priceScale } from "./axes";
 import { moveCursor, pointerFraction } from "./interaction";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
 
@@ -140,7 +140,7 @@ function chartScale(values: number[], kind: string) {
   if (kind === "count") return { min: 0, max: 11, ticks: [0, 2, 5, 8, 11] };
   const min = kind === "drawdown" ? Math.min(-1, ...values) : Math.min(...values);
   const max = kind === "drawdown" ? 0 : Math.max(...values);
-  return { min, max, ticks: priceTicks(min, max) };
+  return { min, max, ticks: priceScale(min, max, kind === "ratio" ? 6 : undefined).ticks };
 }
 
 type Props = {
@@ -156,6 +156,7 @@ type Props = {
 export default function MarketHistory({ indicator, spy, notice, intraday: session, intradayOnly, historyStart, requestDaily }: Props) {
   const isCape = indicator.id === "cape";
   const isCta = indicator.id === "cta";
+  const isPutCall = indicator.id === "put_call";
   const margin = useMemo(() => indicator.id === "margin_debt"
     ? marginSeries(indicator.history, spy?.history) : null, [indicator.id, indicator.history, spy]);
   const [showGrowth, setShowGrowth] = useState(true);
@@ -172,13 +173,13 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const [cyclePeriod, setCyclePeriod] = useState<number | null>(null);
   const day = intraday && (intradayOnly || period === "1D" || period === undefined) ? intraday : undefined;
   const selected = cycle ? cyclePeriod : period !== undefined && period !== "1D" ? period
-    : isCape ? null : isBitcoin ? 3 : isCta ? 12 : 60;
+    : isCape ? null : isBitcoin || isPutCall ? 3 : isCta ? 12 : 60;
   const [hover, setHover] = useState<number | null>(null);
   const gradient = useId().replace(/:/g, "");
   const cursor = useRef<HTMLDivElement>(null);
   const all = compare ? margin.annual : indicator.history;
   const end = Date.parse(all.at(-1)?.date ?? "");
-  const ranges = useMemo(() => rangeStarts(all, isCta), [all, isCta]);
+  const ranges = useMemo(() => rangeStarts(all, isCta || isPutCall), [all, isCta, isPutCall]);
   const periods = useMemo(() => {
     if (!intradayOnly) return [...ranges.keys(), null];
     if (!requestDaily || !intraday) return [];
@@ -217,6 +218,8 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const dx = Math.max(1, end - x0);
   const {ticks, path, spyPath, x, y} = useMemo(() => {
     const values = chart ? chart.bars.flatMap(bar => [bar.low, bar.high]) : points.map(point => point.value);
+    // Keep the equal-volume line in view even when every day is on one side of it.
+    if (isPutCall) values.push(.99, 1.01);
     const spyValue = (point: Observation) => margin?.readings.get(point.date)?.spy;
     if (compare) {
       values.push(0);
@@ -241,7 +244,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       (index ? "L" : "M") + x(point).toFixed(2) + "," + y(point.value).toFixed(2)
     ).join(" ");
     return { ticks, path, spyPath, x, y };
-  }, [points, x0, dx, indicator.unit, isCta, isSentiment, chart, lines, logScale, margin, compare]);
+  }, [points, x0, dx, indicator.unit, isCta, isPutCall, isSentiment, chart, lines, logScale, margin, compare]);
   const crosshair = chart && candle ? candleX(candle, chart.slots) : current ? x(current) : null;
   const cursorX = `var(--pointer-x, ${(crosshair ?? 0) / 10}%)`;
   const markerY = current ? y(current.value) : null;
@@ -332,6 +335,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     </div>
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {cta && <CtaDetails point={cta}/>}
+    {isPutCall && points.length < 2 && <p className="market-no-trend">The chart needs at least two daily readings.</p>}
     {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
     {overlays.enabled && !day && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
       overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
@@ -351,7 +355,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
             <rect y={y(25)} width="1000" height={y(0) - y(25)} fill="var(--sale)" opacity=".065"/>
           </>}
           {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)}
-            className={isCta && tick === 0 ? "market-chart-grid cta-zero" : "market-chart-grid"}/>)}
+            className={(isCta && tick === 0) || (isPutCall && tick === 1) ? "market-chart-grid reference" : "market-chart-grid"}/>)}
           <g className="chart-series" key={[day ? "1D" : months, !!chart, !!compare, cycle, logScale].join("-")}>
             {chart ? <CandleMarks chart={chart} y={y}/> : <>
               {cta && <>
@@ -389,7 +393,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         </div>
         <div className="market-y-labels" aria-hidden="true">{ticks.map(tick =>
           <span key={tick} style={{top: (y(tick) / 145 * 100) + "%"}}>
-            {margin && !compare ? debtAmount(tick) : isBitcoin && tick >= 1000 ? (tick / 1000) + "k" : tick.toFixed(indicator.unit === "percent" ? 2 : Number.isInteger(tick) ? 0 : 2)}{(isDrawdown || compare) && "%"}
+            {margin && !compare ? debtAmount(tick) : isBitcoin && tick >= 1000 ? (tick / 1000) + "k" : tick.toFixed(indicator.unit === "percent" || indicator.unit === "ratio" || !Number.isInteger(tick) ? 2 : 0)}{(isDrawdown || compare) && "%"}
           </span>)}</div>
       </div>
       <div className="market-x-labels" aria-hidden="true">{dates.map(({label, left}, i) =>
@@ -404,6 +408,9 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       <span className="market-down">−100 Short</span><span>0 Neutral</span><span className="market-up">+100 Long</span>
     </div>}
     {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
+      {isPutCall && current && <span className="market-ratio-note" title={indicator.note ?? undefined}>
+        About {Math.round(current.value * 100)} puts per 100 calls. A ratio of 1.00 means equal volume.
+      </span>}
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
