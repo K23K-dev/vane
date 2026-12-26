@@ -80,7 +80,7 @@ export function ChartMode({ candles, onChange }: { candles: boolean; onChange: (
   </div>;
 }
 
-export function candleDate(bar: Candle) {
+export function candleDate(bar: Pick<Candle, "startDate" | "date">) {
   if (bar.startDate === bar.date) return formatDate(bar.date);
   return formatDate(bar.startDate, bar.date) + " – " + formatDate(bar.date);
 }

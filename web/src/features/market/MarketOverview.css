@@ -194,6 +194,9 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
 .cta-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .market-history-foot.cta-key { justify-content: space-between; color: var(--subtle); }
 .market-chart-grid.reference { stroke: var(--subtle); stroke-dasharray: 4 4; }
+.market-ratio-average { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-left: auto; }
+.market-ratio-average > :first-child { color: var(--muted); }
+.market-ratio-average b { margin-left: 4px; font: 560 16px/1.2 var(--display); color: var(--chart-color); }
 .market-ratio-note { flex: 1 1 34ch; align-self: center; color: var(--muted); }
 .market-no-trend { flex: 1; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .margin-stats dt { display: flex; align-items: center; gap: 7px; }
@@ -303,6 +306,7 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
   .market-history-foot { font-size: 11px; gap: 10px; }
 }
 @container history (max-width: 485px) {
+  .market-ratio-average { flex: 1 0 100%; flex-flow: row wrap; align-items: baseline; gap: 3px 9px; }
   .market-history-heading:has(.market-mode) { flex-basis: 100%; }
   .market-history-top .market-range { width: 100%; flex-wrap: nowrap; gap: 2px; }
   .market-history-top .market-range button { flex: 1 1 0; min-width: 0; min-height: 36px; padding-inline: 0; }

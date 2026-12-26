@@ -9,6 +9,7 @@ import { tradingViewChart } from "../lib/tradingView";
 import { candleDate, CandleDetails, CandleMarks, candleX, ChartMode, useCandles } from "./MarketCandles";
 import { AveragePaths, OverlayControls, CycleGuide, useAverageLines, useOverlaySettings } from "./PriceOverlays";
 import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt";
+import { putCallAverages, putCallInterval } from "./putCall";
 import { dateTicks, firstAtOrAfter, logPriceTicks, nearest, priceScale } from "./axes";
 import { moveCursor, pointerFraction } from "./interaction";
 import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
@@ -190,18 +191,25 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const loadingDaily = requestDaily && period !== undefined && period !== "1D" && !notice;
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
-  const points = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
+  const sessions = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
+  const interval = isPutCall ? putCallInterval(months, ranges) : null;
+  const averages = useMemo(() => interval && putCallAverages(sessions, interval), [sessions, interval]);
+  const points = averages ?? sessions;
   const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, day ? "intraday" : isBitcoin ? "candles" : "auto");
   useLayoutEffect(() => {
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(null);
-  }, [chart?.interval, day?.day]);
+  }, [chart?.interval, day?.day, interval]);
   const visible = chart?.bars ?? points;
   const lines = useAverageLines(all, visible, {...overlays, enabled: overlays.enabled && !day});
   const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
   const candle = chart?.bars[currentIndex];
   const current = visible[currentIndex];
+  // The marker follows the average. The daily quote, change and explanation stay together.
+  const average = averages?.[currentIndex];
+  const quote = average ? all.at(-1) : current;
+  const averageLabel = interval === "weekly" ? "Weekly average" : "Monthly average";
   const cta = isCta ? current as CtaPoint : undefined;
   const sessionTime = session?.candle && current?.date === session.day ? barTime(session.bars.at(-1)!.date) : null;
   // The current quote and sidebar use the same daily return, even when
@@ -286,7 +294,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(next);
   }
-  const reading = debt?.balance ?? current?.value ?? indicator.value;
+  const reading = debt?.balance ?? quote?.value ?? indicator.value;
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
     data-chart={isCta ? "cta" : margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
     {(notice || loadingDaily) && <p className="chart-notice" role="status">{notice ?? "Loading daily history…"}</p>}
@@ -318,7 +326,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         {cta.value > 0 ? "Long" : cta.value < 0 ? "Short" : "Neutral"}
       </span>}
       {cta && <span>SPX {level(cta.close, "index")}</span>}
-      {!isCta && !isDrawdown && change != null && change !== 0 && (debt || candle || !current || current === points.at(-1)) &&
+      {!isCta && !isDrawdown && change != null && change !== 0 && (debt || candle || average || !current || current === points.at(-1)) &&
         <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
           {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
           {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
@@ -327,11 +335,15 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       {bitcoinClose && current && <time className="market-reading-date" dateTime={current.date}>
         Close · {formatDate(current.date)} UTC
       </time>}
-      {!isBitcoin && (current || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + " · " + barTime(current.date)
-        : candle ? candleDate(candle) : observationDate(current?.date ?? indicator.as_of, isCape || !!margin)}
+      {!isBitcoin && (quote || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + " · " + barTime(current.date)
+        : average ? "Daily · " + formatDate(quote?.date) : candle ? candleDate(candle) : observationDate(quote?.date ?? indicator.as_of, isCape || !!margin)}
         {sessionTime && " · " + sessionTime}
         {volatility && (day || liveDay) && " · Delayed"}
         {isLatestBTC && " · In progress (UTC)"}</span>}
+      {average && <span className="market-ratio-average" aria-live="polite" aria-atomic="true">
+        <span>{averageLabel} <b>{level(average.value, "ratio")}</b></span>
+        <span>{candleDate(average)}</span>
+      </span>}
     </div>
     {debt && <MarginStats reading={debt} compare={!!compare}/>}
     {cta && <CtaDetails point={cta}/>}
@@ -346,7 +358,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         <div className="market-plot" ref={plot}>
         {cycle && chart && <CycleGuide chart={chart} first={points[0].date} last={points[points.length - 1].date}/>}
         <svg viewBox="0 0 1000 145" preserveAspectRatio="none" role="img" tabIndex={0}
-          aria-label={indicator.label + " history. " + (compare ? "Yearly growth compared with SPY. " : chart ? chart.interval + " candlesticks. " : "") + "Use left and right arrow keys to explore observations."}
+          aria-label={indicator.label + " history. " + (average ? averageLabel + " of daily ratios. " : compare ? "Yearly growth compared with SPY. " : chart ? chart.interval + " candlesticks. " : "") + "Use left and right arrow keys to explore observations."}
           onPointerMove={selectPointer} onPointerDown={selectPointer} onKeyDown={selectKey}
           onPointerCancel={() => setHover(null)}
           onPointerLeave={event => { if (event.pointerType !== "touch") setHover(null); }} onBlur={() => setHover(null)}>
@@ -383,7 +395,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
           {hover != null && current && <>
             <i className="market-crosshair" style={{left: cursorX}}/>
             <time dateTime={current.date} style={{left: `clamp(7.5ch, ${cursorX}, 100% - 7.5ch)`}}>
-              {day ? barTime(current.date) : observationDate(current.date, isCape || !!margin)}
+              {day ? barTime(current.date) : observationDate(current.date, isCape || !!margin || interval === "monthly")}
             </time>
           </>}
         </div>
@@ -408,8 +420,8 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       <span className="market-down">−100 Short</span><span>0 Neutral</span><span className="market-up">+100 Long</span>
     </div>}
     {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
-      {isPutCall && current && <span className="market-ratio-note" title={indicator.note ?? undefined}>
-        About {Math.round(current.value * 100)} puts per 100 calls. A ratio of 1.00 means equal volume.
+      {isPutCall && quote && <span className="market-ratio-note" title={indicator.note ?? undefined}>
+        About {Math.round(quote.value * 100)} puts per 100 calls. A ratio of 1.00 means equal volume.
       </span>}
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>

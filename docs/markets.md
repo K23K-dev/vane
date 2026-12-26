@@ -4,7 +4,7 @@
 
 ## Market
 
-Each indicator has its own publication schedule. Select a chart to see observation dates. Changing the visible range leaves the calculation windows unchanged.
+Each indicator has its own publication schedule. Select a chart to see observation dates. Changing the visible range leaves moving average and percentile windows unchanged.
 
 | Indicator | Calculation and source |
 | --- | --- |
@@ -20,7 +20,9 @@ Each indicator has its own publication schedule. Select a chart to see observati
 
 The overview loads first. Charts load their full histories on demand. The browser can reuse the overview and matching daily histories for up to 24 hours. The fixed 1986–89 VXO archive can be reused for 30 days. A dash or gap indicates insufficient data.
 
-The put/call chart opens on **5Y**. Choose **All** for daily readings since September 27, 1995. Vane bundles the [Cboe historical series](https://www.cboe.com/us/options/market_statistics/historical_data/) and appends new completed sessions from Cboe’s daily reports. Four dates are absent from Cboe’s early archive (December 16, 1996, June 11, 1998, October 18, 2000 and March 28, 2002). Vane leaves these observations out.
+The put/call chart opens on **5Y**. It shows daily readings for **1M, 3M and 1Y**, weekly averages for **2Y and 5Y**, and monthly averages for **10Y, 30Y and All**. Each reported trading day in the visible range counts equally, including days in partial weeks and months. Weeks start on Monday. On averaged charts, the latest daily ratio and change stay visible while you hover or use the arrow keys to inspect each average and its dates.
+
+The daily archive starts on September 27, 1995. Vane bundles the [Cboe historical series](https://www.cboe.com/us/options/market_statistics/historical_data/) and appends new completed sessions from Cboe’s daily reports. Four dates are absent from Cboe’s early archive (December 16, 1996, June 11, 1998, October 18, 2000 and March 28, 2002). Vane leaves these observations out.
 
 The archive uses the total volume ratio from `pcratioarchive.csv`, then `totalpcarchive.csv`, then `totalpc.csv` through October 4, 2019. Later files take precedence where their dates overlap. From [October 7, 2019](https://cdn.cboe.com/data/us/options/market_statistics/daily/2019-10-07_daily_options) onward, the source is the **TOTAL PUT/CALL RATIO** row in each session’s report. A refresh requests at most four missing reports after the bundled dates. If a report is late, the row shows the date of the last available reading for up to seven days. [Hedging and other trading activity](https://www.cboe.com/insights/posts/how-early-exercise-order-flow-impacts-equity-option-put-call-ratios) can affect the ratio, so it cannot establish market direction or fair value on its own.
 
