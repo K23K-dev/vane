@@ -168,7 +168,14 @@ def _finished(data: Intraday, closing: datetime) -> bool:
 def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[Bar], float | None]:
     try:
         symbol = ("^" if ticker in VOLATILITY else "") + ticker.upper()
-        data = _yahoo(f"v8/finance/chart/{symbol}")["chart"]["result"][0]
+        path = f"v8/finance/chart/{symbol}"
+        data = _yahoo(path)["chart"]["result"][0]
+        # On holidays Yahoo can return only metadata for the 1D index chart.
+        # The wider feed still contains the latest session's five-minute bars.
+        wider = (ticker in VOLATILITY and until >= opening + INTERVAL
+                 and data["meta"]["symbol"] == symbol and not data.get("timestamp"))
+        if wider:
+            data = _yahoo(path, range="5d")["chart"]["result"][0]
         meta = data["meta"]
         if meta["symbol"] != symbol or meta["currency"] != "USD" or meta["dataGranularity"] != "5m":
             return [], None
@@ -198,14 +205,14 @@ def _yahoo_bars(ticker: str, opening: datetime, until: datetime) -> tuple[list[B
                 final.value = price
                 final.high = max(final.high, price)
                 final.low = min(final.low, price)
-            elif ticker in VOLATILITY:
-                # VXN can skip the last three intervals. Preserve the official
-                # point at its own time, without filling the missing candles.
+            else:
+                # ETFs and indices can both skip the final intervals. Preserve
+                # the official point at its own time without filling the gaps.
                 bars.append(Bar(date=closing.astimezone(UTC), open=price, high=price,
                                 low=price, value=price, closing_print=True))
-        # The live chart can arrive before the daily summary, or the daily
-        # provider may still be missing the previous session.
-        prior = meta.get("chartPreviousClose")
+        # A wider chart's baseline predates the entire range. In that case
+        # the dashboard uses only the exact previous session's daily close.
+        prior = None if wider else meta.get("chartPreviousClose")
         return bars, prior if bars and valid_price(prior) else None
     except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError, OverflowError):
         return [], None
@@ -274,7 +281,7 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
         last = opening - INTERVAL
         for bar in bars:
             if bar.closing_print:
-                if (live or ticker not in VOLATILITY or bar is not bars[-1] or bar.date != until
+                if (live or bar is not bars[-1] or bar.date != until
                         or last < opening or last >= until - INTERVAL
                         or not valid_price(bar.value) or not bar.open == bar.high == bar.low == bar.value):
                     return False

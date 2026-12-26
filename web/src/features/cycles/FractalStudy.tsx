@@ -8,7 +8,7 @@ import { LoadingChart } from "../../components/Loading";
 import { analysis } from "../../lib/analysis";
 import { formatDate, signedPct } from "../../lib/format";
 import type { Observation } from "../../lib/market";
-import { findFractals, laterReturn, lookahead, move, type RateDirection } from "./fractals";
+import { findFractals, laterReturn, lookahead, move, rateDirection } from "./fractals";
 import "./Fractals.css";
 
 const periods = [[63, "3M"], [126, "6M"], [252, "1Y"]] as const;
@@ -76,20 +76,26 @@ const Traces = memo(function Traces({chart}: {chart: Chart}) {
   </div>)}</>;
 });
 
-function reading(series: Observation[], index: number) {
+function reading(series: Observation[], index: number, fedFunds?: ReadonlyMap<number, number>) {
   const point = series[index];
-  return point ? [formatDate(point.date), signedPct(move(point.value, series[0].value))] : ["", "—"];
+  if (!point) return ["", "—"];
+  const labels = [formatDate(point.date), signedPct(move(point.value, series[0].value))];
+  if (fedFunds) {
+    const direction = rateDirection(point.date, fedFunds);
+    labels.push(direction ? "Rates " + direction : "Rates unavailable");
+  }
+  return labels;
 }
 
-function Overlay({history, sessions, end, candles, toggle, rates}: {
+function Overlay({history, sessions, end, candles, toggle, fedFunds}: {
   history: Observation[]; sessions: number; end: number; candles: boolean; toggle?: () => void;
-  rates: [RateDirection | undefined, RateDirection | undefined];
+  fedFunds?: ReadonlyMap<number, number>;
 }) {
   const chart = useMemo(() => makePlot(history, end, sessions, candles), [history, end, sessions, candles]);
   const [hover, setHover] = useState<number>();
   const {tracks, boundary, slots, x} = chart;
   const index = hover ?? sessions;
-  const values = tracks.map(track => reading(track.series, index));
+  const values = tracks.map(track => reading(track.series, index, fedFunds));
   function point(event: PointerEvent<HTMLDivElement>) {
     const fraction = pointerFraction(event);
     if (fraction == null) return;
@@ -108,8 +114,8 @@ function Overlay({history, sessions, end, candles, toggle, rates}: {
         <span><i style={{background: color}}/>{i ? "Historical" : "Current"}</span>
         <strong style={{color}}>{values[i][1]}</strong>
         <time>{values[i][0]}</time>
-        {rates[0] && <small title="Fed funds over six months through the last completed month at the comparison date">
-          {rates[i] ? "Rates " + rates[i] : "Rates unavailable"}
+        {values[i][2] && <small title="Fed funds over six months through the last completed month at the displayed date">
+          {values[i][2]}
         </small>}
       </div>)}
       {toggle && <div className="market-segment" role="group" aria-label="Pattern display">
@@ -184,7 +190,7 @@ export default function FractalStudy({history, fedFunds}: {
       <div className="fractal-columns">
         <div className="fractal-main">
           <Overlay key={history[match.end].date + "-" + sessions + bars} history={history} end={match.end} sessions={sessions}
-            rates={[currentRates, match.rates]} candles={candles && bars} toggle={candles ? () => setBars(!bars) : undefined}/>
+            fedFunds={fedFunds} candles={candles && bars} toggle={candles ? () => setBars(!bars) : undefined}/>
           <dl className="market-context">
             <div><dt>Match rank</dt><dd>#{rank + 1} <span>of {matches.length}</span></dd></div>
             <div><dt>Pattern gap</dt><dd>{match.gap.toFixed(2)} pp</dd></div>

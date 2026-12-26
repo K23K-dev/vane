@@ -10,6 +10,17 @@ DAY = timedelta(days=1)
 CLOSE_GRACE = timedelta(minutes=15)
 OPEN = time(9, 30)
 
+# Exceptional full-day NYSE closures since the start of the 1990 equity archive.
+_EXCHANGE_CLOSURES = frozenset({
+    date(1994, 4, 27),  # Nixon
+    date(2001, 9, 11), date(2001, 9, 12), date(2001, 9, 13), date(2001, 9, 14),
+    date(2004, 6, 11),  # Reagan
+    date(2007, 1, 2),  # Ford
+    date(2012, 10, 29), date(2012, 10, 30),  # Hurricane Sandy
+    date(2018, 12, 5),  # Bush
+    date(2025, 1, 9),  # Carter
+})
+
 
 def regular_close(day: date) -> datetime:
     """Regular close on a trading day, including recurring short sessions."""
@@ -23,18 +34,21 @@ def trading_day(day: date) -> bool:
     # Recurring NYSE closures. A Saturday New Year's Day is not observed on Friday.
     # https://www.nyse.com/markets/hours-calendars
     weekday = day.weekday()
-    if weekday >= 5:
+    if weekday >= 5 or day in _EXCHANGE_CLOSURES:
         return False
     if weekday == 0 and (
-        (day.month in (1, 2) and 15 <= day.day <= 21)
+        (day.month == 1 and day.year >= 1998 and 15 <= day.day <= 21)  # MLK Day
+        or (day.month == 2 and 15 <= day.day <= 21)
         or (day.month == 5 and day.day >= 25) or (day.month == 9 and day.day <= 7)
     ):
         return False
     if day.month == 11 and weekday == 3 and 22 <= day.day <= 28:
         return False
-    if day == easter(day.year) - 2 * DAY or day == date(2025, 1, 9):
+    if day == easter(day.year) - 2 * DAY:
         return False
     for month, number in ((1, 1), (6, 19), (7, 4), (12, 25)):
+        if month == 6 and day.year < 2022:  # Juneteenth
+            continue
         holiday = date(day.year, month, number)
         if holiday.weekday() == 5 and month != 1:
             holiday -= DAY
@@ -49,11 +63,13 @@ def federal_session_on_or_before(day: date) -> date:
     """Last day common to equity and federal feeds, inclusive."""
     while True:
         # Federal holidays when equities can still trade.
+        mlk = day.year >= 1986 and day.month == 1 and day.weekday() == 0 and 15 <= day.day <= 21
+        first_juneteenth = day == date(2021, 6, 18)
         columbus = day.month == 10 and day.weekday() == 0 and 8 <= day.day <= 14
         veterans = date(day.year, 11, 11)
         observed = veterans + {5: -DAY, 6: DAY}.get(veterans.weekday(), timedelta())
         new_year_eve = (day.month, day.day, day.weekday()) == (12, 31, 4)
-        if trading_day(day) and not (columbus or day == observed or new_year_eve):
+        if trading_day(day) and not (mlk or first_juneteenth or columbus or day == observed or new_year_eve):
             return day
         day -= DAY
 

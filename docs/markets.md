@@ -32,7 +32,9 @@ If a Signals refresh fails, Vane keeps the previous chart and results together w
 
 With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY, QQQ, VIX and VXN open on **1D** once bars are available. Times show the end of each completed five-minute interval during regular U.S. stock trading hours. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
 
-The indicator table and **1D** chart use the same previous trading session's close, even after the official daily close arrives. If daily history skips that session, Vane uses the previous close supplied with the intraday bars. For a settled sector with a missing baseline, the grid can use the closing return from a complete batch of all 11 sector quotes. A dash means Vane could not verify the return.
+When the final candles are missing, Vane can show the **Official close** as a separate point at the closing time. Missing intervals stay empty. If Yahoo returns an empty one-day chart for VIX or VXN, Vane checks the five-day feed and keeps only the requested session.
+
+The indicator table and **1D** chart use the same previous trading session's close, even after the official daily close arrives. If daily history skips that session, Vane can use the previous close supplied with a one-day feed. The five-day fallback requires the previous session's daily close. For a settled sector with a missing baseline, the grid can use the closing return from a complete batch of all 11 sector quotes. A dash means Vane could not verify the return.
 
 [Yahoo Finance delays Cboe indices by 15 minutes](https://help.yahoo.com/kb/finance/article-exchanges-data-delays-sln2310.html). VIX and VXN can appear further behind while the next candle completes or the dashboard waits to refresh. Dip signals still compare SPX and VIX closes from the same date.
 
@@ -62,6 +64,8 @@ Vane checks every eligible trading day, regardless of the month or day of the ye
 Each path starts at the close just before its first session. Vane expresses each daily open, high, low and close as a percentage change from that starting price. The gap is the root mean square difference between corresponding prices, in percentage points. A smaller gap means a closer pattern. Only complete candle windows qualify. If the current window lacks candles, Vane switches the entire search to closes and labels it.
 
 **Price + rates** puts matches with the same interest rate trend first, then sorts each group by price gap. The trend compares the previous completed month's [average effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) with six months earlier. A rise or fall of at least 25 basis points counts as rising or falling. Smaller changes count as steady. The rate is a historical proxy for policy direction. **Price only** ignores the rate trend and is the fallback if the current comparison lacks data.
+
+The rate labels above the charts follow the dates you inspect. The match list keeps the trend at each match date. Cycles checks for newly published rates independently of SPX updates.
 
 The two candlestick charts share a scale. Switch to lines to overlay the closes. The shaded area shows the next 42, 63 or 126 trading sessions for the 3M, 6M or 1Y window, respectively. Returns start at the historical match close. Vane stops the chart and hides any returns that would reach the current window. Later outcomes never affect the ranking.
 

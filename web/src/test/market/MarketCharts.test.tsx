@@ -93,6 +93,37 @@ it("uses the actual timestamp of a separately published index closing print", ()
   expect(vxn?.candle?.value).toBe(22);
 });
 
+it("shows an ETF auction separately from missing candles and uses the previous daily VIX close", async () => {
+  const day = "2026-12-24", previous = "2026-12-23";
+  const spy = series([{date: previous, value: 734.44}, {date: day, value: 740.23}]);
+  const vix = series([{date: previous, value: 15.68}, {date: day, value: 14.82}], "vix");
+  const data = {...marketData(spy, vix), expected_session: day, intraday_enabled: true};
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    configured: true, source: "Yahoo Finance", session: day, previous_session: previous,
+    bars: {
+      spy: [
+        {date: day + "T17:45:00Z", open: 739, low: 738, high: 740, value: 739.30},
+        {date: day + "T18:00:00Z", open: 740.23, low: 740.23, high: 740.23, value: 740.23, closing_print: true},
+      ],
+      vix: [{date: day + "T18:10:00Z", open: 14.89, low: 14.82, high: 14.92, value: 14.82}],
+    },
+  })));
+  const {container} = render(<MarketOverview {...marketProps} data={data}/>);
+  const chart = within(screen.getByRole("region", {name: "S&P 500 history"}));
+  expect(await chart.findByRole("group", {name: "Closing price"})).toHaveTextContent("Official close740.23");
+  expect(container.querySelectorAll(".market-candles rect")).toHaveLength(1);
+  expect(chart.getByText(/13:00 ET/)).toBeVisible();
+  expect(chart.getByText("+0.79%")).toBeVisible();
+  fireEvent.keyDown(chart.getByRole("img"), {key: "ArrowLeft"});
+  expect(chart.getByRole("group", {name: "Candle prices"})).toHaveTextContent("5 min");
+  expect(chart.getByText("+0.66%")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", {name: "View S&P 500 volatility history"}));
+  const index = within(screen.getByRole("region", {name: "S&P 500 volatility history"}));
+  expect(index.getByText("1D")).toHaveAttribute("aria-pressed", "true");
+  expect(index.getByText(/13:15 ET/)).toBeVisible();
+  expect(index.getByText("-0.86 pts")).toBeVisible();
+});
+
 it("marks lagging closes and suspends stale dip signals when the session advances before the snapshot", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-12-16T20:59:00Z"));

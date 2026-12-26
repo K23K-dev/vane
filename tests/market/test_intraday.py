@@ -270,8 +270,12 @@ def yahoo(monkeypatch):
     def handle(req):
         calls.append(req)
         assert "authorization" not in req.headers and req.url.host == "query1.finance.yahoo.com"
-        assert req.url.params["interval"] == "5m" and req.url.params["range"] == "1d"
+        assert req.url.params["interval"] == "5m"
         assert req.url.params["includePrePost"] == "false"
+        if req.url.params["range"] == "5d":
+            assert req.url.path == "/v8/finance/chart/^VIX"
+            return httpx.Response(200, json={"chart": {"result": [charts["^VIX-5d"]]}})
+        assert req.url.params["range"] == "1d"
         if req.url.path == "/v7/finance/spark":
             assert set(req.url.params["symbols"].split(",")) == SECTORS.keys()
             return httpx.Response(200, json={"spark": {"result": sectors}})
@@ -333,6 +337,19 @@ def test_yahoo_never_replaces_newer_bars_with_an_older_batch(yahoo):
     second = feed.read(NOW + timedelta(minutes=5))
     assert second.warning and second.bars["qqq"] == first.bars["qqq"]
     assert not feed.read(NOW + timedelta(days=1)).bars["qqq"]
+
+
+def test_empty_index_fallback_never_imports_stale_bars_or_a_different_symbol(yahoo):
+    _, charts, _ = yahoo
+    wider = charts["^VIX-5d"] = charts["^VIX"]
+    charts["^VIX"] = {"meta": wider["meta"].copy(), "timestamp": []}
+    wider["meta"]["symbol"] = "^VXN"
+    assert not intraday.YahooFeed().read(NOW).bars["vix"]
+    wider["meta"]["symbol"] = "^VIX"
+    wider["timestamp"] = [stamp - 86400 for stamp in wider["timestamp"]]
+    stale = intraday.YahooFeed().read(NOW)
+    assert not stale.bars["vix"] and "vix" not in stale.previous_closes
+    assert stale.bars["vxn"] and not stale.warning
 
 
 def test_volatility_uses_each_index_clock_and_never_invalidates_etfs(yahoo):
@@ -574,6 +591,39 @@ def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, share
     tomorrow = other.read(NOW + timedelta(days=1))
     assert tomorrow.session > first.session and not tomorrow.bars["spy"] and len(calls) == 10
     assert not tomorrow.sectors
+
+
+def test_holiday_chart_recovers_missing_index_and_keeps_etf_close_separate_in_cache(yahoo, shared):
+    calls, charts, sectors = yahoo
+    close = datetime(2026, 12, 24, 18, tzinfo=UTC)
+    bell = int(close.timestamp())
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = bell
+    for symbol, chart in charts.items():
+        end = bell + 900 if symbol.startswith("^") else bell
+        chart["meta"].update(regularMarketTime=end, regularMarketPrice=104)
+        chart["timestamp"] = list(range(end - 1200, end + 1, 300))
+    # The SPY feed has two empty intervals and an unrelated trade at the bell.
+    charts["SPY"]["indicators"]["quote"][0]["close"] = [99, 100, None, None, 101]
+    # Neither the metadata-only 1D response nor the start of the 5D chart
+    # supplies a usable previous-session close.
+    wider = charts["^VIX-5d"] = charts["^VIX"]
+    charts["^VIX"] = {"meta": {**wider["meta"], "chartPreviousClose": 104}}
+    wider["timestamp"][0] -= 86400
+    now = close + timedelta(days=1)
+    first = intraday.YahooFeed(QuoteCache()).read(now)
+    assert not first.warning and first.refresh_at == datetime(2026, 12, 28, 14, 30, tzinfo=UTC)
+    assert [(b.date, b.value, b.closing_print) for b in first.bars["spy"]] == [
+        (close - timedelta(minutes=20), 99, False),
+        (close - timedelta(minutes=15), 100, False),
+        (close, 104, True),
+    ]
+    assert [b.value for b in first.bars["vix"]] == [100, 101, 104]
+    assert first.bars["vix"][-1].date == close + timedelta(minutes=10)
+    assert first.previous_session.isoformat() == "2026-12-23"
+    assert "vix" not in first.previous_closes
+    shared.get.return_value = shared.set.call_args.args[1]
+    assert intraday.YahooFeed(QuoteCache()).read(now) == first and len(calls) == 6
 
 
 @pytest.mark.parametrize("offset", [-86400, -300, 300])

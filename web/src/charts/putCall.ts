@@ -17,13 +17,14 @@ export function putCallAverages(points: Observation[], interval: Interval): Aver
   for (let start = 0; start < points.length;) {
     const startDate = points[start].date;
     const key = period(startDate);
-    let sum = points[start].value;
+    // Cboe reports hundredths. Sum integers so rounding ties survive until display.
+    let hundredths = Math.round(points[start].value * 100);
     let end = start + 1;
     while (end < points.length && period(points[end].date) === key) {
-      sum += points[end].value;
+      hundredths += Math.round(points[end].value * 100);
       end++;
     }
-    averages.push({startDate, date: points[end - 1].date, value: sum / (end - start)});
+    averages.push({startDate, date: points[end - 1].date, value: hundredths / (100 * (end - start))});
     start = end;
   }
   return averages;

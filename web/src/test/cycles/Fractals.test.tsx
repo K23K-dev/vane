@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import FractalStudy from "../../features/cycles/FractalStudy";
 import { findFractals, laterReturn, rateDirection } from "../../features/cycles/fractals";
 import type { Observation } from "../../lib/market";
@@ -97,6 +97,30 @@ it("keeps the visible selection when rate trends change its rank", async () => {
   await user.click(screen.getByRole("button", {name: "Price only"}));
   expect(screen.getByRole("button", {name: /1 Dec 14, 2018/, pressed: true})).toBeVisible();
   expect(screen.getByText("Pattern gap").nextElementSibling).toHaveTextContent("0.00 pp");
+});
+
+it("shows each cursor date's rate trend without changing the match ranking", () => {
+  const history = [...sessions("2018-12-14", 64), ...sessions("2019-03-14", 63), ...sessions("2026-12-24", 64)];
+  const fedFunds = new Map([
+    [2018 * 12 + 4, 1], [2018 * 12 + 10, 2], [2018 * 12 + 6, 2], [2019 * 12, 2],
+    [2026 * 12 + 1, 3.88], [2026 * 12 + 7, 3.63], [2026 * 12 + 4, 3.63], [2026 * 12 + 10, 3.88],
+  ]);
+  render(<FractalStudy history={history} fedFunds={fedFunds}/>);
+  const plot = screen.getByRole("slider");
+  const current = screen.getByText("Current").parentElement!;
+  const historical = screen.getByText("Historical").parentElement!;
+  expect(current).toHaveTextContent(/Dec 24, 2026.*Rates rising/);
+  expect(historical).toHaveTextContent(/Dec 14, 2018.*Rates rising/);
+  vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 0, 500, 200));
+  fireEvent(plot, new MouseEvent("pointermove", {clientX: 20, bubbles: true}));
+  expect(current).toHaveTextContent(/Sep \d+, 2026.*Rates falling/);
+  expect(historical).toHaveTextContent(/Sep \d+, 2018.*Rates unavailable/);
+  expect(screen.getByRole("button", {name: /Dec 14, 2018 Rates rising/, pressed: true})).toBeVisible();
+  fireEvent.keyDown(plot, {key: "End"});
+  expect(current).not.toHaveTextContent("Rates");
+  expect(historical).toHaveTextContent(/Feb \d+, 2019.*Rates steady/);
+  fireEvent.keyDown(plot, {key: "Escape"});
+  expect(current).toHaveTextContent(/Dec 24, 2026.*Rates rising/);
 });
 
 it("ranks by the matched period alone, omitting any outcomes that touch the current window", () => {

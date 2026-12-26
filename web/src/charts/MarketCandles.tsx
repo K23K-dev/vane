@@ -86,6 +86,9 @@ export function candleDate(bar: Pick<Candle, "startDate" | "date">) {
 }
 
 export function CandleDetails({ bar, interval }: { bar: Candle; interval: string }) {
+  if (bar.closing_print) return <div className="market-ohlc" role="group" aria-label="Closing price">
+    <span>Official close</span><span>{bar.value.toFixed(2)}</span>
+  </div>;
   const prices = [["Open", bar.open], ["High", bar.high], ["Low", bar.low], ["Close", bar.value]] as const;
   return <div className="market-ohlc" role="group" aria-label="Candle prices">
     <span>{interval}</span>
@@ -103,8 +106,11 @@ export const CandleMarks = memo(function CandleMarks({ chart, y }: { chart: Cand
   const width = Math.min(32, 690 / chart.slots);
   return <g className="market-candles">{chart.bars.map(bar => {
     const x = candleX(bar, chart.slots);
-    const open = y(bar.open);
     const close = y(bar.value);
+    // A round cap keeps the single closing point circular on a stretched chart.
+    if (bar.closing_print) return <line key={bar.date} x1={x} x2={x} y1={close} y2={close}
+      stroke="var(--chart-color)" strokeLinecap="round" strokeWidth={5} vectorEffect="non-scaling-stroke"/>;
+    const open = y(bar.open);
     const height = Math.max(.7, Math.abs(open - close));
     const color = bar.value === bar.open ? "var(--muted)" : bar.value > bar.open ? "var(--purchase)" : "var(--sale)";
     return <g key={bar.date} color={color}>

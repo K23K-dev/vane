@@ -1,4 +1,4 @@
-import { shortDate, shortMonth } from "../lib/format";
+import { shortDate, shortMonth, yearOnly } from "../lib/format";
 
 export function priceScale(min: number, max: number, intervals = 5) {
   if (min >= max) return { step: 0, ticks: min === max ? [min] : [] };
@@ -31,17 +31,19 @@ const dayMs = 86_400_000;
 export function dateTicks(x0: number, end: number) {
   if (end <= x0) return [];
   const dx = end - x0;
+  const ticks = (count: number, format: Intl.DateTimeFormat) =>
+    Array.from({length: count + 1}, (_, i) => ({ label: format.format(x0 + i * dx / count), left: 100 * i / count }));
   if (dx >= 3 * 365 * dayMs) {
     const first = new Date(x0).getUTCFullYear();
     const span = new Date(end).getUTCFullYear() - first;
     const count = span === 10 ? 5 : Math.min(6, span);
-    return Array.from({length: count + 1}, (_, i) => ({
-      label: String(first + Math.round(i * span / count)), left: 100 * i / count,
-    }));
+    const years = ticks(count, yearOnly);
+    // Leap days can put two evenly spaced ticks in the same year.
+    return years.some((tick, i) => tick.label === years[i - 1]?.label) ? ticks(count - 1, yearOnly) : years;
   }
   const format = dx < 6 * 31 * dayMs ? shortDate : shortMonth;
   const count = Math.max(1, Math.min(6, Math.floor(dx / dayMs)));
-  return Array.from({length: count + 1}, (_, i) => ({ label: format.format(x0 + i * dx / count), left: 100 * i / count }));
+  return ticks(count, format);
 }
 
 export function timeAxis(start:number, end:number) {

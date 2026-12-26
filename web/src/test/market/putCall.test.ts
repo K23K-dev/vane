@@ -1,5 +1,17 @@
 import { expect, it } from "vitest";
 import { putCallAverages } from "../../charts/putCall";
+import { level } from "../../lib/market";
+
+it.each(["weekly", "monthly"] as const)("keeps exact %s ties until the displayed ratio is rounded", interval => {
+  const [average] = putCallAverages([
+    {date: "2025-01-21", value: .72},
+    {date: "2025-01-22", value: .76},
+    {date: "2025-01-23", value: .78},
+    {date: "2025-01-24", value: .76},
+  ], interval);
+  expect(average.value).toBe(.755);
+  expect(level(average.value, "ratio")).toBe("0.76");
+});
 
 it("groups put/call readings by Monday-start week even across New Year", () => {
   const daily = [

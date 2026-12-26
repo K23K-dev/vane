@@ -20,6 +20,7 @@ class TabCache {
   backtest?: BacktestSession;
   projection?: { plan: Plan; real: boolean; source: string };
   treasury?: { rates: Price[]; received: number };
+  fedFunds?: { rates: ReadonlyMap<number, number>; received: number; revision: number };
   readonly crypto = new Map<string, { data: CryptoPreview; received: number; revision: number }>();
   readonly histories = new Map<string, HistoryEntry>();
   earnings?: { data: Earnings; day: string };
