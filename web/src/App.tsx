@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, ChartCandlestick, Landmark, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
+import { Activity, CalendarDays, ChartCandlestick, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -10,7 +10,6 @@ import { TabCacheProvider } from "./lib/tabCache";
 
 const loaders = {
   market: undefined,
-  macro: () => import("./features/macro/Macro"),
   cycles: () => import("./features/cycles/MarketCycles"),
   signals: () => import("./features/signals/MarketSignals"),
   technicals: () => import("./features/technicals/Technicals"),
@@ -19,7 +18,6 @@ const loaders = {
   backtest: () => import("./features/backtest/Backtest"),
   projection: () => import("./features/projection/Projection"),
 };
-const Macro = lazyView(loaders.macro);
 const MarketCycles = lazyView(loaders.cycles);
 const MarketSignals = lazyView(loaders.signals);
 const Technicals = lazyView(loaders.technicals);
@@ -31,7 +29,6 @@ const backtestEnabled = import.meta.env.VITE_HOSTED_RESEARCH === "1"
   || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const views = ([
   { id: "market", label: "Market", icon: LayoutDashboard },
-  { id: "macro", label: "Macro", icon: Landmark },
   { id: "cycles", label: "Cycles", icon: Waves },
   { id: "signals", label: "Signals", icon: Activity },
   { id: "technicals", label: "Technicals", icon: ChartCandlestick },
@@ -216,7 +213,6 @@ function Dashboard() {
             window.history.replaceState(window.history.state, "", open ? bitcoinUrl : "/");
             setPage({ view: "market", cryptoOpen: open });
           }}/>}
-        {view === "macro" && <Macro/>}
         {view === "cycles" && <MarketCycles {...market}/>}
         {view === "signals" && <MarketSignals {...market}/>}
         {view === "technicals" && <Technicals symbol={symbol} onSymbolChange={selectTicker}/>}

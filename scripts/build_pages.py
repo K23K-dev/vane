@@ -18,7 +18,7 @@ from backend.calendars.backup import load_backup
 from backend.calendars.economic import build_claims_schedule
 from backend.feed_http import calendar_client, market_client
 from backend.health import reading
-from backend.market import macro, vxo
+from backend.market import fed_funds, vxo
 from backend.market.fred_daily import build_daily
 from backend.market.sessions import DAY, EASTERN, federal_session_on_or_before
 from backend.settings import PAGES_URL
@@ -56,20 +56,24 @@ def _write_freshness(output: Path, now: datetime, feeds: dict[str, dict]) -> Non
             log.warning("%s — %s", name, message)
 
 
-def build_macro(client: httpx.Client, now: datetime) -> macro.MacroSnapshot:
+def build_fed_funds(client: httpx.Client, now: datetime, output: Path) -> dict:
+    today = now.astimezone(EASTERN).date()
+    fallback = False
     try:
-        saved = macro.published_macro(client, now)
-    except (httpx.HTTPError, ValueError):
-        saved = None
+        saved = fed_funds.download(client, today, published=True)
+    except (httpx.HTTPError, ValueError, csv.Error):
+        saved = []
     try:
-        fresh = macro.download_macro(client, now)
-        macro.check_update(fresh, saved)
-        return fresh
-    except macro.FETCH_ERRORS as exc:
-        if saved is None:
-            raise RuntimeError("No validated macro history. Leaving the previous site intact.") from exc
-        log.warning("Keeping macro data from %s (%s).", saved.as_of, type(exc).__name__)
-        return saved.model_copy(update={"stale": True})
+        rows = fed_funds.download(client, today, published=False)
+        if saved and rows[-1][0] < saved[-1][0]:
+            raise ValueError("Fed funds history lost its latest month")
+    except (httpx.HTTPError, ValueError, csv.Error) as exc:
+        if not saved:
+            raise RuntimeError("No verified Fed funds rates. Leaving the previous site intact.") from exc
+        rows = saved
+        fallback = True
+    atomic_write(output / fed_funds.FILE, fed_funds.as_csv(rows))
+    return reading(rows[-1][0], fallback=fallback)
 
 
 def build_backtest(client: httpx.Client, now: datetime, output: Path, tsp: Path | None) -> dict[str, dict]:
@@ -138,17 +142,7 @@ def build(output: Path, now: datetime, *, refresh_bls: bool, tsp: Path | None = 
     if now - schedule.fetched_at > 8 * DAY:
         bls["status"] = "stale"
 
-    current = build_macro(client, now)
-    atomic_write(output / macro.MACRO_FILE, current.model_dump_json().encode())
-    periods = {name: series[-1][0] for name, series in current.series.items()}
-    monthly = reading(current.as_of, fallback=current.stale, observations=periods)
-    # A fresh download may still omit a release. Allow two months for publication
-    # or two quarters for GDP, whose observation dates mark the start of a quarter.
-    today = now.astimezone(EASTERN).date()
-    lagging = [name for name, day in periods.items()
-               if (today.year - day.year) * 12 + today.month - day.month >= (9 if name == "gdp" else 3)]
-    if lagging:
-        monthly.update(status="stale", lagging=lagging)
+    rates = build_fed_funds(client, now, output)
     # The VXO archive ended in 1989. Republish it without repeatedly fetching FRED.
     try:
         rows = vxo.download_vxo(client, published=True)
@@ -173,7 +167,7 @@ def build(output: Path, now: datetime, *, refresh_bls: bool, tsp: Path | None = 
         atomic_write(output / "fred-claims.json", claims.model_dump_json().encode())
     feeds = {
         "bls": bls,
-        "macro": monthly,
+        "fedfunds": rates,
         "vxo": {"status": "fixed", "as_of": rows[-1][0]},
         "fred_daily": fred,
         "claims": reading(claims.fetched_at if claims else None, fallback=bool(claims and claims.fetched_at != now)),
@@ -181,7 +175,7 @@ def build(output: Path, now: datetime, *, refresh_bls: bool, tsp: Path | None = 
     }
     _write_freshness(output, now, feeds)
     atomic_write(output / "index.html", Path(__file__).with_name("sources.html").read_bytes())
-    print(f"Verified BLS {schedule.fetched_at.isoformat()}, macro {current.as_of.isoformat()}, {len(rows)} VXO closes.")
+    print(f"Verified BLS {schedule.fetched_at.isoformat()}, Fed funds {rates['as_of']}, {len(rows)} VXO closes.")
 
 
 if __name__ == "__main__":

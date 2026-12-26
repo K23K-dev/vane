@@ -16,7 +16,9 @@ from backend.cache import DiskCache
 from backend.health import observe, observe_market, pending_closes
 from backend.market.bitcoin import BTC_START, bitcoin
 from backend.market.crypto_sentiment import crypto_sentiment
+from backend.market.fed_funds import fed_funds_history
 from backend.market.indicators import (
+    FED_FUNDS,
     MONTHLY_INDICATORS,
     PUT_CALL,
     VXO,
@@ -27,7 +29,6 @@ from backend.market.indicators import (
     _indicator,
 )
 from backend.market.intraday import FUNDS, INTERVAL, INTRADAY_SYMBOLS, Intraday, TiingoFeed, YahooFeed
-from backend.market.macro import MacroSnapshot, macro_snapshot
 from backend.market.sessions import CLOSE_GRACE, DAY, EASTERN, latest_close, next_open, session
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
@@ -135,15 +136,6 @@ def intraday(request: Request, response: Response, stream: bool = False) -> Intr
     return read()
 
 
-@router.get("/api/macro")
-def macro(service: Annotated[MarketService, Depends(market_service)]) -> MacroSnapshot:
-    snapshot = macro_snapshot(service.cache)
-    observe("macro", snapshot.as_of if snapshot else None, fallback=bool(snapshot and snapshot.stale))
-    if snapshot is None:
-        raise HTTPException(status_code=503, detail="Macro data unavailable", headers={"Retry-After": "300"})
-    return snapshot
-
-
 @router.get("/api/market")
 def market(snapshot: Snapshot) -> MarketSnapshot:
     return snapshot
@@ -230,6 +222,14 @@ def historical_volatility(service: Annotated[MarketService, Depends(market_servi
     if not rows:
         raise HTTPException(status_code=503, detail="VXO history unavailable")
     return _indicator(VXO, rows)
+
+
+@router.get("/api/market/history/fedfunds")
+def monthly_fed_funds(service: Annotated[MarketService, Depends(market_service)]) -> MarketIndicator:
+    rows = fed_funds_history(service.cache, datetime.now(EASTERN).date())
+    if not rows:
+        raise HTTPException(status_code=503, detail="Fed funds history unavailable")
+    return _indicator(FED_FUNDS, rows)
 
 
 @router.get("/api/market/history/{indicator_id}")

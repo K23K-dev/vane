@@ -1,6 +1,6 @@
 # Vane
 
-[Vane](https://vane.k23k.dev) tracks U.S. markets, the economy and Bitcoin. Study market cycles, backtest portfolios, project their growth, explore options or check upcoming earnings and economic releases.
+[Vane](https://vane.k23k.dev) tracks U.S. markets and Bitcoin. Study market cycles, backtest portfolios, project their growth, explore options or check upcoming earnings and economic releases.
 
 ## Run locally
 

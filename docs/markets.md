@@ -20,6 +20,8 @@ Each indicator has its own publication schedule. Select a chart to see observati
 
 The overview loads first. Charts load their full histories on demand. The browser can reuse the overview and matching daily histories for up to 24 hours. The fixed 1986–89 VXO archive can be reused for 30 days. A dash or gap indicates insufficient data.
 
+The market API also provides daily Treasury yields, the 10-year minus 2-year yield spread and the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr) under the [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse).
+
 The put/call chart opens on **5Y**. It shows daily readings for **1M, 3M and 1Y**, weekly averages for **2Y and 5Y**, and monthly averages for **10Y, 30Y and All**. Each reported trading day in the visible range counts equally, including days in partial weeks and months. Weeks start on Monday. On averaged charts, the latest daily ratio and change stay visible while you hover or use the arrow keys to inspect each average and its dates.
 
 The daily archive starts on September 27, 1995. Vane bundles the [Cboe historical series](https://www.cboe.com/us/options/market_statistics/historical_data/) and appends new completed sessions from Cboe’s daily reports. Four dates are absent from Cboe’s early archive (December 16, 1996, June 11, 1998, October 18, 2000 and March 28, 2002). Vane leaves these observations out.
@@ -47,16 +49,6 @@ The score describes a hypothetical trend follower. It cannot tell you how much m
 
 CTA history starts in January 2000. Each score uses the 253 SPX closes ending on that day, including 1999 closes where needed. Changing the chart period only changes the visible dates.
 
-## Macro
-
-[U.S. macro](http://127.0.0.1:8765/?view=macro) uses [FRED](https://fred.stlouisfed.org/) data. Select a reading to chart it. Hover over the chart or use the arrow keys to see other indicators for the same month. CPI and interest rates have optional comparison lines. Real GDP follows the last completed quarter. The dates refer to the periods measured. Releases come later and can be revised.
-
-- CPI, core CPI, M2 growth, real GDP and industrial output compare with the same period a year earlier. A missing comparison leaves a gap. Payrolls show the monthly change in nonfarm jobs.
-- Fed funds and Treasury yields are monthly averages. The yield curve shows the 10-year yield minus the 2-year yield in percentage points. Daily rates remain available through the market API, including the [New York Fed effective federal funds rate](https://www.newyorkfed.org/markets/reference-rates/effr) under the [New York Fed terms](https://www.newyorkfed.org/privacy/termsofuse).
-- The [Sahm rule](https://fred.stlouisfed.org/series/SAHMCURRENT) compares the three-month average unemployment rate with its low over the previous year. The dashed line marks 0.50 percentage points. [Recession shading](https://fred.stlouisfed.org/series/USREC) uses dates identified after the fact.
-
-Vane caches macro data for 15 minutes on Vercel and six hours locally. If a refresh fails, it can serve the last verified data for up to seven days with a warning.
-
 ## Market cycles
 
 [Cycles](http://127.0.0.1:8765/?view=cycles) compares the current SPX pattern with earlier SPX periods. Returns exclude dividends.
@@ -69,7 +61,7 @@ Vane checks every eligible trading day, regardless of the month or day of the ye
 
 Each path starts at the close just before its first session. Vane expresses each daily open, high, low and close as a percentage change from that starting price. The gap is the root mean square difference between corresponding prices, in percentage points. A smaller gap means a closer pattern. Only complete candle windows qualify. If the current window lacks candles, Vane switches the entire search to closes and labels it.
 
-**Price + rates** puts matches with the same interest rate trend first, then sorts each group by price gap. The trend compares the previous completed month's average effective fed funds rate with six months earlier. A rise or fall of at least 25 basis points counts as rising or falling. Smaller changes count as steady. The rate is a historical proxy for policy direction. **Price only** ignores the rate trend and is the fallback if the current comparison lacks data.
+**Price + rates** puts matches with the same interest rate trend first, then sorts each group by price gap. The trend compares the previous completed month's [average effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) with six months earlier. A rise or fall of at least 25 basis points counts as rising or falling. Smaller changes count as steady. The rate is a historical proxy for policy direction. **Price only** ignores the rate trend and is the fallback if the current comparison lacks data.
 
 The two candlestick charts share a scale. Switch to lines to overlay the closes. The shaded area shows the next 42, 63 or 126 trading sessions for the 3M, 6M or 1Y window, respectively. Returns start at the historical match close. Vane stops the chart and hides any returns that would reach the current window. Later outcomes never affect the ranking.
 

@@ -57,9 +57,9 @@ Each Vercel worker checks memory first. Workers in the same region can reuse a v
 
 Backtest uses the validated TSP share price file and three-month Treasury yields on Pages. The workflow downloads the official TSP CSV with PowerShell and checks all 16 funds before publication. Vercel also checks the original providers when the published data trails the latest U.S. session. The separate stock and ETF archive is historical and ends in November 2017.
 
-Vercel reads the validated macro series, 1986–89 VXO closes, daily yields and volatility backups, and weekly claims schedule from Pages. Local development continues to query FRED directly. A failed download can reuse the previous verified copy with its original timestamp. Macro and claims expire after seven days. The VXO archive is fixed. Missing daily backups or claims fall back to the original publishers or the New York Fed. A missing required file stops publication, leaving the previous site in place.
+Vercel reads the monthly Fed funds rates for Cycles, 1986–89 VXO closes, daily yields and volatility backups, and weekly claims schedule from Pages. Local development queries FRED directly. The Fed funds file must contain consecutive monthly averages from July 1954 through at least two months before the current month. The VXO archive is fixed. Missing daily backups or claims fall back to the original publishers or the New York Fed. A missing required file stops publication, leaving the previous site in place.
 
-Each build publishes `freshness.json` with dates and status for seven feeds. Actions warns when a feed is missing, late or using a backup. For macro and daily FRED data, check `lagging` for the individual series affected.
+Each build publishes `freshness.json` with dates and status for seven feeds. Actions warns when a feed is missing, late or using a backup. For daily FRED data, check `lagging` for the individual series affected.
 
 After the Pages job, **Check deployed data** reads [data health](#data-health) on the existing 15:23 UTC weekday and 10:23 UTC Saturday runs, plus manual runs on `main`. A stale or missing primary feed or an unreadable report fails the check. Dated fallbacks and issues with the daily FRED and claims backups produce warnings. Failure notifications follow your GitHub Actions settings.
 
@@ -86,7 +86,7 @@ The evening job checks Shiller P/E and FINRA margin debt. If either release is s
 
 The dashboard and data health report use Eastern dates. From the 8th, Vane expects the current month's provisional [Shiller P/E](https://datahub.io/core/s-and-p-500). From the 22nd, it expects the previous month's [FINRA balance](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics). These are monitoring thresholds. Older readings show their month on the dashboard and count as stale in the health report.
 
-Signals, Cycles and CTA use the same daily market histories. Options and Technicals request the selected ticker on demand. Technicals checks again after the next session closes and retries delayed bars. Projection uses the user's inputs. The hosted macro, fund and rate responses have a 15-minute CDN lifetime.
+Signals, Cycles and CTA use the same daily market histories. Cycles loads monthly rates separately from `/api/market/history/fedfunds`. Options and Technicals request the selected ticker on demand. Technicals checks again after the next session closes and retries delayed bars. Projection uses the user's inputs. Monthly Fed funds rates and hosted Backtest responses have a 15-minute CDN lifetime.
 
 Vane keeps three snapshots per feed. Each successful market publication also saves a small private overview for the same day. If that overview is missing or invalid, Vane builds it from the full snapshot. If the latest full snapshot fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
 

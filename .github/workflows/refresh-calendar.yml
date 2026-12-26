@@ -18,7 +18,7 @@ on:
       - scripts/sources.html
       - backend/backtest/public.py
       - backend/health.py
-      - backend/market/macro.py
+      - backend/market/fed_funds.py
       - backend/market/sessions.py
       - backend/market/fred_daily.py
       - backend/market/history_csv.py
@@ -60,7 +60,7 @@ jobs:
           args=()
           if [[ "$REFRESH_BLS" == "true" ]]; then args+=(--refresh-bls); fi
           .venv/bin/python -m scripts.build_pages --output "$RUNNER_TEMP/pages" --tsp "$RUNNER_TEMP/tsp.csv" "${args[@]}"
-          for file in bls-calendar.json fred-macro.json fred-vxo.csv tsp-fund-prices.csv freshness.json index.html; do
+          for file in bls-calendar.json fed-funds.csv fred-vxo.csv tsp-fund-prices.csv freshness.json index.html; do
             test -s "$RUNNER_TEMP/pages/$file"
           done
       - name: Package the verified data

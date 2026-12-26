@@ -265,6 +265,11 @@ VXO = SeriesInfo(
     "Signals uses VXO as a volatility proxy for 1986–1989.",
 )
 
+FED_FUNDS = SeriesInfo(
+    "fedfunds", "FEDFUNDS", "Monthly federal funds rate", "percent", "fred",
+    "Federal Reserve via FRED", "https://fred.stlouisfed.org/series/FEDFUNDS",
+)
+
 CAPE = SeriesInfo(
     "cape", "PE10", "Shiller P/E", "multiple", "shiller",
     "Robert Shiller via DataHub", "https://datahub.io/core/s-and-p-500",

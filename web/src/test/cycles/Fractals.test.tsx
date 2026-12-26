@@ -1,14 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import FractalStudy from "../../features/cycles/FractalStudy";
 import { findFractals, laterReturn, rateDirection } from "../../features/cycles/fractals";
 import type { Observation } from "../../lib/market";
-
-const fedFunds = new Map<number, number>();
-vi.mock("../../features/macro/macroData", () => ({
-  useMacro: () => ({data: {series: {fedfunds: fedFunds}}}),
-}));
 
 function sessions(through: string, count: number, scale = 1) {
   const points: Observation[] = [];
@@ -21,8 +16,6 @@ function sessions(through: string, count: number, scale = 1) {
   }
   return points.reverse();
 }
-
-afterEach(() => fedFunds.clear());
 
 it("cuts off complete patterns relative to the latest session, including the baseline close", () => {
   const history = ["1994-02-25", "1994-02-28", "1994-03-01", "2024-02-28", "2024-02-29"]
@@ -72,6 +65,7 @@ it("compares scaled candles including wicks and rejects incomplete windows", () 
 });
 
 it("classifies exactly six months of Fed funds through the last completed month", () => {
+  const fedFunds = new Map<number, number>();
   const dec = 2025 * 12 + 11;
   fedFunds.set(dec - 6, 3.93).set(dec, 4.18).set(dec + 1, 0);
   expect(rateDirection("2026-01-31", fedFunds)).toBe("rising");
@@ -85,6 +79,7 @@ it("classifies exactly six months of Fed funds through the last completed month"
 
 it("keeps the visible selection when rate trends change its rank", async () => {
   window.history.replaceState({}, "", "/?view=cycles&match=2018-12-14");
+  const fedFunds = new Map<number, number>();
   const history = [2018, 2020, 2021, 2026].flatMap(year => {
     fedFunds.set(year * 12 + 4, 3).set(year * 12 + 10, year === 2018 ? 2.5 : 3.5);
     return sessions(year + "-12-16", 65);
@@ -95,7 +90,7 @@ it("keeps the visible selection when rate trends change its rank", async () => {
   expect(matches.map(m => history[m.end].date.slice(0, 4))).toEqual(["2021", "2020", "2018"]);
   expect(matches[2].gap).toBe(0);
   const user = userEvent.setup();
-  const {container} = render(<FractalStudy history={history}/>);
+  const {container} = render(<FractalStudy history={history} fedFunds={fedFunds}/>);
   expect(screen.getByRole("button", {name: "Price + rates"})).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", {name: /3 Dec 14, 2018/, pressed: true})).toBeVisible();
   expect(container.querySelector(".fractal-readings")).toHaveTextContent(/Rates rising.*Rates falling/);
@@ -171,11 +166,11 @@ it("stops the lookahead before the current pattern and labels the close-only fal
 
 it("defaults to prices without current rate data and keeps the same match between lines and candles", async () => {
   window.history.replaceState({}, "", "/?view=cycles&match=2018-12-14");
-  fedFunds.set(2018 * 12 + 4, 1.5).set(2018 * 12 + 10, 2);
+  const fedFunds = new Map([[2018 * 12 + 4, 1.5], [2018 * 12 + 10, 2]]);
   const user = userEvent.setup();
   const history = [...sessions("2014-12-16", 65), ...sessions("2018-12-16", 65), ...sessions("2026-12-16", 65)];
   history[129].low! -= 4;
-  const {container} = render(<FractalStudy history={history}/>);
+  const {container} = render(<FractalStudy history={history} fedFunds={fedFunds}/>);
   expect(screen.getByRole("button", {name: /2 Dec 14, 2018/, pressed: true})).toBeVisible();
   expect(screen.getByRole("button", {name: "Price only"})).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", {name: "Price + rates"})).toBeDisabled();

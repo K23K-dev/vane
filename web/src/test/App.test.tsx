@@ -45,7 +45,7 @@ function earningsReport(symbol: string, refreshing = false) {
 
 describe("Vane", () => {
   const destinations = [
-    "/", "/?view=macro", "/?view=cycles", "/?view=signals", "/?view=technicals",
+    "/", "/?view=cycles", "/?view=signals", "/?view=technicals",
     "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
   ];
 
@@ -855,7 +855,7 @@ describe("Vane", () => {
     expect(window.location.pathname + window.location.search).toBe("/");
   });
 
-  it.each(["/?view=research", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
+  it.each(["/?view=research", "/?view=macro", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
     const fetchMock = installFetch();
     window.history.replaceState({}, "", url);
     render(<App />);

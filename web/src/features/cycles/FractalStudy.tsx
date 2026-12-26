@@ -8,7 +8,6 @@ import { LoadingChart } from "../../components/Loading";
 import { analysis } from "../../lib/analysis";
 import { formatDate, signedPct } from "../../lib/format";
 import type { Observation } from "../../lib/market";
-import { useMacro } from "../macro/macroData";
 import { findFractals, laterReturn, lookahead, move, type RateDirection } from "./fractals";
 import "./Fractals.css";
 
@@ -147,11 +146,12 @@ function initialSearch() {
   return {sessions, choice: params.get("match") ?? ""};
 }
 
-export default function FractalStudy({history}: {history: Observation[]}) {
+export default function FractalStudy({history, fedFunds}: {
+  history: Observation[]; fedFunds?: ReadonlyMap<number, number>;
+}) {
   const [{sessions, choice}, setSearch] = useState(initialSearch);
   const [bars, setBars] = useState(true);
   const [preferRates, setPreferRates] = useState(true);
-  const fedFunds = useMacro().data?.series.fedfunds;
   const query = useMemo(() => [history, sessions, fedFunds, preferRates] as const,
     [history, sessions, fedFunds, preferRates]);
   const result = search.useResult(query);

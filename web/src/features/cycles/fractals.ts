@@ -13,8 +13,7 @@ export function fractalStart(history: Observation[]) {
 export type RateDirection = "rising" | "steady" | "falling";
 type Match = { end: number; gap: number; rates?: RateDirection };
 
-// Macro uses zero-based calendar months. Only use the two completed months
-// six months apart, never the partial month containing a match.
+// Compare completed months six months apart, excluding the month containing the match.
 export function rateDirection(date: string, fedFunds?: ReadonlyMap<number, number>): RateDirection | undefined {
   if (!fedFunds) return;
   const month = monthIndex(date) - 1;

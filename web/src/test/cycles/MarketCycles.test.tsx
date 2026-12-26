@@ -12,7 +12,7 @@ const spx = {
   ],
 };
 
-function openCycles(history?: () => Promise<Response>, url = "/?view=cycles") {
+function openCycles(history?: () => Promise<Response>, url = "/?view=cycles", rates?: Response) {
   const summary = {
     as_of: "2024-01-09T21:00:00Z", sectors: [], warnings: [],
     indicators: history ? [{...spx, history: spx.history.slice(-3)}] : [spx],
@@ -21,6 +21,7 @@ function openCycles(history?: () => Promise<Response>, url = "/?view=cycles") {
   const requests = vi.fn(async (path: string) => {
     if (path === "/api/market/summary") return Response.json(summary);
     if (path === "/api/market/history/spx?years=30" && history) return history();
+    if (path === "/api/market/history/fedfunds" && rates) return rates;
     return Response.json({}, {status: 404});
   });
   vi.stubGlobal("fetch", requests);
@@ -54,17 +55,29 @@ it.each([
   expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
 });
 
+const bars = Array.from({length: 280}, (_, i) => ({
+  date: new Date(Date.parse(spx.as_of) - (279 - i) * 86_400_000).toISOString().slice(0, 10),
+  value: spx.value, open: 90, low: 85, high: 100,
+}));
+
+it("uses independent monthly Fed funds history for the six-month rate trend", async () => {
+  const rates = Response.json({id: "fedfunds", history: [
+    {date: "2023-06-01", value: 5}, {date: "2023-12-01", value: 5.25}, {date: "2024-01-01", value: 4},
+  ]});
+  openCycles(async () => Response.json({...spx, history: bars}), undefined, rates);
+  expect(await screen.findByRole("button", {name: "Price + rates", pressed: true})).toBeEnabled();
+  expect(screen.getByText("Rates rising")).toBeVisible();
+});
+
 it("rechecks close-only SPX when returning to Cycles, then reuses the repaired candles", async () => {
   const user = userEvent.setup();
-  const bars = Array.from({length: 280}, (_, i) => ({
-    date: new Date(Date.parse(spx.as_of) - (279 - i) * 86_400_000).toISOString().slice(0, 10),
-    value: spx.value, open: 90, low: 85, high: 100,
-  }));
   const closes = bars.map(({date, value}) => ({date, value}));
   const history = vi.fn(async () => Response.json({...spx, history: bars}))
     .mockResolvedValueOnce(Response.json({...spx, history: closes}));
   openCycles(history);
   expect(await screen.findByRole("slider", {name: /matching daily closes only/})).toBeVisible();
+  expect(screen.getByRole("button", {name: "Price only", pressed: true})).toBeEnabled();
+  expect(screen.getByRole("button", {name: "Price + rates"})).toBeDisabled();
   expect(history).toHaveBeenCalledTimes(1);
   for (let visit = 0; visit < 2; visit++) {
     await user.click(screen.getByRole("link", {name: "Market"}));

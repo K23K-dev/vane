@@ -16,7 +16,7 @@ from backend.market.indicators import MarketSnapshot
 from backend.market.sessions import DAY
 from backend.settings import PAGES_URL
 
-_PAGES = ("bls", "claims", "macro", "vxo", "fred_daily", "tsp", "treasury")
+_PAGES = ("bls", "claims", "fedfunds", "vxo", "fred_daily", "tsp", "treasury")
 
 
 class _Reading(BaseModel):
