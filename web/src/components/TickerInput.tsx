@@ -44,15 +44,18 @@ type Props = {
   onCancel?: () => void;
   errorId?: string;
   placeholder?: string;
+  suggest?: (value: string) => {ticker: string; name: string; label?: string}[];
 };
 
-export default function TickerInput({value, label, onChange, onSelect, onCancel, errorId, placeholder = "Ticker"}: Props) {
+export default function TickerInput({
+  value, label, onChange, onSelect, onCancel, errorId, placeholder = "Ticker", suggest = suggestions,
+}: Props) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = usePopover(input, list, {matchWidth: true, maxHeight: 296});
   const [active, setActive] = useState(-1);
-  const matches = useMemo(() => open ? suggestions(value) : [], [open, value]);
+  const matches = useMemo(() => open ? suggest(value) : [], [open, value, suggest]);
   function show() {
     setActive(-1);
     setOpen(true);
@@ -86,7 +89,7 @@ export default function TickerInput({value, label, onChange, onSelect, onCancel,
           onCancel?.();
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
-          const size = open ? matches.length : suggestions(value).length;
+          const size = open ? matches.length : suggest(value).length;
           if (!size) return;
           const down = event.key === "ArrowDown";
           setActive(!open || active < 0 ? (down ? 0 : size - 1) : (active + (down ? 1 : -1) + size) % size);
@@ -100,9 +103,9 @@ export default function TickerInput({value, label, onChange, onSelect, onCancel,
         }
       }}/>
     {open && createPortal(<div ref={list} id={id} className="popover ticker-list" role="listbox" aria-label="Ticker suggestions">
-      {matches.map(({ticker, name}, index) => <div key={ticker} id={id + "-" + index} role="option"
+      {matches.map(({ticker, name, label}, index) => <div key={ticker} id={id + "-" + index} role="option"
         aria-selected={index === active} onMouseDown={event => event.preventDefault()} onClick={() => choose(ticker)}>
-        <strong>{displayTicker(ticker)}</strong><span>{name}</span>
+        <strong>{label ?? displayTicker(ticker)}</strong><span>{name}</span>
       </div>)}
       {!matches.length && <div role="option" aria-disabled="true">
         {normalizeTicker(value) ? "No matches in this list. You can still enter the ticker." : "No matching stocks or ETFs."}

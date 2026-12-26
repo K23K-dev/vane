@@ -35,8 +35,14 @@ The results assume adjusted prices, fractional shares and no taxes, fees or slip
 
 ## Projection
 
-Enter your starting balance and monthly deposit, or run a backtest and choose a portfolio under **Start from**. This copies its ending balance and monthly deposit. The projection starts today and uses the three annual returns you set. Historical CAGR is shown for reference only.
+Projection opens with 50% VOO and 50% JAAA. **Reset** restores this mix. Locally, both use their historical returns. The hosted build uses the 2017 archive for VOO and an editable 0% assumption for JAAA because the archive has no JAAA prices.
 
-Each scenario compounds at a constant monthly rate equivalent to the annual return. Deposits arrive at month-end and increase after every 12 payments. **Today’s dollars** adjusts balances and each deposit for inflation and treats the goal as today’s purchasing power. The goal date is the first month the balance reaches the target.
+Enter your starting balance and monthly deposit, or choose a portfolio under **Start from** to copy only its backtest ending balance and monthly deposit. The projection starts today. Choose up to ten holdings with positive weights totaling 100%.
 
-These examples exclude taxes and fees. The shaded area spans the lower and higher scenarios and carries no probability estimate. Projection inputs stay in memory until you reload or close the page.
+Each holding starts with its historical compound annual growth rate (CAGR) for the selected period, when available. If a holding has less history, its calculation starts at the first available price. Open **About CAGR** beside **Holdings** to see the exact dates for each ticker. Archived prices always show their dates. Public projections use the TSP funds and historical archive above. Local projections use Yahoo Finance adjusted closes. You can enter a custom annual return from −50% to 50% for any ticker, even without history. Select the historical percentage to follow it again.
+
+Each holding compounds monthly at its projected rate. The starting balance and month-end deposits follow the target weights. Deposits increase after every 12 payments. Rebalancing restores the weights every 1, 3 or 12 months from the start. **Never** lets existing holdings drift. Portfolio CAGR excludes deposits and inflation. Projections exclude taxes and fees.
+
+**Today’s dollars** adjusts balances and each deposit for inflation and treats the goal as today’s purchasing power. The goal date marks the first time the balance reaches the target. The ending surplus or shortfall uses the final balance, even if you reached the goal earlier.
+
+**Growth** shows contributions and investment gains or losses. With multiple holdings, select **By ticker** to see each holding’s projected balance. Inputs stay in memory as you switch tabs until you reload or close the page.

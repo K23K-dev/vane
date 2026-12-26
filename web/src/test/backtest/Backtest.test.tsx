@@ -180,7 +180,7 @@ it("asks for a specific share class before running an ambiguous company name", a
   expect(request).not.toHaveBeenCalled();
 });
 
-it("projects the completed backtest, ignoring unsaved edits and retaining the chosen return", async () => {
+it("projects the completed backtest, ignoring unsaved edits and keeping per-ticker assumptions", async () => {
   const request = install();
   window.history.replaceState({}, "", "/?view=backtest");
   render(<App/>);
@@ -191,18 +191,25 @@ it("projects the completed backtest, ignoring unsaved edits and retaining the ch
   edit("Monthly deposit", "999");
   fireEvent.click(screen.getByRole("link", {name:"Projection"}));
   const source = await screen.findByRole("combobox", {name:"Start from"});
-  edit("Base case", "6");
+  edit("Projected CAGR for VOO", "6");
+  edit("Projected CAGR for JAAA", "2");
   fireEvent.click(source);
   fireEvent.click(screen.getByRole("option", {name:"Berkshire"}));
   expect(screen.getByLabelText("Starting balance")).toHaveValue(11210);
   expect(screen.getByLabelText("Monthly deposit")).toHaveValue(100);
-  expect(screen.getByLabelText("Base case")).toHaveValue(6);
+  expect(screen.getByLabelText("Projected CAGR for VOO")).toHaveValue(6);
+  expect(screen.getByLabelText("Projected CAGR for JAAA")).toHaveValue(2);
+  expect(screen.getByRole("slider", {name: "Projected balances"})).toBeVisible();
   fireEvent.click(screen.getByRole("link", {name:"Backtest"}));
   expect(await screen.findByLabelText("Monthly deposit")).toHaveValue(999);
   fireEvent.click(screen.getByRole("link", {name:"Projection"}));
   expect(await screen.findByRole("combobox", {name:"Start from"})).toHaveTextContent("Berkshire");
-  expect(screen.getByLabelText("Base case")).toHaveValue(6);
-  expect(request).toHaveBeenCalledTimes(4);
+  expect(screen.getByLabelText("Projected CAGR for VOO")).toHaveValue(6);
+  expect(screen.getByLabelText("Projected CAGR for JAAA")).toHaveValue(2);
+  expect(request.mock.calls.map(([url]) => url).sort()).toEqual([
+    "/api/backtest/BND", "/api/backtest/BRK-B", "/api/backtest/JAAA", "/api/backtest/VOO",
+    "/api/backtest/VTI", "/api/backtest/rates/treasury",
+  ]);
 });
 
 it("restores a saved portfolio without fetching or displaying its old benchmark", async () => {

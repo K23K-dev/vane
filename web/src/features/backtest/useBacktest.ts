@@ -184,7 +184,7 @@ export function useBacktest() {
   const [run, setRun] = useState(cache.backtest?.run);
   const [request, setRequest] = useState<{draft: Draft} | null>(() => run ? null : {draft});
   const [error, setError] = useState("");
-  const [prices] = useState(() => new Map<string, {at: number; prices: Price[]}>());
+  const prices = cache.prices;
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);
 
   useEffect(() => {

@@ -3,6 +3,7 @@ import { ChartSpline, ChevronLeft, ChevronRight } from "lucide-react";
 import type { Result } from "../simulate";
 import { formatDate, money, signedPct } from "../../../lib/format";
 import BalancePlot from "../../../charts/BalancePlot";
+import PortfolioSummary from "../../../charts/PortfolioSummary";
 import "./PortfolioChart.css";
 
 const palette = ["var(--accent)", "var(--purchase)", "var(--comparison)"];
@@ -90,10 +91,9 @@ function HistoryPlot({ result, view, selection, setSelection }: {
   const last = result.dates.length - 1;
   const index = Math.min(selection ?? last, last);
   return <>
-    <dl className="pc-legend" data-count={lines.length}>{lines.map(({ name, color, values }, i) => <div key={i}>
-      <dt><i aria-hidden="true" style={{background: color}}/><span>{name}</span></dt>
-      <dd>{money(values[index])}</dd>
-    </div>)}</dl>
+    <PortfolioSummary metrics={lines.map(({name, color, values}) => ({
+      label: name, value: money(values[index]), marker: color,
+    }))}/>
     <BalancePlot dates={result.dates} lines={lines} selection={selection} onSelect={setSelection}
       label={view === "Cash" ? "Cash balances" : "Portfolio balances"}/>
   </>;

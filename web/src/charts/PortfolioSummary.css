@@ -1,0 +1,43 @@
+.pc-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.pc-head .market-segment button { min-height: 30px; padding-inline: 11px; }
+.pc-legend {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  margin: 26px 0 22px;
+}
+.pc-legend > div { min-width: 0; }
+.pc-legend > div + div { padding-left: clamp(15px,3cqw,32px); border-left: 1px solid var(--line); }
+.pc-legend dt {
+  display: flex; align-items: center; gap: 9px;
+  color: var(--muted); font: 500 13px/1.3 var(--sans);
+}
+.pc-legend dt span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pc-legend i { flex: none; width: 9px; height: 9px; border-radius: 50%; }
+.pc-legend dd {
+  overflow-wrap: anywhere; margin: 7px 0 0; color: var(--ink);
+  font: 590 clamp(20px, 3.8cqw, 32px)/1.15 var(--display); letter-spacing: -.043em;
+}
+@container portfolio-plot (max-width: 530px) {
+  .pc-head h2 { font-size: 16px; }
+  .pc-head .market-segment button { padding-inline: 7px; }
+  .pc-legend { margin: 17px 0 13px; }
+  .pc-legend > div + div { padding-left: 10px; }
+  .pc-legend dt { gap: 5px; font-size: 11.5px; }
+  .pc-legend dt i { width: 7px; height: 7px; }
+  .pc-legend dd { font-size: clamp(14px, 5.5cqw, 19px); }
+  .pc-legend[data-count="3"] dd { font-size: clamp(14px, 4.5cqw, 18px); }
+  .pc-head h2 svg { display: none; }
+}
+@container portfolio-plot (max-width: 460px) {
+  .pc-head .market-segment { width: 100%; }
+  .pc-head .market-segment button { flex: 1 0 auto; padding-inline: 4px; font-size: 12px; }
+  .pc-legend dt span { white-space: normal; overflow-wrap: anywhere; }
+  .pc-legend { display: flex; flex-direction: column; gap: 9px; margin-bottom: 20px; }
+  .pc-legend > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pc-legend > div + div { padding: 0; border: 0; }
+  .pc-legend dt { font-size: 13px; gap: 8px; min-width: 0; }
+  .pc-legend dd, .pc-legend[data-count="3"] dd { font-size: 16px; margin: 0; flex: none; }
+}
+@container portfolio-plot (max-width: 310px) {
+  .pc-head .market-segment button { padding-inline: 2px; font-size: 11px; }
+}
