@@ -96,15 +96,13 @@ it("caps the slider and typed time horizon at 50 years", async () => {
   expect(screen.getByRole("slider", {name: "Projected balances"})).toHaveAttribute("aria-valuemax", "600");
 });
 
-it("keeps complete and shorter date ranges in the CAGR details, with plain percentages in the rows", async () => {
+it("keeps full and shorter history dates in the CAGR tooltips only", async () => {
   await openProjection();
   const dates = "Dec 10, 2021 – Dec 10, 2026";
+  expect(screen.queryByRole("button", {name: "About CAGR"})).toBeNull();
   expect(screen.queryAllByText(dates)).toHaveLength(0);
   expect(screen.getByRole("button", {name: "Following historical CAGR for VOO"}))
     .toHaveAttribute("title", expect.stringContaining(dates));
-  click("About CAGR");
-  expect(screen.getAllByText(dates)).toHaveLength(2);
-  click("About CAGR");
   fireEvent.click(within(screen.getByRole("group", {name: "Historical period"})).getByRole("button", {name: "10Y"}));
   expect(screen.queryByText(/Dec 10, 2021/)).toBeNull();
   expect(screen.getByText("Past CAGR")).toBeInTheDocument();
@@ -112,11 +110,9 @@ it("keeps complete and shorter date ranges in the CAGR details, with plain perce
   expect(rate).toHaveAttribute("title", expect.stringContaining(dates));
   expect(rate).toHaveTextContent(/^2\.00%$/);
   expect(rate.querySelector("svg, sup")).toBeNull();
-  click("About CAGR");
-  expect(screen.getAllByText(dates)).toHaveLength(2);
 });
 
-it("labels hosted archive periods and allows manual rates without a private price feed", async () => {
+it("keeps archive dates in the tooltip and allows manual rates without a private price feed", async () => {
   vi.spyOn(publicFunds, "hosted", "get").mockReturnValue(true);
   const request = vi.fn(async (url: string) => {
     const symbol = url.split("/").at(-1)!.replace(".json", "");
@@ -133,7 +129,9 @@ it("labels hosted archive periods and allows manual rates without a private pric
   expect(screen.getByLabelText("Weight for JAAA")).toHaveValue(50);
   expect(screen.getByLabelText("Projected CAGR for JAAA")).toHaveValue(0);
   expect(screen.getByText("Custom")).toBeVisible();
-  expect(await screen.findByText(/Archive .*Nov 10, 2017/)).toBeVisible();
+  expect(await screen.findByRole("button", {name: "Following historical CAGR for VOO"}))
+    .toHaveAttribute("title", expect.stringMatching(/Archive .*Nov 10, 2017/));
+  expect(screen.queryByText(/Nov 10, 2017/)).toBeNull();
   const second = screen.getByRole("combobox", {name: "Ticker 2"});
   fireEvent.change(second, {target: {value: "ABT"}});
   fireEvent.submit(second.closest("form")!);

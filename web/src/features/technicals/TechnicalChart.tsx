@@ -174,7 +174,6 @@ function SetupQuality({pattern, bars, interval}: {pattern: Pattern; bars: Bar[];
         title="A strong break has a clear fit, at least 1.5× normal volume and a close at least 0.25 ATR past the level. The grade describes conditions at the close.">
         {grade} breakout
       </strong>}
-      {pattern.status === "Forming" && grade === "Strong" && <strong>Trend aligned · Volume contracted</strong>}
       <span>{fit} fit{touches && ` · ${touches[0]} upper, ${touches[1]} lower touches`}</span>
       {followUp && <span className="ta-follow">
         Follow-through <b data-follow={followUp.label}>{followUp.label === "Held 5 days" ? "Held 5 " + units[interval] : followUp.label}</b>

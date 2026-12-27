@@ -197,7 +197,6 @@ strong.highlight-value, .highlight-value strong { font: 585 clamp(27px, 2.7cqw, 
 .market-ratio-average { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; margin-left: auto; }
 .market-ratio-average > :first-child { color: var(--muted); }
 .market-ratio-average b { margin-left: 4px; font: 560 16px/1.2 var(--display); color: var(--chart-color); }
-.market-ratio-note { flex: 1 1 34ch; align-self: center; color: var(--muted); }
 .market-no-trend { flex: 1; display: grid; place-items: center; color: var(--muted); font-size: 13px; }
 .margin-stats dt { display: flex; align-items: center; gap: 7px; }
 .margin-stats[data-compare=true] > :nth-child(-n+2) dt::before {

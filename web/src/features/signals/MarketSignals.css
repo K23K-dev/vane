@@ -45,7 +45,6 @@
 .hc-rule-head { display: flex; align-items: center; gap: 4px; }
 .hc-rule-head > span { margin-left: auto; font-size: 11.5px; color: var(--accent); }
 .hc-rule[data-enabled=false] .hc-enable { flex: 1; }
-.hc-rule[data-enabled=false] .hc-rule-head > span { color: var(--subtle); }
 .hc-range { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); margin: 13px 0 0; padding: 10px 11px; border-radius: var(--radius-control); background: var(--surface-soft); }
 .hc-range > div:nth-child(2) { text-align: center; border-inline: 1px solid var(--line-strong); }
 .hc-range > div:last-child { text-align: right; }

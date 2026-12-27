@@ -146,6 +146,18 @@ function flagHistory(...breakouts: number[]) {
   return prices;
 }
 
+it("shows trend and volume once for a strong forming setup", async () => {
+  const prices = flagHistory().slice(-80);
+  for (const bar of prices) bar.volume = 1000;
+  for (const bar of prices.slice(-4)) bar.volume = 600;
+  vi.stubGlobal("fetch", async () => chart("QQQ", prices));
+  render(<Technicals onSymbolChange={() => {}}/>);
+  const quality = within(await screen.findByRole("group", {name: "Setup quality"}));
+  expect(quality.getByText("Aligned")).toBeVisible();
+  expect(quality.getByText("Contracted")).toBeVisible();
+  expect(quality.queryByText(/Trend aligned|Volume contracted/)).toBeNull();
+});
+
 it("shows five recent results after filtering and keeps developing setups separate", async () => {
   const prices = flagHistory(240, 208, 176, 144, 112, 80, 48);
   vi.stubGlobal("fetch", async () => chart("QQQ", prices));

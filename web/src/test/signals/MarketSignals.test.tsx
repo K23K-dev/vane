@@ -236,6 +236,8 @@ it("never substitutes summary points for missing full histories and can drop an 
   expect(await screen.findByRole("region",{name:"SPX forward returns"})).toBeVisible();
   fireEvent.click(screen.getByLabelText("SPX drawdown"));
   expect(screen.getByText("Select at least one condition.")).toBeVisible();
+  expect(screen.queryByText("Pullback")).toBeNull();
+  expect(screen.queryByText("Volatility")).toBeNull();
 });
 
 it("does not fall back to SPY when the SPX history is missing", async () => {

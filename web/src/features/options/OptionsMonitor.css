@@ -187,7 +187,6 @@
 .pm-plot-axis { position: relative; display: grid; text-align: right; }
 .pm-plot-axis span { grid-area: 1 / 1; position: relative; align-self: start; transform: translateY(-50%); white-space: nowrap; }
 .pm-plot-prices { display: flex; justify-content: space-between; gap: 3px; }
-.pm-payoff figcaption { margin-top: 12px; text-align: center; color: var(--subtle); font-size: 12px; }
 .pm-payoff line, .pm-payoff polyline { vector-effect: non-scaling-stroke; fill: none; stroke-width: 1px; }
 .pm-payoff .pm-gridline { stroke: var(--line); stroke-dasharray: 3 5; }
 .pm-payoff .pm-zero { stroke: var(--line-strong); }

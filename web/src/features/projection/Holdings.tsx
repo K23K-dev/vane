@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
-import { Info, Layers3, Plus, X } from "lucide-react";
+import { Layers3, Plus, X } from "lucide-react";
 import TickerInput from "../../components/TickerInput";
 import symbols from "../../lib/symbols.json";
 import { isPriceTicker, yahooTicker } from "../../lib/ticker";
@@ -122,7 +122,6 @@ type Props = {
 export default function Holdings({session, series, update}: Props) {
   const {rows, period} = session;
   const [adding, setAdding] = useState(false);
-  const [details, setDetails] = useState(false);
   const error = weightError(rows);
   const historyHeading = series.some(item => item.history.partial) ? "Past CAGR" : period + "Y CAGR";
 
@@ -132,8 +131,7 @@ export default function Holdings({session, series, update}: Props) {
 
   return <section className="panel ledger-holdings" aria-label="Holdings">
     <div className="v-row hold-controls">
-      <h2><Layers3/>Holdings<button className="v-link info-icon" aria-label="About CAGR"
-        aria-expanded={details} onClick={() => setDetails(!details)}><Info size={15}/></button></h2>
+      <h2><Layers3/>Holdings</h2>
       <div className="hold-history">
         <span>History</span>
         <div role="group" aria-label="Historical period" className="market-range">
@@ -142,21 +140,12 @@ export default function Holdings({session, series, update}: Props) {
         </div>
       </div>
     </div>
-    {details && <div className="method">
-      <p>Historical CAGR measures annualized growth over the dates shown for each holding.
-        If a fund has a shorter history, the calculation starts at its first price.</p>
-      <p>Edit a projected rate to keep it fixed. Select its historical percentage to follow history again.</p>
-      <p>Each holding compounds monthly. The starting balance and month-end deposits follow the target weights.
-        Rebalancing restores those weights at the selected interval. Portfolio CAGR excludes deposits and inflation.</p>
-      <p>{hosted ? "TSP share prices and the historical archive." : "Yahoo Finance adjusted closes."} Past returns don’t predict future results.</p>
-    </div>}
     <div className="position-list">
       <div className="position-grid position-head" aria-hidden="true">
         <span>{hosted ? "Asset" : "Ticker"}</span><span>Weight</span><span>{historyHeading}</span><span>Projected CAGR</span>
       </div>
       {series.map((item, index) => {
         const {symbol, history} = item;
-        const range = (details || history.archive) && historyDates(history);
         return <div key={symbol} className="position-row" data-linked={item.linked}>
           <div className="position-grid">
             <div className="position-ticker">
@@ -175,7 +164,6 @@ export default function Holdings({session, series, update}: Props) {
               onClick={() => update({rows: allocate(rows.filter(row => row.symbol !== symbol))})}><X size={16}/></button>}
           </div>
           {item.error && <div className="issue" id={"rate-" + symbol}>{history.error} {item.error}</div>}
-          {range && <div className="per-range">{range}</div>}
         </div>;
       })}
       {adding && <div className="position-grid new-holding">

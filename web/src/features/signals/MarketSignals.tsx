@@ -17,11 +17,11 @@ const sizedPresets = presets.map(preset => ({...preset, detail:<AddSize tier={pr
 const study = analysis("analyzeConditions", analyzeConditions);
 const fields = {
   drawdown: {
-    label:"SPX drawdown", unit:"%", category:"Pullback", description:"SPX’s drop from its all-time closing high (ATH) as of each session.",
+    label:"SPX drawdown", unit:"%", description:"SPX’s drop from its all-time closing high (ATH) as of each session.",
     low:"Near ATH", high:"Deep drop",
   },
   vix: {
-    label:"VIX", unit:"pts", category:"Volatility", description:"Expected S&P 500 volatility over the next 30 days.",
+    label:"VIX", unit:"pts", description:"Expected S&P 500 volatility over the next 30 days.",
     low:"Calm", high:"Turbulent",
   },
 };
@@ -67,7 +67,7 @@ function problem(filter: Filter) {
 function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Filter) => void; context?:RuleContext}) {
   const id = useId();
   const {metric} = filter;
-  const {label, category, description} = fields[metric];
+  const {label, description} = fields[metric];
   const drawdown = metric === "drawdown";
   const error = filter.enabled && problem(filter);
   return <div className="hc-rule" data-enabled={filter.enabled}>
@@ -77,7 +77,7 @@ function RuleEditor({filter, change, context}: {filter:Filter; change:(next: Fil
           onChange={() => change({...filter, enabled:!filter.enabled})}/>
         {label}
       </label>
-      <span>{context && !error ? frequency(context) + " of days" : category}</span>
+      {context && !error && <span>{frequency(context)} of days</span>}
     </div>
     {filter.enabled && <>
       <span id={id} hidden>{description}</span>

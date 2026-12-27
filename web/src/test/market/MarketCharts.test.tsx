@@ -625,7 +625,8 @@ it("opens daily put/call history on demand with a unitless change and equal-volu
   expect(fetch).toHaveBeenCalledWith("/api/market/history/put_call", expect.anything());
   const chart = within(panel);
   expect(chart.getByText(delta)).toBeVisible();
-  expect(chart.getByText(/90 puts per 100 calls.*1\.00 means equal volume/)).toBeVisible();
+  expect(panel.querySelector(".market-reading strong")).toHaveTextContent("0.90");
+  expect(chart.queryByText(/puts per 100 calls|means equal volume/)).toBeNull();
   expect(chart.getByRole("link", {name: "Cboe"})).toHaveAttribute("href", ratio.source_url);
   expect(panel.querySelector(".market-y-labels")).toHaveTextContent("1.00");
   expect(panel.querySelector(".market-chart-grid.reference")).toBeInTheDocument();
@@ -637,7 +638,7 @@ it("opens daily put/call history on demand with a unitless change and equal-volu
   fireEvent.click(chart.getByRole("button", {name: "All"}));
   fireEvent.keyDown(chart.getByRole("img"), {key: "Home"});
   expectCursorDate("Jun 1, 2026");
-  expect(chart.getByText(/80 puts per 100 calls/)).toBeVisible();
+  expect(panel.querySelector(".market-reading strong")).toHaveTextContent("0.80");
 });
 
 it("opens five years of put/call ratios and reuses the complete archive across ranges and visits", async () => {
@@ -692,7 +693,6 @@ it("plots put/call averages by range and keeps the daily quote separate while ex
     expect(container.querySelector(".market-reading strong")).toHaveTextContent("0.61");
     expect(screen.getByText("-0.11")).toBeVisible();
     expect(screen.getByText("Daily · Dec 24, 2026")).toBeVisible();
-    expect(screen.getByText(/61 puts per 100 calls/)).toBeVisible();
     expect(container.querySelector(".market-chart-grid.reference")).toBeInTheDocument();
   };
   for (const range of ["2Y", "5Y"]) {

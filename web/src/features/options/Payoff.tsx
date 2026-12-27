@@ -113,7 +113,6 @@ export default function Payoff({ ticker, spot, strike, breakeven, pnlAt }: Payof
           {[low, (low + high) / 2, high].map(tick => <span key={tick}>{money(tick, high - low >= 10 ? 0 : 2)}</span>)}
         </div>
       </div>
-      <figcaption>{ticker} price at expiration</figcaption>
     </figure>
   </section>;
 }

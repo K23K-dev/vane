@@ -11,6 +11,8 @@ function renderCall(basis: number) {
 
 it("joins both sides of a covered call payoff at break-even and caps gains above the strike", () => {
   const chart = renderCall(102);
+  expect(screen.queryByText("AAPL price at expiration")).toBeNull();
+  expect(screen.getByText("AAPL at expiration")).toBeVisible();
   expect(chart).toHaveAttribute("aria-valuetext", "$100.00, profit / loss $0");
   const cross = chart.querySelector(".pm-guide")!.getAttribute("x1");
   const zero = chart.querySelector(".pm-zero")!.getAttribute("y1");

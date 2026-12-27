@@ -420,9 +420,6 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
       <span className="market-down">−100 Short</span><span>0 Neutral</span><span className="market-up">+100 Long</span>
     </div>}
     {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
-      {isPutCall && quote && <span className="market-ratio-note" title={indicator.note ?? undefined}>
-        About {Math.round(quote.value * 100)} puts per 100 calls. A ratio of 1.00 means equal volume.
-      </span>}
       {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
         SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
       </a>}
