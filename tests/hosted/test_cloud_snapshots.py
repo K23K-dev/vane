@@ -337,7 +337,7 @@ def test_incompatible_short_update_keeps_saved_equity_without_blocking_other_fee
     assert any(spy["as_of"] in note for note in saved["warnings"])
 
 
-@pytest.mark.parametrize("name", ["spy", "qqq", "spx"])
+@pytest.mark.parametrize("name", ["spy", "qqq", "spx", "vix", "vxn"])
 def test_settlement_recovers_prior_session_only_when_saved_close_matches(deployed, monkeypatch, name):
     clock, store, data = deployed
     clock.now = datetime(2026, 12, 23, 23, tzinfo=UTC)
@@ -373,7 +373,10 @@ def test_settlement_recovers_prior_session_only_when_saved_close_matches(deploye
     assert cloud.refresh_snapshots(settle=True)["sections"]["market"] == "saved"
     assert calls == [{name}, {name}]
     assert all(store.files[path] == body for path, body in original.items())
-    for section in ("market", "summary", name):
+    sections = ["market", "summary"]
+    if name in cloud.CHARTS:
+        sections.append(name)
+    for section in sections:
         cloud._memory.clear()
         result = cloud.read_snapshot(section)
         recovered = next(s for s in result.indicators if s.id == name)

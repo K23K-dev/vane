@@ -1,7 +1,9 @@
 import {fireEvent, render, screen, waitFor, within} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import {expect, it, vi} from "vitest";
 import App from "../../App";
 import * as publicFunds from "../../features/backtest/publicFunds";
+import {allocate} from "../../features/projection/portfolio";
 
 const edit = (name: string, value: string) =>
   fireEvent.change(screen.getByRole("spinbutton", {name}), {target: {value}});
@@ -178,6 +180,32 @@ it("keeps overrides separate from the history period and relinks an individual t
   expect(screen.getByLabelText("Projected CAGR for VOO")).toHaveValue(12);
   expect(screen.getByLabelText("Time horizon")).toHaveValue(20);
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a new ticker in draft on Tab and commits it on Enter", async () => {
+  const user = userEvent.setup();
+  const request = await openProjection();
+  click("Add holding");
+  const input = screen.getByRole("combobox", {name: "Ticker 3"});
+  await user.type(input, "AAPL");
+  await user.tab();
+  expect(screen.getByRole("button", {name: "Cancel holding"})).toHaveFocus();
+  expect(request).toHaveBeenCalledTimes(2);
+  await user.tab({shift: true});
+  await user.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByLabelText("Projected CAGR for AAPL")).toHaveValue(8));
+  expect(request).toHaveBeenCalledTimes(3);
+});
+
+it("keeps small positions positive at both ends of the portfolio", () => {
+  const rows = [
+    {symbol: "VOO", weight: "0.001"}, {symbol: "JAAA", weight: "99.998", custom: "4"},
+    {symbol: "AAPL", weight: "0.001"},
+  ];
+  const added = allocate(rows, "MSFT");
+  expect(added.map(row => row.weight)).toEqual(["0.01", "74.98", "0.01", "25"]);
+  expect(added[1].custom).toBe("4");
+  expect(allocate(rows).map(row => row.weight)).toEqual(["0.01", "99.98", "0.01"]);
 });
 
 it("adds a ticker by name, shows its projected balance and restores weights on removal", async () => {

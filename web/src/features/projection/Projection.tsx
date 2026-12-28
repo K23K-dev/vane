@@ -130,7 +130,7 @@ export default function Projection() {
   const [revision, setRevision] = useState(0);
   const {rows, inputs, real, period, rebalance, mode, showGoal} = session;
   const today = todayEastern();
-  const histories = useReturns(rows.map(row => row.symbol), period);
+  const histories = useReturns(rows.map(row => row.symbol), period, revision);
   const series = useMemo(() => resolveRates(rows, histories), [rows, histories]);
   const plan = useMemo(() => planOf(inputs), [inputs]);
   const result = useMemo(() => {

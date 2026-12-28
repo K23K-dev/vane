@@ -52,18 +52,21 @@ export function weightError(rows: Holding[]) {
 
 // Round cumulative allocations so the displayed weights still add up to 100%.
 export function allocate(rows: Holding[], add?: string, equal = false): Holding[] {
-  const next = add ? [...rows, {symbol: add, weight: ""}] : rows;
   const total = rows.reduce((sum, row) => sum + Number(row.weight), 0);
   const even = equal || rows.some(row => !validWeight(Number(row.weight)));
+  const budget = add ? 10000 - Math.round(10000 / (rows.length + 1)) : 10000;
   let cumulative = 0, previous = 0;
-  const result = next.map(row => {
-    cumulative += even || row.symbol === add ? 1 / next.length : Number(row.weight) / total * rows.length / next.length;
-    const end = Math.round(cumulative * 10000);
+  const result = rows.map((row, index) => {
+    cumulative += even ? 1 / rows.length : Number(row.weight) / total;
+    // Give each position at least one basis point, including those still to come.
+    const remaining = rows.length - index - 1;
+    const end = Math.min(budget - remaining, Math.max(previous + 1, Math.round(cumulative * budget)));
     const weight = String((end - previous) / 100);
     previous = end;
     return {...row, weight};
   });
-  return !even && result.some(row => Number(row.weight) <= 0) ? allocate(next, undefined, true) : result;
+  if (add) result.push({symbol: add, weight: String((10000 - budget) / 100)});
+  return result;
 }
 
 export function historyDates(history: ReturnHistory) {

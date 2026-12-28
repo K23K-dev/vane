@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field, ValidationError
 from backend import USER_AGENT
 from backend.cache import DiskCache
 from backend.health import observe
-from backend.market.sessions import EASTERN, OPEN
+from backend.market.sessions import EASTERN, OPEN, regular_close
 from backend.settings import Settings
 
 log = logging.getLogger(__name__)
@@ -66,6 +66,8 @@ class EarningsCalendar(BaseModel):
     fetched_at: datetime
     end_date: date
     refreshing: bool = False
+    # Request-local health metadata. Saved snapshots and API clients keep the same schema.
+    fallback: Literal["missing", "saved"] | None = Field(default=None, exclude=True)
     events: list[EarningsEvent] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
 
@@ -222,9 +224,11 @@ def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[E
         actual = _eastern_stamp(quote.get("earningsTimestamp"))
         if not estimate and actual is not None and actual.date() == day:
             event.status = "Confirmed"
+            # A confirmed time can contradict the estimate even on the same date.
+            event.session = None
             if time(4) <= actual.time() < OPEN:
                 event.session = "Before open"
-            elif time(16) <= actual.time() < time(22):
+            elif regular_close(day) <= actual and actual.time() < time(22):
                 event.session = "After close"
         else:
             event.status = "Estimated"
@@ -329,9 +333,9 @@ class EarningsService:
     def _fallback(self, saved: EarningsCalendar | None, now: datetime, message: str) -> EarningsCalendar:
         if saved is None:
             end = now.astimezone(EASTERN).date() + timedelta(days=29)
-            return EarningsCalendar(fetched_at=now, end_date=end, warnings=[message])
+            return EarningsCalendar(fetched_at=now, end_date=end, warnings=[message], fallback="missing")
         stamp = saved.fetched_at.astimezone(EASTERN)
-        return saved.model_copy(update={"warnings": [
+        return saved.model_copy(update={"fallback": "saved", "warnings": [
             f"{message} Showing the calendar saved on {stamp:%b %d}.", *saved.warnings,
         ]})
 
@@ -427,5 +431,6 @@ def earnings_service() -> EarningsService:
 @router.get("/api/earnings")
 def earnings_calendar(wait: bool = False) -> EarningsCalendar:
     schedule = earnings_service().upcoming(None, datetime.now(UTC), wait=wait)
-    observe("earnings", schedule.fetched_at, fallback=schedule.refreshing)
+    observe("earnings", None if schedule.fallback == "missing" else schedule.fetched_at,
+            fallback=schedule.refreshing or schedule.fallback == "saved")
     return schedule

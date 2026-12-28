@@ -46,6 +46,19 @@ it("shows only the five closest matches and falls back to the first for a lower-
   expect(screen.getByRole("button", {name: /2023/, pressed: true})).toBeVisible();
   expect(screen.getByRole("slider")).toHaveAttribute("aria-valuetext", expect.stringContaining("2023"));
   expect(screen.getByText("Match rank").nextElementSibling).toHaveTextContent("#1 of 6");
+  expect(screen.getByRole("status")).toHaveTextContent("Showing Dec 15, 2023");
+  expect(new URLSearchParams(window.location.search).get("match")).toBe("2023-12-15");
+});
+
+it("waits for the rate ranking before replacing a linked match", () => {
+  window.history.replaceState({}, "", "/?view=cycles&match=2018-12-14");
+  const history = [2018, 2019, 2020, 2021, 2022, 2023, 2026].flatMap(year => sessions(year + "-12-16", 65));
+  const rates = new Map([[2018 * 12 + 4, 2], [2018 * 12 + 10, 3], [2026 * 12 + 4, 2], [2026 * 12 + 10, 3]]);
+  const {rerender} = render(<FractalStudy history={history} ratesPending/>);
+  expect(window.location.search).toContain("match=2018-12-14");
+  rerender(<FractalStudy history={history} fedFunds={rates}/>);
+  expect(screen.getByRole("button", {name: /Dec 14, 2018/, pressed: true})).toBeVisible();
+  expect(window.location.search).toContain("match=2018-12-14");
 });
 
 it("compares scaled candles including wicks and rejects incomplete windows", () => {

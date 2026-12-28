@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { memo, useEffect, useMemo, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { ChartCandlestick, ChartNoAxesCombined } from "lucide-react";
 import { priceTicks } from "../../charts/axes";
 import { moveCursor, pointerFraction } from "../../charts/interaction";
@@ -149,15 +149,14 @@ function Overlay({history, sessions, end, candles, toggle, fedFunds}: {
 function initialSearch() {
   const params = new URLSearchParams(window.location.search);
   const sessions = periods.find(([, label]) => label === params.get("period"))?.[0] ?? 63;
-  return {sessions, choice: params.get("match") ?? ""};
+  return {sessions, choice: params.get("match") ?? "", preferRates: params.get("rank") !== "price"};
 }
 
-export default function FractalStudy({history, fedFunds}: {
-  history: Observation[]; fedFunds?: ReadonlyMap<number, number>;
+export default function FractalStudy({history, fedFunds, ratesPending}: {
+  history: Observation[]; fedFunds?: ReadonlyMap<number, number>; ratesPending?: boolean;
 }) {
-  const [{sessions, choice}, setSearch] = useState(initialSearch);
+  const [{sessions, choice, preferRates}, setSearch] = useState(initialSearch);
   const [bars, setBars] = useState(true);
-  const [preferRates, setPreferRates] = useState(true);
   const query = useMemo(() => [history, sessions, fedFunds, preferRates] as const,
     [history, sessions, fedFunds, preferRates]);
   const result = search.useResult(query);
@@ -166,10 +165,23 @@ export default function FractalStudy({history, fedFunds}: {
   const closest = matches.slice(0, 5);
   const rank = Math.max(0, closest.findIndex(m => history[m.end].date === choice));
   const match = closest[rank];
-  function select(length: typeof sessions, date = "") {
-    setSearch({sessions: length, choice: date});
+  const shown = match && history[match.end].date;
+  const resolving = preferRates && ratesPending && !!choice;
+  // An older link can fall outside the top five as new prices arrive. Preserve
+  // the requested date until the ranking is ready, then link to the visible match.
+  useEffect(() => {
+    if (!choice || !shown || resolving) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("view") !== "cycles" || url.searchParams.get("match") === shown) return;
+    url.searchParams.set("match", shown);
+    window.history.replaceState(window.history.state, "", url);
+  }, [choice, shown, resolving]);
+  function select(length: typeof sessions, date = "", rates = preferRates) {
+    setSearch({sessions: length, choice: date, preferRates: rates});
     const url = new URL(window.location.href);
     const params = url.searchParams;
+    if (rates) params.delete("rank");
+    else params.set("rank", "price");
     if (date) params.set("match", date);
     else params.delete("match");
     if (length !== 63) params.set("period", periods.find(([n]) => n === length)![1]);
@@ -185,10 +197,13 @@ export default function FractalStudy({history, fedFunds}: {
           onClick={() => {if (n !== sessions) select(n);}}>{name}</button>)}
       </div>
     </header>
-    {!result ? <LoadingChart label="Finding matching periods…"/> :
+    {!result || (resolving && match && choice !== shown) ? <LoadingChart label="Finding matching periods…"/> :
       !match ? <p role="status">No earlier {sessions}-session pattern fits this search.</p> :
       <div className="fractal-columns">
         <div className="fractal-main">
+          {choice && choice !== shown && <p className="chart-notice" role="status">
+            The requested date is outside the closest five matches. Showing {formatDate(shown)}.
+          </p>}
           <Overlay key={history[match.end].date + "-" + sessions + bars} history={history} end={match.end} sessions={sessions}
             fedFunds={fedFunds} candles={candles && bars} toggle={candles ? () => setBars(!bars) : undefined}/>
           <dl className="market-context">
@@ -204,11 +219,11 @@ export default function FractalStudy({history, fedFunds}: {
         <aside>
           <header><h2>Closest matches</h2><span>Price gap</span></header>
           <div className="market-segment fractal-ranking" role="group" aria-label="Rank matches by">
-            <button type="button" aria-pressed={usingRates} disabled={!currentRates} onClick={() => setPreferRates(true)}
+            <button type="button" aria-pressed={usingRates} disabled={!currentRates} onClick={() => select(sessions, choice && shown, true)}
               title={currentRates ? "Prioritize the same six-month Fed funds trend, then the smallest price gap" : "Fed funds data unavailable"}>
               Price + rates
             </button>
-            <button type="button" aria-pressed={!usingRates} onClick={() => setPreferRates(false)}>Price only</button>
+            <button type="button" aria-pressed={!usingRates} onClick={() => select(sessions, choice && shown, false)}>Price only</button>
           </div>
           {closest.map(({end, gap, rates}, i) =>
             <button key={end} type="button" aria-pressed={i === rank} onClick={() => select(sessions, history[end].date)}>

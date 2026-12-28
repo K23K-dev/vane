@@ -58,7 +58,7 @@ function historicalReturn(prices: Price[], period: number): ReturnHistory {
   return {...range, cagr};
 }
 
-export function useReturns(symbols: string[], period: number): Record<string, ReturnHistory> {
+export function useReturns(symbols: string[], period: number, revision = 0): Record<string, ReturnHistory> {
   const {prices} = useTabCache();
   const key = JSON.stringify([...new Set(symbols.filter(s => s.trim()))].sort());
   const tickers = useMemo(() => JSON.parse(key) as string[], [key]);
@@ -69,6 +69,14 @@ export function useReturns(symbols: string[], period: number): Record<string, Re
     for (const request of pending.values()) request.abort();
     pending.clear();
   }, [pending]);
+
+  // Reset retries failures without discarding successful histories or pending requests.
+  useEffect(() => {
+    setLoaded(current => {
+      const valid = new Map([...current].filter(([, data]) => typeof data !== "string"));
+      return valid.size === current.size ? current : valid;
+    });
+  }, [revision]);
 
   useEffect(() => {
     // Keep requests for unaffected holdings running when one row changes.

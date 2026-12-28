@@ -10,7 +10,7 @@ Each indicator has its own publication schedule. Select a chart to see observati
 | --- | --- |
 | SPY and QQQ moving averages | The 50-day and 200-day exponential moving averages (EMAs) start with the mean of the first 50 or 200 trading closes. Each new close gets a weight of 2 ÷ (days + 1). Grouped candles show the daily EMA on the last session in the candle. Select either EMA to hide or show it on both ETF charts. |
 | SPY and QQQ drawdown | Percentage below each ETF’s all-time closing high (ATH) as of the selected day. The peak can predate the visible chart range. |
-| Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 must have a close on the same day. ETF prices come from Yahoo Finance. |
+| Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 need closes for the same 50 consecutive trading sessions. ETF prices come from Yahoo Finance. |
 | VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Changes are in index points. Percentiles compare the displayed reading with daily closes strictly before the selected day. |
 | Put/call ratio | [Cboe daily statistics](https://www.cboe.com/markets/us/options/market-statistics/daily) report total put volume divided by total call volume across products on Cboe. A reading of 0.80 means about 80 puts traded per 100 calls. The dashed line at 1.00 marks equal volumes. The change is the difference from the previous trading session, shown only when both reports are available. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
@@ -66,6 +66,8 @@ Each path starts at the close just before its first session. Vane expresses each
 **Price + rates** puts matches with the same interest rate trend first, then sorts each group by price gap. The trend compares the previous completed month's [average effective federal funds rate](https://fred.stlouisfed.org/series/FEDFUNDS) with six months earlier. A rise or fall of at least 25 basis points counts as rising or falling. Smaller changes count as steady. The rate is a historical proxy for policy direction. **Price only** ignores the rate trend and is the fallback if the current comparison lacks data.
 
 The rate labels above the charts follow the dates you inspect. The match list keeps the trend at each match date. Cycles checks for newly published rates independently of SPX updates.
+
+The link saves the lookback, ranking mode and selected match. If the selected date falls outside the closest five after an update, Cycles shows a notice and updates the link to the top match.
 
 The two candlestick charts share a scale. Switch to lines to overlay the closes. The shaded area shows the next 42, 63 or 126 trading sessions for the 3M, 6M or 1Y window, respectively. Returns start at the historical match close. Vane stops the chart and hides any returns that would reach the current window. Later outcomes never affect the ranking.
 
@@ -140,7 +142,7 @@ Each scenario covers one standard 100-share USD contract at expiration. A cash-s
 
 Bid and midpoint fills are assumptions. Quotes can be delayed or unavailable. Scenarios exclude commissions, taxes, dividends, interest and early assignment. Vane uses Yahoo Finance and an [optional delayed feed](operations.md#local-development). Only puts can use historical trade-based implied volatility estimates.
 
-The browser remembers the last ticker and pinned contracts. An active tab can reuse up to eight option chains. A slow request may fall back to a matching chain from the same session fetched within 15 minutes. Saved quotes retain their timestamps.
+The browser remembers the last ticker and pinned contracts. If the selected strike disappears from the chain, the payoff stays blank until the strike returns or you select another one. An active tab can reuse up to eight option chains. A slow request may fall back to a matching chain from the same session fetched within 15 minutes. Saved quotes retain their timestamps.
 
 ## Bitcoin
 

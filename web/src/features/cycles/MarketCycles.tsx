@@ -33,7 +33,7 @@ function validWindow(series: Indicator) {
 // on the next visit or after five minutes while Cycles stays visible.
 function useFedFunds(day?: string | null, revision = 0) {
   const cache = useTabCache();
-  const {data, update} = useFeed(cache.fedFunds?.rates);
+  const {data, loading, update} = useFeed(cache.fedFunds?.rates);
   useEffect(() => {
     if (!day) return;
     return pollVisible(async (signal, background) => {
@@ -53,7 +53,7 @@ function useFedFunds(day?: string | null, revision = 0) {
       });
     });
   }, [cache, day, revision, update]);
-  return data;
+  return {fedFunds: data, ratesPending: loading && !!day && !rateDirection(day, data)};
 }
 
 export default function MarketCycles({data, revision, ...status}: MarketPageProps) {
@@ -61,7 +61,7 @@ export default function MarketCycles({data, revision, ...status}: MarketPageProp
   const preview = data?.indicators.find(s => s.id === "spx");
   const {entry, failed} = useHistory(partial ? "spx" : undefined, data?.as_of, revision, preview, fractalYears, validWindow);
   const series = partial ? entry?.snapshot === data?.as_of ? entry?.series : undefined : preview;
-  const fedFunds = useFedFunds(series?.as_of ?? preview?.as_of, revision);
+  const rates = useFedFunds(series?.as_of ?? preview?.as_of, revision);
   const history = useMemo(() => {
     if (!series || (!partial && !validWindow(series))) return;
     const first = fractalStart(series.history);
@@ -72,7 +72,7 @@ export default function MarketCycles({data, revision, ...status}: MarketPageProp
   return <MarketPage title="Market cycles" {...status} retryOnly error={error}>
     {history && series?.as_of && data?.expected_session && series.as_of < data.expected_session &&
       <p className="chart-notice" role="status">SPX through {formatDate(series.as_of)}. Waiting for the latest close.</p>}
-    {history && <FractalStudy history={history} fedFunds={fedFunds}/>}
+    {history && <FractalStudy history={history} {...rates}/>}
     {waiting && <div className="market-panel"><LoadingChart label="Loading market cycles…"/></div>}
   </MarketPage>;
 }

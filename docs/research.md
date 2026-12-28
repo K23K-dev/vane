@@ -35,7 +35,9 @@ The results assume adjusted prices, fractional shares and no taxes, fees or slip
 
 ## Projection
 
-Projection opens with 50% VOO and 50% JAAA. **Reset** restores this mix. Locally, both use their historical returns. The hosted build uses the 2017 archive for VOO and an editable 0% assumption for JAAA because the archive has no JAAA prices.
+Projection opens with 50% VOO and 50% JAAA. **Reset** restores this mix and retries failed price requests. Locally, both use their historical returns. The hosted build uses the 2017 archive for VOO and an editable 0% assumption for JAAA because the archive has no JAAA prices.
+
+Choose **Add holding**, then press Enter or select a suggestion to confirm the ticker. Cancel leaves the portfolio unchanged. Adding a holding scales the existing weights proportionally, with a minimum of 0.01% per holding after rounding.
 
 Enter your starting balance and monthly deposit, or choose a portfolio under **Start from** to copy only its backtest ending balance and monthly deposit. The projection starts today. Choose up to ten holdings with positive weights totaling 100%.
 

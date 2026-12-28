@@ -250,7 +250,7 @@ it("isolates missing and invalid volatility bars from the rest of the feed", asy
 
 it("uses completed five-minute closes on ETF charts and 1D sectors until official closes arrive", async () => {
   vi.useFakeTimers({toFake: ["Date"]});
-  vi.setSystemTime(new Date("2026-12-16T21:05:00Z"));
+  vi.setSystemTime(new Date("2026-12-16T14:45:00Z"));
   const daily = [{date: "2026-10-01", value: 90}, {date: "2026-12-14", value: 98}, {date: "2026-12-15", value: 100}];
   const data: MarketSnapshot = {
     as_of: "2026-12-15", warnings: [], intraday_enabled: true,
@@ -1191,6 +1191,8 @@ it.each([
 });
 
 it("leaves a missing settled sector baseline blank while the closing auction is pending", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-23T21:01:00Z"));
   const session = "2026-12-23";
   const data = {...marketData(), intraday_enabled: true, expected_session: session,
     sectors: sectorTickers.map(ticker => ({ticker, name: ticker, as_of: session,

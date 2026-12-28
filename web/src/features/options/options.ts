@@ -82,8 +82,8 @@ export function closestStrikeIndex(rows: readonly {strike: number}[], target: nu
 }
 
 export function selectStrike(rows: OptionQuote[], spot: number | null, symbol: string | null, side: OptionSide = "put"): OptionQuote | undefined {
-  const selected = rows.find(quote => quote.symbol === symbol);
-  if (selected) return selected;
+  // Pick a default only when the user has no selection for this expiry.
+  if (symbol !== null) return rows.find(quote => quote.symbol === symbol);
   const quoted = rows.filter(twoSided);
   const priced = quoted.length ? quoted : rows.filter(quote => positive(quote.last_price) && quote.last_trade_at);
   const candidates = priced.length ? priced : rows;

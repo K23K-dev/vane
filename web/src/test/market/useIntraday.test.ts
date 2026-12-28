@@ -49,6 +49,8 @@ it("lets the daily summary settle while closing quotes sleep until the next open
 });
 
 it("merges fragmented and batched events while isolating malformed bars", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-16T14:35:00Z"));
   const feed = stream();
   const load = vi.fn(async () => feed.response);
   vi.stubGlobal("fetch", load);
@@ -115,6 +117,57 @@ it("clears quotes quietly when a local feed becomes unconfigured", async () => {
   expect(load).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the final candle when a later response has only the official auction price", async () => {
+  const base = {configured: true, session: "2026-12-16", source: "Yahoo Finance"};
+  const last = {...bar, date: "2026-12-16T20:55:00Z"};
+  const print = {date: "2026-12-16T21:00:00Z", open: 110, high: 110, low: 110, value: 110, closing_print: true};
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({...base, bars: {spy: [bar, last]}}))
+    .mockResolvedValueOnce(Response.json({...base, bars: {spy: [bar, print]}})));
+  const {result, rerender} = renderHook(n => useIntraday(true, n), {initialProps: 1});
+  await act(async () => {});
+  rerender(2);
+  await act(async () => {});
+  expect(result.current.feed?.bars.spy).toEqual([bar, {...last, high: 110, value: 110}]);
+  expect(result.current.warning).toBeFalsy();
+});
+
+it("keeps a known auction price throughout a streamed refresh that restores the closing candle", async () => {
+  const print = {date: "2026-12-16T21:00:00Z", open: 110, high: 110, low: 110, value: 110, closing_print: true};
+  const last = {...bar, date: "2026-12-16T20:55:00Z", value: 101};
+  const first = stream(), second = stream(), third = stream();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(first.response).mockResolvedValueOnce(second.response)
+    .mockResolvedValueOnce(third.response));
+  const {result, rerender} = renderHook(n => useIntraday(true, n), {initialProps: 1});
+  await act(async () => first.send(event({done: true, bars: {spy: [bar, print]}})));
+  rerender(2);
+  await act(async () => second.send(event({bars: {spy: [bar, last]}})));
+  const expected = [bar, {...last, high: 110, value: 110}];
+  expect(result.current.feed?.bars.spy).toEqual(expected);
+  await act(async () => second.send(event({bars: {qqq: [last]}}) + event({done: true})));
+  expect(result.current.feed?.bars.spy).toEqual(expected);
+  expect(result.current.warning).toBeFalsy();
+  rerender(3);
+  await act(async () => third.send(event({done: true, bars: {spy: [bar, last], qqq: [last]}})));
+  expect(result.current.feed?.bars.spy).toEqual(expected);
+});
+
+it("expires provisional sectors from their observation time while a refresh is still streaming", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-16T14:39:50Z"));
+  const feed = stream();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(feed.response));
+  const {result} = renderHook(() => useIntraday(true));
+  await act(async () => feed.send(event({sectors: {XLK: 1}, sector_as_of: bar.date})));
+  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  await act(async () => feed.send(event({bars: {spy: [bar]}})));
+  expect(result.current.feed?.sectors).toEqual({XLK: 1});
+  await act(async () => vi.advanceTimersByTimeAsync(5_001));
+  expect(result.current.feed).toMatchObject({sector_as_of: null, sectors: {}, bars: {spy: [bar]}});
+  await act(async () => feed.send(event({done: true})));
+  expect(result.current.feed?.sector_as_of).toBeNull();
+});
+
 it("retains newer bars and sector prices across partial or failed refreshes and clears the warning on recovery", async () => {
   vi.useFakeTimers();
   const last = {...bar, date: "2026-12-16T20:55:00Z"};
@@ -139,6 +192,8 @@ it("retains newer bars and sector prices across partial or failed refreshes and 
 });
 
 it("keeps pending same-session quotes, clears them at rollover and cancels on exit", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
+  vi.setSystemTime(new Date("2026-12-16T14:35:00Z"));
   const first = stream(), second = stream(), third = stream();
   const load = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response)
     .mockResolvedValueOnce(second.response).mockResolvedValueOnce(third.response);

@@ -76,7 +76,8 @@ export function flagPole(bars: Bar[], pivot = bars.length - 1, earliest = 0) {
   }
   const base = bars[start].close;
   const pole = (peak - base) * direction;
-  if (pivot - start < 4 || pole < base * .07) return;
+  // The 7% threshold is inclusive, even when the product rounds up.
+  if (pivot - start < 4 || pole + 2 * Number.EPSILON * base < base * .07) return;
   // Don't carve a pole out of the middle of a much longer advance or decline.
   for (let i = start - 1; i >= Math.max(0, start - 3); i--) {
     if ((base - bars[i].close) * direction > 0) return;

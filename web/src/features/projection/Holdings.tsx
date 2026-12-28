@@ -51,10 +51,11 @@ function Ticker({symbol, index, choose, cancel, used}: {
     event.preventDefault();
     commit(draft);
   }} onBlur={() => {
+    // A new row needs Enter or a suggestion. Blur also fires before Cancel.
     if (!draft.trim()) {
       setDraft(tick(symbol));
       setError("");
-    } else if (draft !== tick(symbol)) commit(draft);
+    } else if (symbol && draft !== tick(symbol)) commit(draft);
   }}>
     <label className="v-field-control ticker-input" title={name}>
       <TickerInput label={label} value={draft} suggest={hosted ? publicSuggestions : undefined}

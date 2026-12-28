@@ -29,7 +29,10 @@ function crossover(rows: Observation[], end: number) {
     sum += rows[end - offset].value - rows[end].value;
     if (offset === 19) fast = sum / 20;
   }
-  return Math.sign(fast - sum / 120);
+  const slow = sum / 120;
+  // A rounding error in either sum must not turn a tie into a 25-point signal.
+  const tolerance = 120 * Number.EPSILON * Math.max(rows[end].value, Math.abs(fast), Math.abs(slow));
+  return Math.abs(fast - slow) <= tolerance ? 0 : Math.sign(fast - slow);
 }
 
 export function ctaSeries(spx?: Indicator): CtaSeries | undefined {

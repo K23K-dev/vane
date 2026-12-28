@@ -153,6 +153,26 @@ it("ignores corrupt data and expired snapshots and never persists crypto", async
   expect(await readHistory("vxo", "1986-1989")).toBeUndefined();
 });
 
+it("rejects a superseded put/call value on disk and over the network despite the same snapshot", async () => {
+  const ratio = (value: number): Indicator => ({
+    ...series, id: "put_call", unit: "ratio", value, history: [{date: series.as_of!, value}],
+  });
+  const before = ratio(.74), revised = ratio(.81);
+  await rememberHistory({snapshot, series: before});
+  const response = (data: Indicator) => Response.json(data, {headers: {"X-Market-Snapshot": snapshot}});
+  const load = vi.fn().mockResolvedValueOnce(response({...revised, history: before.history}))
+    .mockResolvedValueOnce(response(revised));
+  vi.stubGlobal("fetch", load);
+  const {result, rerender} = renderHook(revision => useHistory("put_call", snapshot, revision, revised),
+    {initialProps: 0});
+  await waitFor(() => expect(result.current.failed).toBe(true));
+  expect(result.current.entry).toBeUndefined();
+  rerender(1);
+  await waitFor(() => expect(result.current.entry?.series).toEqual(revised));
+  expect(await readHistory("put_call", snapshot)).toEqual(revised);
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
 it.each(["denied","blocked"])("falls back to the network when storage is %s", async state => {
   vi.stubGlobal("indexedDB", {open() {
     if (state === "denied") throw new DOMException("Private mode", "SecurityError");

@@ -198,11 +198,17 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
       setPinWarning("This browser could not save the pinned contract.");
       return;
     }
+    if (next) quotes.selectContract(next.symbol);
+    else if (!contract && quotes.symbol === pin?.symbol) quotes.selectContract(null);
     setPin(next);
     setPinWarning("");
   }
 
   const pinIsActive = !!pin && pin.symbol === contract?.symbol;
+  const pinUnavailable = pin && pin.expiry >= today && (
+    (chain?.expiry === pin.expiry && !chain.rows.some(row => row.symbol === pin.symbol)) ||
+    (!!data?.expirations.length && !data.expirations.includes(pin.expiry))
+  );
   const baseline = pin?.baseline;
   const newer = baseline?.session && observation?.session
     ? observation.session > baseline.session
@@ -277,7 +283,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           {baseline && <span>Pinned {baseline.kind} {money(baseline.premium)} / share{positive(baseline.iv) ? " · " + (baseline.kind === "last trade" ? "est. IV " : "IV ") + ivText(baseline.iv) : ""}{baseline.session ? " · " + formatDate(baseline.session) + " close" : ""}</span>}
           {premiumChange !== null && <span className="pm-pin-change">Premium change {signed(premiumChange)} / contract</span>}
           </div>
-          {pin.expiry >= today && !pinIsActive && <button type="button" className="pm-link" onClick={() => selectExpiry(pin.expiry, pin.symbol)}>Open</button>}
+          {pinUnavailable ? <span role="status">Pinned strike unavailable in this chain.</span>
+            : pin.expiry >= today && !pinIsActive && <button type="button" className="pm-link" onClick={() => selectExpiry(pin.expiry, pin.symbol)}>Open</button>}
           <button type="button" className="pm-link" onClick={() => savePin(null)}>Remove</button></div>}
         {pinWarning && <p className="pm-error" role="status">{pinWarning}</p>}
       </section>
@@ -286,6 +293,8 @@ function OptionWorkspace({ ticker, onSelect, side, onStrategy, vxn, vix, customC
           <div className="pm-contract-head">
             <div>
               {placeholder ?? <h2>{positive(strike) ? ticker + " " + strikePrice(strike) + " " + side : "Select a contract"}</h2>}
+              {!!chain?.rows.length && !contract && quotes.symbol && quotes.symbol !== pin?.symbol &&
+                <span className="pm-quote-status" role="status">Selected strike unavailable. Choose another strike or refresh.</span>}
               {status && <span className="pm-quote-status">{status}</span>}
             </div>
             {contract && exp && <button type="button" className="pm-secondary" aria-pressed={pinIsActive}

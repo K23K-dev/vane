@@ -64,6 +64,12 @@ it("returns distinct results newest first and never revises confirmed history as
   }
 });
 
+it.each([1, -1])("accepts exactly 7%% in direction %i but rejects a smaller pole", direction => {
+  const pole = (move: number) => bars([0, 2, 4, 6, move].map(n => 100 + direction * n));
+  expect(flagPole(pole(7))).toMatchObject({direction, pole: 7});
+  expect(flagPole(pole(6.999999))).toBeUndefined();
+});
+
 it("distinguishes a bare pole and drops early candidates that never qualified", () => {
   const pole = bull.slice(0, 6);
   expect(flagPole(bars(pole))).toMatchObject({start: 0, direction: 1});

@@ -31,7 +31,7 @@ from backend.market.indicators import (
     yahoo_closes,
 )
 from backend.market.put_call import with_archive
-from backend.market.sessions import EASTERN, latest_close_check, previous_trading_day
+from backend.market.sessions import EASTERN, latest_close_check, previous_trading_day, trading_day
 
 
 def test_cnn_history_keeps_exact_scores_and_source_ratings_and_omits_non_cnn_rating():
@@ -241,6 +241,23 @@ def test_volatility_preserves_close_if_no_real_range_is_available():
         [1, 2, 3, 4, 7, 8, 9, 10], [23, 22, 22, 23, 21, 21, 20, 21], strict=True
     )]
     assert _volatility_closes("DATE,CLOSE\n12/10/2026,21\n", today) == [(today, 21)]
+
+
+@pytest.mark.parametrize("symbol", ["vix", "vxn"])
+def test_volatility_keeps_holiday_rows_but_compares_to_the_previous_session(symbol):
+    info = next(item for item in INDICATORS if item.id == symbol)
+    rows = [(date(2026, 11, 25), 20), (date(2026, 11, 26), 24), (date(2026, 11, 27), 25)]
+    series = _indicator(info, rows)
+    assert [(p.date, p.value) for p in series.history] == rows
+    assert not series.has_prior_gap
+    assert (series.change, series.change_pct) == (5, 25)
+    # Correct an older snapshot's holiday baseline and suppress it if the real close is absent.
+    legacy = series.model_dump()
+    legacy.update(change=1, change_pct=4.16667)
+    assert MarketIndicator.model_validate(legacy) == series
+    legacy["history"].pop(0)
+    missing = MarketIndicator.model_validate(legacy)
+    assert missing.has_prior_gap and missing.change is missing.change_pct is None
 
 
 def test_cboe_refreshes_candles_at_close_without_a_second_feed(tmp_path):
@@ -570,7 +587,7 @@ def test_sector_uses_trading_close_before_month_and_year_boundaries():
 
 def test_breadth_counts_only_complete_50_session_windows_and_excludes_ties():
     days = [date(2026, 8, 1) + timedelta(days=i) for i in range(130)]
-    days = [day for day in days if day.weekday() < 5]
+    days = [day for day in days if trading_day(day)]
     flat = [(day, 100.0) for day in days[:49]]
     histories = [
         flat + [(days[49], 101 if index < 5 else 100), (days[50], 102 if index < 7 else 99)]
@@ -583,6 +600,15 @@ def test_breadth_counts_only_complete_50_session_windows_and_excludes_ties():
     # A skipped close in one ETF cannot silently shift its baseline back a day.
     histories[1].pop(30)
     assert _sector_breadth(histories) == []
+
+
+def test_breadth_restarts_after_a_shared_gap_and_skips_holiday_prices():
+    start = date(2026, 9, 28)
+    days = [start + timedelta(days=i) for i in range(95)]
+    sessions = [day for day in days if trading_day(day)]
+    rows = [(day, 101 if day == sessions[53] else 100) for day in sessions[:54] if day != sessions[3]]
+    rows.append((date(2026, 11, 26), 500))  # Thanksgiving falls inside the rebuilt window.
+    assert _sector_breadth([sorted(rows) for _ in SECTORS]) == [(sessions[53], len(SECTORS))]
 
 
 def test_first_snapshot_from_disk_needs_no_http_client(tmp_path, monkeypatch):
@@ -634,13 +660,16 @@ def test_snapshot_isolates_failed_feed_and_uses_one_cached_snapshot(
     service = MarketService(DiskCache(tmp_path))
     now = datetime(2026, 12, 10, 18, tzinfo=EASTERN)
     today = now.date()
+    days = [today]
+    for _ in range(50):
+        days.append(previous_trading_day(days[-1]))
     fetched = []
 
     def download(info, *_):
         fetched.append(info.id)
         if info.id == "cape":
             raise httpx.ConnectError("unavailable")
-        return [(today - timedelta(days=i), 10) for i in range(50, 0, -1)] + [(today, 12)]
+        return [(day, 10) for day in reversed(days[1:])] + [(today, 12)]
 
     monkeypatch.setattr(service, "_download", download)
     result = service.snapshot(now=now)

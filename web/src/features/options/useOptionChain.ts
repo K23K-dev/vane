@@ -34,7 +34,7 @@ export function useOptionChain(ticker: string, side: OptionSide, initial: {expir
   const cache = useTabCache();
   const today = todayEastern();
   const [expiry, setExpiry] = useState(() => initial && initial.expiry >= today ? initial.expiry : "");
-  const [symbol, setSymbol] = useState<string | null>(initial?.symbol ?? null);
+  const [symbol, setSymbol] = useState<string | null>(() => expiry && initial ? initial.symbol : null);
   const [data, setData] = useState(() => savedChain(cache.chain(ticker, side, expiry)?.data));
   const [loading, setLoading] = useState(!data);
   const [error, setError] = useState("");
@@ -92,9 +92,16 @@ export function useOptionChain(ticker: string, side: OptionSide, initial: {expir
           throw new Error("No updated quotes.");
         }
         cache.remember(result, requested);
+        // A default expiration can roll over while the tab is open. A missing
+        // strike within the same expiration must remain selected for a retry.
+        const previousExpiry = last?.expiry ?? preview?.expiry;
+        const rolled = !requested && previousExpiry && previousExpiry !== result.expiry;
         last = result;
         setData(result);
-        setSymbol(previous => selectStrike(result.rows, result.spot, previous, side)?.symbol ?? previous);
+        setSymbol(previous => {
+          if (previous && !rolled) return previous;
+          return selectStrike(result.rows, result.spot, null, side)?.symbol ?? null;
+        });
         setError("");
       } catch {
         if (signal.aborted) return;
@@ -109,7 +116,7 @@ export function useOptionChain(ticker: string, side: OptionSide, initial: {expir
   }, [cache, side, ticker, expiry, version]);
 
   return {
-    today, data, chain, contract, expiry, displayedExpiry, loading, error,
+    today, data, chain, contract, symbol, expiry, displayedExpiry, loading, error,
     refresh, selectExpiry, selectContract: setSymbol,
   };
 }

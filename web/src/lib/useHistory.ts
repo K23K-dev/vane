@@ -47,9 +47,20 @@ async function loadHistory(id: string, snapshot: string, signal: AbortSignal,
 
 // A preview has enough closes for sparklines, but never use it for chart percentiles.
 export function useHistory(id: string | undefined, snapshot: string | undefined, revision?: number, preview?: Indicator,
-  years?: number, accept?: HistoryCheck) {
+  years?: number, check?: HistoryCheck) {
   const { histories } = useTabCache();
   const [loaded, setEntry] = useState<HistoryEntry>();
+  const expectedDate = preview?.as_of, expectedValue = preview?.value;
+  // The hosted API can supplement an older publication with a new put/call
+  // report. Check the close as well as the snapshot in memory, on disk and on fetch.
+  const accept = useMemo(() => {
+    if (id !== "put_call" || !expectedDate || expectedValue == null) return check;
+    return (series: Indicator) => {
+      const last = series.history.at(-1);
+      return series.as_of === expectedDate && series.value === expectedValue &&
+        last?.date === expectedDate && last.value === expectedValue && (!check || check(series));
+    };
+  }, [id, expectedDate, expectedValue, check]);
   // A preset can enable an indicator that was off when this tab reopened.
   const full = id ? histories.get(id) : undefined;
   const cached = id ? histories.get(historyKey(id, years)) : undefined;
@@ -64,7 +75,6 @@ export function useHistory(id: string | undefined, snapshot: string | undefined,
     if (cached && reusable(cached.series)) return cached;
   }, [id, snapshot, years, full, loaded, cached, accept]);
   const [failed, setFailed] = useState(false);
-  const expectedDate = preview?.as_of, expectedValue = preview?.value;
   useEffect(() => {
     setFailed(false);
     if (!id || !snapshot || entry?.snapshot === snapshot) return;

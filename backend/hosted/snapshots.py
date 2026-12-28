@@ -41,6 +41,7 @@ from backend.market.indicators import (
     OPTIONAL_WARNINGS,
     PUT_CALL,
     SPX,
+    VOLATILITY_IDS,
     MarketIndicator,
     MarketSnapshot,
     _indicator,
@@ -386,7 +387,9 @@ def _calendar_snapshot(
 
 def _preserve_history(fresh: MarketIndicator, saved: MarketIndicator) -> MarketIndicator | None:
     """Keep earlier history when a cold worker receives only a short update."""
-    if fresh.id in CHARTS:
+    if fresh.id in CHARTS or (fresh.id in VOLATILITY_IDS and fresh.as_of == saved.as_of):
+        # A settlement can overlap only at the verified latest close when
+        # the prior session was missing from the original publication.
         return merge_equity_history(fresh, saved)
     if fresh.id in MONTHLY_INDICATORS or fresh.id == PUT_CALL.id:
         # The current report can omit older dates. Keep them and recompute the change.

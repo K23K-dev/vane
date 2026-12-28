@@ -5,6 +5,7 @@ from threading import Event
 import httpx
 import pytest
 
+from backend import health
 from backend.cache import DiskCache
 from backend.calendars import earnings
 
@@ -55,6 +56,16 @@ def test_sources_and_date_refresh_next_quarter_and_midnight_et(monkeypatch):
     assert verified[0].status == "Confirmed" and verified[1].session == "After close"
     assert verified[0].source_url == "https://finance.yahoo.com/quote/ORCL/"
     assert verified[2].date == START and verified[2].status == "Estimated"
+
+
+@pytest.mark.parametrize(("hour", "session"), [(9, "Before open"), (13, None), (16, "After close")])
+def test_confirmed_time_overrides_an_inconsistent_estimate_on_a_regular_day(monkeypatch, hour, session):
+    item = earnings._events(calendar([row(reportTime="BMO")]), START, END)[0]
+    actual = datetime(2026, 12, 10, hour, tzinfo=earnings.EASTERN)
+    monkeypatch.setattr(earnings, "_quotes", lambda names: {"ORCL": quote(actual.isoformat())})
+    verified, _ = earnings._verify([item], START, END)
+    assert verified[0].status == "Confirmed" and verified[0].session == session
+    assert item.session == "Before open"
 
 
 def test_window_estimates_use_only_an_independently_reported_date(monkeypatch):
@@ -186,6 +197,19 @@ def test_serves_yesterdays_calendar_during_outage_then_retries(tmp_path, monkeyp
         assert current.events[0].source_url == "https://finance.yahoo.com/quote/ORCL/"
         assert earnings.EarningsService(cache).upcoming(client, NOW + timedelta(minutes=10)) == current
         assert len(calls) == 2
+
+
+def test_earnings_health_distinguishes_saved_fallback_from_valid_empty_response(tmp_path, monkeypatch):
+    service = earnings.EarningsService(DiskCache(tmp_path))
+    saved = earnings.EarningsCalendar(fetched_at=NOW, end_date=END)
+    failed = service._fallback(saved, NOW + timedelta(days=1), "Source unavailable.")
+    monkeypatch.setattr(health, "_observed", {})
+    monkeypatch.setattr(earnings, "earnings_service", lambda: service)
+    for response, status in [(failed, "fallback"), (saved.visible(NOW, refreshing=True), "fallback"), (saved, "ok")]:
+        monkeypatch.setattr(service, "upcoming", lambda *args, **kwargs: response.visible(NOW, refreshing=response.refreshing))
+        assert "fallback" not in earnings.earnings_calendar().model_dump()
+        observation = health.report(NOW, feeds={})["observed"]["earnings"]
+        assert observation["status"] == status and observation["as_of"] == NOW
 
 
 def test_warm_route_reads_saved_calendar_without_http_client(tmp_path, monkeypatch):

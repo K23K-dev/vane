@@ -663,6 +663,30 @@ describe("Put decisions", () => {
     unmount();
     expect(signal.aborted).toBe(true);
   });
+  it("keeps a missing selected strike unavailable until the user chooses a replacement", async () => {
+    let live = payload;
+    vi.stubGlobal("fetch", async () => Response.json(live));
+    render(<OptionsMonitor {...putMode}/>);
+    fireEvent.click(await screen.findByRole("button", {name: "Select $480 put"}));
+    live = {...payload, puts: [quote]};
+    fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+    expect(await screen.findByText(/Selected strike unavailable/)).toBeVisible();
+    expect(screen.queryByRole("slider")).toBeNull();
+    fireEvent.click(screen.getByRole("button", {name: "Select $475 put"}));
+    expect(screen.getByRole("heading", {name: "QQQ $475 put"})).toBeVisible();
+    expect(screen.getByRole("slider")).toBeVisible();
+  });
+
+  it("ignores an expired pin when selecting a new default contract", async () => {
+    localStorage.setItem("disclosed.qqq.pinned-put.v1", JSON.stringify({
+      symbol: "QQQ201120P00480000", strike: 480, expiry: "2020-11-20",
+    }));
+    install(payload);
+    render(<OptionsMonitor {...putMode}/>);
+    expect(await screen.findByRole("heading", {name: "QQQ $475 put"})).toBeVisible();
+    expect(screen.queryByRole("button", {name: "Open"})).toBeNull();
+  });
+
   it("hides the previous payoff while a different expiration is pending", async () => {
     const alternate = "2030-12-20";
     const initial = { ...payload, expirations: [payload.expiry!, alternate] };

@@ -48,7 +48,10 @@ def reading(stamp: date | None, expected: date | None = None, *, fallback: bool 
 
 def market_dates(snapshot: MarketSnapshot) -> dict[str, date | None]:
     dates = {s.id: s.as_of for s in snapshot.indicators if s.value is not None}
-    dates.update({s.id + ".previous": s.history[-2].date for s in snapshot.indicators if s.has_prior_gap})
+    for series in snapshot.indicators:
+        if series.has_prior_gap:
+            prior = series.previous_observation
+            dates[series.id + ".previous"] = prior.date if prior else None
     dates.update({s.ticker: s.as_of for s in snapshot.sectors if s.day_pct is not None})
     return dates
 

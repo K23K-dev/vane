@@ -19,6 +19,8 @@ type Feed = {
   session: string;
   previous_session?: string | null;
   bars: Partial<Record<IntradayId, Bar[]>>;
+  // Remember an official print after merging it into a completed candle.
+  auctions?: Partial<Record<IntradayId, Bar>>;
   previous_closes?: Record<string, number>;
   sectors: Record<string, number>;
   sector_as_of: string | null;
@@ -44,6 +46,28 @@ function validBars(bars: Bar[], day: string) {
     (!i || Date.parse(bar.date) > Date.parse(bars[i - 1].date)));
 }
 
+// A candle is stamped at its start, but an auction print is stamped at the bell.
+function barEnd(bar: Bar) {
+  return Date.parse(bar.date) + (bar.closing_print === true ? 0 : intradayIntervalMs);
+}
+
+function previousClose(feed: Feed, id: IntradayId, daily: Indicator) {
+  const prior = feed.previous_closes?.[id];
+  if (feed.previous_session) {
+    // Cboe can publish extra observations on equity holidays, even between
+    // the requested baseline and a settled close.
+    const close = daily.history.find(p => p.date === feed.previous_session && p.value > 0);
+    return close?.value ?? prior;
+  }
+  // Legacy ETF feeds can still use adjacent weekdays, including Friday to Monday.
+  if (prior || isVolatility(id)) return prior;
+  return daily.history.slice(-2).reverse().find(p => {
+    if (p.value <= 0 || p.date >= feed.session) return false;
+    const days = (Date.parse(feed.session) - Date.parse(p.date)) / 86400000;
+    return days === 1 || (days === 3 && new Date(feed.session).getUTCDay() === 1);
+  })?.value;
+}
+
 export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intraday | undefined {
   if (!feed || (daily.as_of && daily.as_of > feed.session)) return;
   const {id} = daily;
@@ -52,28 +76,14 @@ export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intrad
   const day = feed.session;
   const rows = feed.bars[id];
   if (!rows?.length) return;
-  // Bars are dated at the interval start. A separate closing print already
-  // carries its actual time, even when it replaces a missing final bar.
-  const bars = rows.map(bar => ({
-    ...bar, date: new Date(Date.parse(bar.date) + (bar.closing_print === true ? 0 : intradayIntervalMs)).toISOString(),
-  }));
-  // Without a session date, prefer the provider's prior close. Legacy ETF
-  // feeds can still use adjacent weekdays, including Friday to Monday.
-  const prior = feed.previous_closes?.[id];
-  const previous = daily.history.slice(-2).reverse().find(p => {
-    if (p.value <= 0 || p.date >= day) return false;
-    if (feed.previous_session) return p.date === feed.previous_session;
-    if (prior || volatility) return false;
-    const days = (Date.parse(day) - Date.parse(p.date)) / 86400000;
-    return days === 1 || (days === 3 && new Date(day).getUTCDay() === 1);
-  });
+  const bars = rows.map(bar => ({...bar, date: new Date(barEnd(bar)).toISOString()}));
   const candle = daily.as_of === day ? undefined : {
     date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
     low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
   };
   return {
     day, bars, candle, source: volatility ? "Yahoo Finance" : feed.source ?? "Tiingo",
-    previous: previous?.value ?? prior,
+    previous: previousClose(feed, id, daily),
   };
 }
 
@@ -173,26 +183,57 @@ function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
   // Another server may still be catching up after the bell. Never roll back a
   // verified quote, or carry one across trading sessions or providers.
   const bars = {...next.bars};
+  const auctions = {...prior.auctions, ...next.auctions};
   let retained = false;
   for (const id of intradayIds) {
     const old = prior.bars[id], fresh = bars[id];
-    if (old && (!fresh || Date.parse(old.at(-1)!.date) > Date.parse(fresh.at(-1)!.date))) {
+    if (!old) continue;
+    const last = old.at(-1)!;
+    if (!fresh || barEnd(last) > barEnd(fresh.at(-1)!)) {
       bars[id] = old;
       retained = true;
+      continue;
     }
+    const incoming = fresh.at(-1)!;
+    // The remaining stream frames can repeat a candle without its auction.
+    // Keep the official price and expand the candle if the print is outside it.
+    const print = incoming.closing_print ? incoming : last.closing_print ? last : auctions[id];
+    if (!print) continue;
+    const rows = incoming.closing_print ? old : fresh;
+    const bar = rows.at(-1)!;
+    if (bar.closing_print || barEnd(bar) !== barEnd(print)) continue;
+    auctions[id] = print;
+    const {value} = print;
+    bars[id] = [...rows.slice(0, -1), {...bar, value,
+      high: Math.max(bar.high, value), low: Math.min(bar.low, value)}];
   }
   const keepSectors = prior.sector_as_of && (!next.sector_as_of ||
     Date.parse(prior.sector_as_of) > Date.parse(next.sector_as_of));
   const {sectors, sector_as_of, sector_at_close} = keepSectors ? prior : next;
   const fallback = retained || keepSectors ? incomplete : null;
   const warning = next.warning ?? (completed ? fallback : prior.warning);
-  return {...next, bars, previous_closes: {...prior.previous_closes, ...next.previous_closes},
+  return {...next, bars, auctions, previous_closes: {...prior.previous_closes, ...next.previous_closes},
     sectors, sector_as_of, sector_at_close, warning};
 }
 
 // The intraday feed stays in the visible dashboard and never enters the daily cache.
 export function useIntraday(enabled: boolean, revision?: number) {
   const [session, setSession] = useState<{feed?: Feed; warning?: string | null; settled?: boolean}>({});
+  useEffect(() => {
+    const {feed} = session;
+    if (!enabled || !feed?.sector_as_of || feed.sector_at_close) return;
+    // Match the server's two-interval limit, even when a refresh stalls or
+    // returns no sectors. Repeated frames must not restart the quote's lifetime.
+    const remaining = Date.parse(feed.sector_as_of) + 2 * intradayIntervalMs - Date.now();
+    const expire = () => {
+      setSession(current => current.feed !== feed ? current : {
+        ...current, feed: {...feed, sectors: {}, sector_as_of: null, sector_at_close: false},
+      });
+    };
+    if (remaining <= 0) return expire();
+    const timer = window.setTimeout(expire, remaining);
+    return () => window.clearTimeout(timer);
+  }, [enabled, session]);
   useEffect(() => {
     if (!enabled) {
       setSession({});

@@ -53,6 +53,7 @@ RATINGS = ("extreme fear", "fear", "neutral", "greed", "extreme greed")
 CBOE_VIX_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv"
 CBOE_VXN_CSV = "https://cdn.cboe.com/api/global/us_indices/daily_prices/VXN_History.csv"
 CBOE_HISTORIES = {"VIXCLS": CBOE_VIX_CSV, "VXNCLS": CBOE_VXN_CSV}
+VOLATILITY_IDS = {"vix", "vxn"}
 NYFED_EFFR_CSV = "https://markets.newyorkfed.org/api/rates/unsecured/effr/search.csv"
 EFFR_NOTICE = (
     "The EFFR is subject to the Terms of Use posted at newyorkfed.org. "
@@ -123,10 +124,26 @@ class MarketIndicator(BaseModel):
         return last.date == self.as_of and last.value == self.value
 
     @property
+    def previous_observation(self) -> Observation | None:
+        if len(self.history) < 2:
+            return None
+        if self.id in VOLATILITY_IDS:
+            # Keep extra Cboe holiday observations in the chart, but compare
+            # against the same previous equity session as the intraday feed.
+            return next((p for p in reversed(self.history)
+                         if p.date < self.history[-1].date and trading_day(p.date)), None)
+        return self.history[-2]
+
+    @property
     def has_prior_gap(self) -> bool:
-        return (self.id in {"spy", "qqq", "spx", "put_call"} and len(self.history) >= 2
-                and self.as_of == self.history[-1].date
-                and self.history[-2].date != previous_trading_day(self.history[-1].date))
+        if not self.history or self.as_of != self.history[-1].date:
+            return False
+        if self.id not in VOLATILITY_IDS and (
+            self.id not in {"spy", "qqq", "spx", "put_call"} or len(self.history) < 2
+        ):
+            return False
+        prior = self.previous_observation
+        return prior is None or prior.date != previous_trading_day(self.as_of)
 
     @model_validator(mode="after")
     def check_previous_close(self) -> MarketIndicator:
@@ -134,6 +151,11 @@ class MarketIndicator(BaseModel):
         # move cannot stand in for the missing one-day change.
         if self.has_prior_gap:
             self.change = self.change_pct = None
+        elif self.id in VOLATILITY_IDS and self.history_matches_latest:
+            prior = self.previous_observation
+            if prior is not None:
+                self.change = round(self.value - prior.value, 6)
+                self.change_pct = _pct(self.value, prior.value)
         return self
 
     @field_validator("note")
@@ -536,7 +558,10 @@ def _sector_breadth(histories: list[History]) -> History:
     window: deque[list[float]] = deque(maxlen=50)
     previous = None
     for day, closes in sorted(by_day.items()):
-        if previous and day - previous > timedelta(days=7):
+        if not trading_day(day):
+            continue
+        # A session missing from all eleven feeds never appears in by_day.
+        if previous and previous != previous_trading_day(day):
             window.clear()
         previous = day
         if len(closes) != len(SECTORS):
