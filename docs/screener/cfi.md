@@ -1,0 +1,14 @@
+# Reviewed instrument classifications
+
+**European Securities and Markets Authority (ESMA), [FIRDS public register](https://registers.esma.europa.eu/publication/searchRegister?core=esma_registers_firds).** Accessed December 29, 2026 for the December 28 snapshot. The register is free to consult under its [legal notice](https://registers.esma.europa.eu/publication/legalNoticePage). Vane selected records, checked consistency across venues and matched them to U.S. securities. The CFI strings are unchanged. ESMA collects venue submissions. They can be incomplete and do not establish universal U.S. coverage.
+
+The [reviewed crosswalk](../../backend/screener/cfi.py) contains 8 stocks (S002), 11 ETFs (E004) and 5 Treasury issues (B007). No runtime downloads are necessary. Vane checks exact ticker, asset class, USD and U.S. venue for stocks and funds. Treasuries require the CUSIP embedded in the reviewed ISIN, USD, security type, maturity and coupon. Local corporate holding references cannot supply this match. A reused ticker on the same venue remains a risk because Yahoo supplies no ISIN in the listing check.
+
+Vane accepts this lookup for screen dates from 2026-12-28 through 2027-03-31. The end is a local review deadline. These observations are unsuitable for historical reconstruction. Unreviewed and mismatched securities stay blank. Vane never derives letters from an instrument type.
+
+## Refresh procedure
+
+1. Recheck the U.S. security identifier, exact share class and venue. Keep different share classes separate. For Treasuries compare identity and terms against the [Treasury data](treasuries.md).
+2. Query the register for each full ISIN. Examples include [AAPL](https://registers.esma.europa.eu/solr/esma_registers_firds/select?q=isin%3AUS0378331005&rows=100&wt=json), [SPY](https://registers.esma.europa.eu/solr/esma_registers_firds/select?q=isin%3AUS78462F1030&rows=100&wt=json) and the [February 2054 Treasury](https://registers.esma.europa.eu/solr/esma_registers_firds/select?q=isin%3AUS912810TX63&rows=100&wt=json). Use the instrument’s own `isin`. An underlying ISIN on a derivative does not identify that instrument.
+3. Review every result for that ISIN. Each successful query in this sample fit within 100 results. Require `latest_received_flag=1`, `never_published_flag=0`, an active validity period, no termination by the review date, matching instrument description and USD notional currency. Ignore missing codes and require agreement among the populated six-letter `gnr_cfi_code` values. Hold back any conflict or timeout. The three example queries yielded ESVUFR, CEOGEU and DBFTFR respectively.
+4. Update the dated crosswalk, review window and tests together. Run `python -m pytest tests/screener/test_cfi.py -q`. The [offline checks](../../tests/screener/test_cfi.py) exercise ISIN checksums, venue and share-class mismatches, date boundaries, Treasury terms, and different assignments for three funds tracking the same index.

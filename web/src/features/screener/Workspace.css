@@ -1,0 +1,66 @@
+.app-shell > main.screener > header { margin-bottom: 14px; }
+.history-note, .screen-omitted {
+  color: var(--subtle); font: 460 12.5px/1.5 var(--sans); margin: 0 0 10px;
+}
+.rule-list button > span { flex: 1; text-wrap: pretty; }
+.rule-list button > span small { margin-left: 8px; color: var(--muted); white-space: normal; }
+.rule-list button > small { font-family: var(--mono); font-size: 11px; color: var(--purchase); }
+.rule-list button > small.rule-none { color: var(--subtle); }
+.rule-choices {
+  display: grid; gap: 3px; max-height: 230px; overflow-y: auto; scrollbar-width: thin;
+  padding: 6px; margin: -6px 0 15px; background: var(--canvas); border-radius: var(--radius-control);
+}
+.rule-choices label {
+  display: flex; gap: 8px; font-size: 13px; align-items: center; padding: 6px; cursor: pointer;
+  border-radius: var(--radius-small); overflow-wrap: anywhere;
+}
+.rule-choices input { flex: none; width: 16px; height: 16px; }
+.rule-choices label:hover { background: var(--surface-soft); }
+.rule-choices label:has(input:checked) { color: var(--accent-ink); background: var(--accent-soft); }
+.stock-summary { flex-wrap: wrap; margin-block: 9px 10px; }
+.stock-display .stock-views { overflow: auto; scrollbar-width: thin; gap: clamp(14px, 1.6cqw, 22px); min-width: 0; }
+.stock-display .stock-views button { font-size: 13px; }
+.stock-display .stock-views button:focus-visible { outline-offset: -2px; }
+.stock-display .stock-period { flex-shrink: 0; }
+.stock-display { gap: 16px; }
+.stock-table .stock-text { max-width: 230px; text-overflow: ellipsis; overflow: hidden; }
+.bond-name { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.bond-name strong { font-weight: 470; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bond-name span { flex: none; font-size: 12.5px; color: var(--subtle); }
+.history-note { color: var(--accent-ink); margin-bottom: 4px; }
+.screen-omitted summary { cursor: pointer; }
+@container stocks (min-width: 761px) {
+  .bonds .stock-tools { grid-template-columns: 1fr minmax(150px, 24%) auto auto; }
+}
+@container stocks (min-width: 761px) and (max-width: 1170px) {
+  .dense-table .stock-trend { display: none; }
+  .dense-table :is(td, th) { padding-inline: 7px; }
+  .dense-table .stock-text { max-width: 13cqw; }
+}
+@container stocks (max-width: 900px) {
+  .stock-display { flex-wrap: wrap; gap: 6px; }
+  .stock-display .stock-views { flex-wrap: wrap; gap: 3px 15px; }
+  .stock-display .stock-views button { padding-block: 6px; }
+}
+@container stocks (max-width: 760px) {
+  .stock-table.bond-table tbody th { grid-column: 1 / -1; }
+  .bond-name { flex-wrap: wrap; gap: 4px 12px; }
+  .bond-name strong { white-space: normal; overflow-wrap: anywhere; }
+  .stock-table tbody td.stock-text { max-width: none; }
+  .bonds .stock-tools > .stock-control { grid-column: span 3; }
+  .stock-views { max-width: 100%; }
+  .stock-summary { gap: 5px 10px; }
+  .stock-display .stock-views button { font-size: 12px; }
+}
+@container stocks (max-width: 540px) {
+  .app-shell > main.screener > header { margin-bottom: 7px; }
+  .rule-list button > span small { display: block; margin: 1px 0 0; font-size: 11px; }
+  .stock-display .stock-views { gap: 1px 12px; }
+  .stock-period.stock-assets button { padding-inline: 9px; }
+}
+@container stocks (max-width: 385px) {
+  .screener > header { display: grid; grid-template-columns: 1fr auto; gap: 8px 4px; }
+  .screener > header h1 { grid-column: 1; }
+  .stock-assets { grid-area: 2 / 1; }
+  .screener > header .market-refresh { justify-self: end; }
+}

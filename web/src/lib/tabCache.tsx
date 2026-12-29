@@ -9,12 +9,17 @@ import type { BacktestSession } from "../features/backtest/useBacktest";
 import type { ProjectionSession } from "../features/projection/portfolio";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
+import type { Asset, ScreenState, Snapshot } from "../features/screener/screen";
 
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
 export type CryptoPreview = { series: Indicator; high_all: number | null };
 
 class TabCache {
   study?: StudySetup;
+  screenerAsset?: Asset;
+  readonly universes: Partial<Record<Asset, string>> = {};
+  readonly screens: Partial<Record<Asset, ScreenState>> = {};
+  readonly snapshots: Partial<Record<Asset, { data: Snapshot; received: number }>> = {};
   backtest?: BacktestSession;
   projection?: ProjectionSession;
   readonly prices = new Map<string, {at: number; prices: Price[]}>();

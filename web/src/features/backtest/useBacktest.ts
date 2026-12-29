@@ -12,6 +12,7 @@ import { readLocalJson, saveLocal, storageKeys } from "../../lib/storage";
 import { yahooTicker } from "../../lib/ticker";
 import { companyTicker } from "../../lib/tickerSearch";
 import { useTabCache } from "../../lib/tabCache";
+import { loadRates } from "../../lib/treasury";
 import { entryBudget, usesDipOrders } from "./entry";
 import { archiveSymbols, funds, hosted } from "./publicFunds";
 
@@ -120,18 +121,6 @@ function restore(): Draft {
 }
 
 type History = {symbol: string; prices: Price[]};
-
-async function loadRates(cache: ReturnType<typeof useTabCache>, signal: AbortSignal) {
-  if (cache.treasury && recentlyLoaded(cache.treasury.received, 900_000)) return cache.treasury.rates;
-  try {
-    const {rates} = await fetchJson<{rates: Price[]}>("/api/backtest/rates/treasury", signal);
-    if (!Array.isArray(rates) || !rates.length) throw new Error("Missing Treasury history");
-    if (!signal.aborted) cache.treasury = {rates, received: Date.now()};
-    return rates;
-  } catch {
-    return cache.treasury?.rates ?? [];
-  }
-}
 
 // Fully invested portfolios can render before Sharpe is ready. Cash strategies
 // use the exact same rate observations for their balances and Sharpe ratios.

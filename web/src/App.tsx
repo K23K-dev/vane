@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
+import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, ListFilter, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -12,6 +12,7 @@ const loaders = {
   market: undefined,
   cycles: () => import("./features/cycles/MarketCycles"),
   signals: () => import("./features/signals/MarketSignals"),
+  screener: () => import("./features/screener/Screener"),
   options: () => import("./features/options/OptionsMonitor"),
   calendar: () => import("./features/calendar/Calendar"),
   backtest: () => import("./features/backtest/Backtest"),
@@ -19,21 +20,25 @@ const loaders = {
 };
 const MarketCycles = lazyView(loaders.cycles);
 const MarketSignals = lazyView(loaders.signals);
+const Screener = lazyView(loaders.screener);
 const OptionsMonitor = lazyView(loaders.options);
 const Calendar = lazyView(loaders.calendar);
 const Backtest = lazyView(loaders.backtest);
 const Projection = lazyView(loaders.projection);
-const backtestEnabled = import.meta.env.VITE_HOSTED_RESEARCH === "1"
-  || ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+const hostedResearch = import.meta.env.VITE_HOSTED_RESEARCH === "1";
+const backtestEnabled = hostedResearch || local;
+const screenerEnabled = local && !hostedResearch;
 const views = ([
   { id: "market", label: "Market", icon: LayoutDashboard },
   { id: "cycles", label: "Cycles", icon: Waves },
   { id: "signals", label: "Signals", icon: Activity },
+  { id: "screener", label: "Screener", icon: ListFilter },
   { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
   { id: "projection", label: "Projection", icon: TrendingUp },
   { id: "options", label: "Options", icon: Layers3 },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
-] as const).filter(item => backtestEnabled || item.id !== "backtest");
+] as const).filter(item => (backtestEnabled || item.id !== "backtest") && (screenerEnabled || item.id !== "screener"));
 type AppView = typeof views[number]["id"];
 
 // Warm only the module. Data requests and error handling belong to the opened tab.
@@ -211,6 +216,7 @@ function Dashboard() {
           }}/>}
         {view === "cycles" && <MarketCycles {...market}/>}
         {view === "signals" && <MarketSignals {...market}/>}
+        {view === "screener" && <Screener/>}
         {view === "backtest" && <Backtest/>}
         {view === "projection" && <Projection/>}
         {view === "options" && (

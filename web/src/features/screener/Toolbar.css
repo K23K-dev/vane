@@ -1,0 +1,236 @@
+.app-shell > main.tv-screen {
+  min-height: calc(100dvh - var(--bar-height)); width: 100%; max-width: none;
+  display: flex; flex-direction: column; height: calc(100dvh - var(--bar-height));
+  padding-block: 20px 16px; font-size: 14px; color: var(--ink); background: var(--canvas);
+  scrollbar-color: var(--line-strong) transparent;
+}
+.app-shell > main.tv-screen.tv-wide { position: fixed; inset: 0; z-index: 100; overflow: auto; height: 100dvh; }
+.tv-screen > :not(.stock-results) { flex-shrink: 0; }
+body:has(.tv-screen.tv-wide) { overflow: hidden; }
+
+/* Toolbar buttons only. Embedded dialogs, dropdowns and period controls keep their own states. */
+.tv-top :where(h1,.tv-heading,.tv-history,.tv-favorite,.tv-filters,.tv-chip,.tv-display,.tv-views,.tv-side,.tv-status,.choice-menu) > button,
+.tv-plus button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  background: transparent; color: inherit; border: 1px solid transparent; font: 510 13px/1.3 var(--sans);
+  padding: 6px 8px; min-height: 32px; border-radius: var(--radius-control);
+}
+.tv-top button:disabled { opacity: .45; }
+.tv-top button.tv-bordered, .tv-favorite > button {
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink);
+}
+.tv-top button:where(:not(.stock-control,.dropdown-trigger,dialog button,.stock-period button)):enabled:hover {
+  background: var(--surface-soft); color: var(--ink);
+}
+.tv-top :is(button.tv-bordered,.tv-favorite > button):enabled:hover { border-color: var(--subtle); }
+.tv-top button[aria-expanded=true]:not(.dropdown-trigger) {
+  color: var(--accent-ink); background: var(--accent-soft); border-color: var(--accent);
+}
+.tv-top button svg { flex-shrink: 0; stroke-width: 1.75; }
+.tv-top :is(.tv-views,.tv-favorite,.flyout) button:focus-visible { outline-offset: -2px; }
+.tv-top h1, .tv-heading, .tv-history, .tv-favorite, .tv-filters, .tv-status, .tv-display, .tv-views, .tv-side, .tv-chip {
+  display: flex; align-items: center;
+}
+.app-shell > main .tv-top h1 { font-size: 13px; letter-spacing: 0; color: var(--accent); }
+.tv-top h1 > button { padding: 3px 5px; margin-left: -6px; min-height: 25px; font-weight: 550; gap: 4px; }
+.tv-heading { margin: 2px 0 9px; justify-content: space-between; }
+.tv-top .tv-heading .tv-title {
+  font: 610 clamp(27px, 2.1vw, 32px)/1.2 var(--display); letter-spacing: -.045em;
+  margin: 0; padding: 3px 0; overflow-wrap: anywhere;
+}
+.tv-history, .tv-side { gap: 4px; flex-shrink: 0; color: var(--muted); }
+.tv-favorite, .tv-views { gap: 8px; overflow-x: auto; scrollbar-width: none; }
+.tv-favorite > button {
+  flex: none; min-height: 30px; padding: 4px 10px; color: var(--muted); border-color: var(--line);
+}
+.tv-top .tv-favorite > button[aria-pressed=true] {
+  background: var(--accent); border-color: var(--accent); color: var(--canvas); font-weight: 600;
+}
+.tv-top .tv-favorite > button[aria-pressed=true]:hover { background: var(--accent-ink); border-color: var(--accent-ink); }
+.tv-filters { margin: 16px 0 12px; gap: 8px; flex-wrap: wrap; }
+.tv-filters > button { padding: 6px 9px; min-height: 34px; gap: 6px; }
+.tv-filters button.tv-market { font-weight: 600; }
+.tv-filters button.tv-bordered svg { color: var(--subtle); }
+.tv-filters button.tv-bordered:is([aria-expanded=true],.chosen,:hover) svg, .tv-filters button.tv-add svg { color: var(--accent); }
+.tv-filters i, .tv-display i { height: 25px; width: 1px; background: var(--line); margin-inline: 4px; flex: none; }
+.us-flag {
+  width: 18px; height: 18px; display: inline-block; position: relative; overflow: hidden; border-radius: 50%;
+  background: repeating-linear-gradient(#df4350 0 1.4px, var(--ink) 1.4px 2.8px);
+}
+.us-flag::before { content: ""; position: absolute; inset: 0 42% 46% 0; background: radial-gradient(circle,var(--ink) .5px,transparent 1px) 0 0/3px 3px #2864b5; }
+.tv-filters button.tv-reset { color: var(--accent); }
+.tv-top .tv-chip {
+  background: var(--accent-soft); color: var(--accent-ink); border-radius: var(--radius-control);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent); max-width: 100%;
+}
+.tv-chip button { overflow-wrap: anywhere; text-align: left; padding: 5px 7px; font-weight: 530; }
+.tv-chip button + button { padding: 4px; border-radius: 0 var(--radius-control) var(--radius-control) 0; border-left-color: color-mix(in srgb, var(--accent) 22%, transparent); }
+.tv-top .tv-chip button:enabled:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent-ink); }
+.tv-display { min-height: 40px; gap: 8px; }
+.tv-views { flex: 1; min-width: 0; gap: 4px; color: var(--muted); }
+.tv-views > button, .tv-display button.tv-table-menu { white-space: nowrap; min-height: 34px; padding-inline: 11px; }
+.tv-top .tv-views > button[aria-pressed=true] {
+  font-weight: 570; color: var(--accent-ink); border-radius: 0; border-bottom: 2px solid var(--accent);
+}
+.tv-status { color: var(--subtle); font-size: 12px; gap: 14px; min-height: 25px; padding-bottom: 3px; flex-wrap: wrap; }
+.tv-status button { padding: 0; min-height: auto; font-size: inherit; color: var(--accent); }
+.tv-screen .stock-notice { margin-block: 3px; padding: 7px 9px; font-size: 12px; }
+
+.tv-top .flyout {
+  position: fixed; z-index: 65; width: min(320px, calc(100vw - 24px)); max-width: none;
+  background: var(--surface); color: var(--ink); box-shadow: 0 12px 40px #03080599;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-panel); margin: 0; padding: 6px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; overscroll-behavior: contain;
+  white-space: normal; text-align: left; font: 470 13px/1.45 var(--sans);
+}
+.tv-top .choice-menu {
+  width: max-content; max-width: min(320px, calc(100vw - 24px)); padding: 4px;
+}
+.tv-top .choice-menu > button {
+  display: flex; margin: 0; width: 100%; text-align: left; min-height: 32px; padding: 5px 10px;
+  justify-content: flex-start; font: 480 13px/1.35 var(--sans); gap: 9px;
+  border-radius: var(--radius-small); overflow-wrap: anywhere;
+}
+.tv-top .choice-menu > button[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 560; }
+.choice-menu button small, .choice-menu button svg:last-child { margin-left: auto; color: var(--muted); }
+.choice-menu button[aria-pressed=true] :is(small,svg) { color: var(--accent); }
+.choice-menu h3 { font: 590 13px/1.35 var(--display); margin: 9px 10px; }
+.choice-menu hr { margin: 5px -5px; border: 0; border-top: 1px solid var(--line); }
+.choice-menu p { color: var(--muted); margin: 8px 10px; font-size: 12px; line-height: 1.45; }
+.flyout.rule-fly > div { padding: 0; }
+.rule-fly header { padding: 5px 9px 9px; margin: 0; gap: 4px; }
+.rule-fly header h2 { font-size: 14px; margin: 0; letter-spacing: -.01em; }
+.rule-fly header button:last-child { margin-left: auto; color: var(--subtle); }
+.tv-top .rule-fly button.fly-back { padding: 3px; min-height: 26px; }
+.rule-fly input[type=search] {
+  border: 1px solid var(--line-strong); border-radius: var(--radius-control); padding: 6px 8px; height: 34px;
+  background: var(--canvas); width: 100%; font: 460 13px/1.4 var(--sans);
+}
+.rule-fly .rule-list { margin: 6px 0 0; height: auto; overflow: visible; border: none; padding: 0; }
+.tv-top .rule-fly .rule-list button { justify-content: flex-start; padding: 5px 7px; gap: 8px; font-size: 13px; min-height: 32px; }
+.rule-fly .rule-list small { font: 450 11px/1.4 var(--mono); margin-left: auto; }
+.rule-fly .rule-list button:has(svg) small { color: var(--subtle); }
+.rule-fly .rule-list button:is(:hover,:focus-visible) svg { color: var(--accent); }
+.rule-fly form { padding: 9px; border-top: 1px solid var(--line); }
+.rule-fly .rule-settings { grid-template-columns: minmax(0, 1fr); margin: 9px 0 12px; gap: 10px; }
+.rule-fly .rule-settings label { font-size: 12px; color: var(--muted); min-width: 0; }
+.rule-fly .rule-settings :is(label,.dropdown) { gap: 4px; }
+.rule-fly .rule-settings :is(.dropdown-trigger,input) { font-size: 13px; padding: 6px 10px; min-height: 36px; }
+.rule-fly .rule-info { color: var(--accent); font-size: 12px; }
+.rule-fly .rule-info p { margin-block: 6px; font-size: 12px; }
+.rule-fly footer { padding-top: 8px; margin-top: 8px; }
+.rule-fly .rule-choices { margin: 6px 0 10px; }
+.rule-fly .rule-preview { font-size: 12px; }
+.tv-screen .stock-results { margin-top: 6px; }
+.tv-screen .stock-table td a { color: var(--accent); font: 510 13px/1.3 var(--sans); text-underline-offset: 3px; }
+.tv-screen .stock-table td a:hover { color: var(--accent-ink); }
+.tv-screen .stock-table .market-up { color: var(--purchase); }
+.tv-screen .stock-table .market-down { color: var(--sale); }
+.tv-search { display: inline-flex; vertical-align: middle; margin-right: 8px; align-items: center; position: relative; }
+.tv-search svg { position: absolute; left: 5px; pointer-events: none; }
+.tv-search input {
+  background: transparent; border: 1px solid transparent; border-radius: var(--radius-control); width: 30px;
+  height: 34px; padding: 0 0 0 28px; cursor: pointer; color: var(--ink); font: 450 13px var(--sans);
+}
+.tv-search:focus-within input, .tv-search.typing input {
+  width: min(184px, 30cqw); cursor: text; background: var(--canvas); border-color: var(--line-strong);
+}
+.tv-screen :is(input,textarea)::placeholder { color: var(--subtle); opacity: 1; }
+.tv-screen :is(input,select,textarea) { accent-color: var(--accent); }
+.tv-screen :is(.flyout,.rule-builder,.stock-mobile-sort,.tv-search) :is(input,textarea,select):not([type=file],[type=checkbox],[type=range]):hover {
+  border-color: var(--subtle);
+}
+.tv-screen :is(.flyout,.rule-builder,.stock-mobile-sort,.tv-search) :is(input,textarea,select):not([type=file],[type=checkbox],[type=range]):focus {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.tv-screen .tv-plus { position: sticky; right: 0; border-left: 1px solid var(--line); padding: 0 9px; }
+.tv-screen .stock-table .tv-plus svg { width: 22px; color: var(--muted); }
+.tv-screen .stock-table .tv-plus button:is(:hover,:focus-visible) svg { color: var(--accent); }
+.tv-screen .stock-price small { margin-left: 2px; font: 470 11px/1.2 var(--sans); color: var(--subtle); }
+@container stocks (min-width: 761px) {
+  .tv-favorite > button, .tv-filters > button, .tv-views > button, .tv-display button.tv-table-menu { font-size: 14px; min-height: 36px; }
+  /* Fixed widths keep the headers and values aligned as rows scroll into view. */
+  .tv-screen .stock-table { table-layout: fixed; }
+  .tv-screen .bond-table thead th { width: 108px; }
+  .tv-screen .bond-table thead th[data-unit="text"] { width: 170px; }
+  .tv-screen .bond-table thead th:is([data-unit="price"],[data-unit="usd"]) { width: 122px; }
+  .tv-screen .bond-table thead th[data-column="symbol"] { width: clamp(344px, 32cqw, 440px); }
+  .tv-screen .bond-table:has(th[data-column="B009"]) thead th[data-column="symbol"] { width: clamp(320px, 29cqw, 400px); }
+  .tv-screen .bond-table thead th[data-column="B009"] { width: 80px; }
+  .tv-screen .bond-table thead th[data-column="B082"] { width: 92px; }
+  .tv-screen .bond-table thead th[data-unit="date"] { width: 116px; }
+  .tv-screen .bond-table thead th[data-column="B921"] { width: 110px; }
+  .tv-screen .bond-table thead th:is([data-column="B922"],[data-column="B923"]) { width: 98px; }
+  .tv-screen .bond-table thead th[data-column="B924"] { width: 104px; }
+  .tv-screen .stock-table tbody td { overflow: hidden; text-overflow: ellipsis; }
+  .tv-screen .stock-table .stock-identity .listing-logo { flex-shrink: 0; }
+  .tv-screen .stock-table .tv-search:is(:focus-within,.typing) { max-width: calc(100% - 78px); }
+  .tv-screen .stock-table .tv-search input { min-width: 0; }
+  .tv-screen .stock-table :is(td,th) { padding: 0 12px; }
+  .tv-screen .stock-table th:first-child { padding-left: 18px; }
+  .tv-screen .stock-table thead button { min-height: 51px; max-width: 100%; line-height: 1.25; white-space: normal; overflow-wrap: anywhere; text-align: right; }
+  .tv-screen .stock-table thead th:first-child button { text-align: left; vertical-align: middle; }
+  .tv-screen .stock-table thead b { display: block; color: var(--subtle); font: 430 12px/1.3 var(--sans); }
+  .tv-screen .stock-table tbody tr:hover > * { background-color: var(--surface-soft); }
+  .tv-screen .stock-table .tv-plus { padding: 0 5px; }
+  .tv-screen .stock-table .tv-end { position: sticky; right: 0; padding: 0; background-color: var(--surface); }
+}
+@container stocks (max-width: 760px) {
+  .tv-screen .stock-table .tv-end { display: none; }
+  .tv-screen .stock-mobile-sort { flex-wrap: wrap; }
+  .stock-mobile-sort input { width: 100%; height: 38px; padding: 0 10px; color: var(--ink); border: 1px solid var(--line-strong); background: var(--surface); border-radius: var(--radius-control); }
+  .tv-screen .stock-table tbody th { background: transparent; }
+  .tv-screen .stock-table tbody tr:hover { background: var(--surface-soft); }
+  .tv-display { flex-wrap: wrap; gap: 3px; }
+  .tv-display .tv-views { order: 3; flex-basis: 100%; }
+  .tv-display i { display: none; }
+  .tv-display .tv-side { margin-left: auto; }
+  .tv-filters { gap: 5px; margin-block: 12px 7px; }
+  .tv-filters > button { padding-inline: 6px; }
+  .tv-filters > i { display: none; }
+  .tv-display .stock-period { max-width: 100%; overflow-x: auto; }
+  .tv-display .stock-period button:focus-visible { outline-offset: -2px; }
+  .tv-status { min-height: 26px; gap: 4px 8px; }
+  .tv-top .tv-heading .tv-title { font-size: 24px; }
+  .tv-screen :is(.flyout,.rule-builder,.stock-mobile-sort) :is(input,textarea,select) { font-size: 16px; }
+  /* Leave the price and currency together, including beside the performance chart. */
+  .tv-screen .stock-table:not(.bond-table) tbody tr:not(.stock-spacer) {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(min-content, 1fr);
+  }
+  .tv-screen .stock-table .stock-price { min-width: 110px; }
+}
+.tv-top button > svg { pointer-events: none; }
+.tv-screen .stock-table thead th:not(.tv-plus) svg { flex-shrink: 0; }
+.tv-screen .stock-table thead th.tv-plus { z-index: 2; }
+.tv-screen .stock-table thead th .tv-search svg { width: 18px; }
+.tv-screen .stock-table thead th .tv-search:is(:focus-within,:hover) svg { color: var(--accent); }
+@container stocks (max-width: 430px) {
+  .tv-top .tv-heading .tv-title { font-size: 21px; }
+  .tv-top .tv-filters > button { padding-inline: 5px; gap: 3px; font-size: 12.5px; }
+  .tv-filters button.tv-add svg { width: 16px; }
+  .tv-filters .us-flag { width: 15px; height: 15px; }
+  .tv-filters { gap: 4px; }
+}
+
+/* Give transparent marks a neutral backing and a consistent optical margin. */
+.tv-screen .listing-logo {
+  flex: 0 0 28px; width: 28px; height: 28px; position: relative;
+  display: grid; place-items: center; border-radius: 50%; overflow: hidden;
+  font: 650 10.5px/1 var(--sans); letter-spacing: -.2px;
+  color: #e7d7af; background: #473d2b; box-shadow: 0 0 0 1px #ffffff13;
+}
+.tv-screen .listing-logo[data-tone="1"] { background: #21463c; color: #a9e4c9; }
+.tv-screen .listing-logo[data-tone="2"] { background: #293e50; color: #b9d4ef; }
+.tv-screen .listing-logo[data-tone="3"] { background: #453343; color: #e2b8d7; }
+.tv-screen .listing-logo[data-tone="4"] { background: #423732; color: #f6c6a8; }
+.tv-screen .listing-logo[data-loaded="true"] { background: #fafbf9; }
+.tv-screen .listing-logo img {
+  opacity: 0; width: 70%; height: 70%; position: absolute; inset: 15%;
+  object-fit: contain; object-position: center; display: block; max-width: none;
+}
+.tv-screen .listing-logo[data-size="large"] img { width: 92%; height: 92%; inset: 4%; }
+.tv-screen .listing-logo[data-size="tile"] img { width: 100%; height: 100%; inset: 0; }
+.tv-screen .listing-logo[data-loaded="true"] img { opacity: 1; }
+@container stocks (max-width: 430px) {
+  .tv-screen .listing-logo { flex-basis: 26px; width: 26px; height: 26px; }
+}

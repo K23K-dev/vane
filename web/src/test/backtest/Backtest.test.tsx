@@ -173,6 +173,8 @@ it("asks for a specific share class before running an ambiguous company name", a
   const request = install();
   render(<Backtest/>);
   await screen.findByRole("table", {name: "Portfolio comparison"});
+  // The initial Sharpe lookup can start after the comparison table appears.
+  await waitFor(() => expect(request.mock.calls.map(([url]) => url)).toContain("/api/backtest/rates/treasury"));
   request.mockClear();
   edit("Portfolio 1 ticker 1", "Google");
   click("Run backtest");

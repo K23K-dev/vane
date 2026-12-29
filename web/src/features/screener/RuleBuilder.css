@@ -1,0 +1,70 @@
+body:has(.screener .rule-builder[open]) { overflow: hidden; }
+.rule-builder {
+  width: min(500px, calc(100% - 24px)); max-width: none; max-height: calc(100dvh - 24px);
+  border: 1px solid var(--line-strong); border-radius: var(--radius-panel); padding: 0; scrollbar-width: thin;
+  background: var(--surface); box-shadow: 0 24px 64px #03080599; color: var(--ink);
+  scrollbar-color: var(--line-strong) transparent; text-align: left; overscroll-behavior: contain;
+}
+.rule-builder::backdrop { background: #030806ac; }
+.rule-builder > div { padding: 20px 22px; }
+.rule-builder header, .rule-builder footer { display: flex; align-items: center; gap: 10px; }
+.rule-builder header { margin-bottom: 16px; }
+.rule-builder header button {
+  display: grid; place-items: center; background: none; border: 0; padding: 7px;
+  border-radius: var(--radius-control); color: var(--muted);
+}
+.rule-builder header button:hover { background: var(--surface-soft); color: var(--ink); }
+.rule-builder header button:first-child { margin-left: -7px; }
+.rule-builder header button:last-child { margin-right: -7px; }
+.rule-builder h2 { margin: 0 auto 0 0; font: 600 20px/1.25 var(--display); letter-spacing: -.025em; overflow-wrap: anywhere; }
+.rule-builder .stock-search { background: var(--canvas); }
+.rule-builder .stock-views { margin-top: 10px; gap: clamp(12px, 4vw, 22px); }
+.rule-builder .stock-views button { font-size: 13px; }
+.rule-builder .stock-views span { font-size: 11px; margin-left: 3px; color: var(--subtle); }
+.rule-list {
+  height: min(420px, max(150px, 100dvh - 242px)); overflow: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; border-top: 1px solid var(--line); padding-top: 5px; margin: 0 -8px -6px;
+}
+.rule-list button {
+  width: 100%; display: flex; align-items: center; gap: 12px; padding: 11px 9px; text-align: left;
+  background: none; font: 480 14px/1.45 var(--sans); border: 0; border-radius: var(--radius-control);
+}
+.rule-list button:hover, .rule-list button:focus-visible { background: var(--surface-soft); color: var(--accent-ink); }
+.rule-list button:focus-visible { outline-offset: -2px; }
+.rule-list small, .rule-list svg { color: var(--subtle); }
+.rule-list small { margin-left: auto; white-space: nowrap; font-size: 12px; }
+.rule-list svg:only-child { margin-left: auto; }
+.rule-list svg { flex-shrink: 0; }
+.rule-builder p { margin: 0; font: 440 13px/1.6 var(--sans); color: var(--muted); }
+.rule-builder p[role=alert] { color: var(--sale); }
+.rule-list p { padding: 16px 8px; }
+.rule-settings { margin: 20px 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.rule-settings label { display: grid; gap: 6px; font: 500 13px/1.4 var(--sans); color: var(--muted); }
+.rule-settings input {
+  min-width: 0; width: 100%; padding: 9px 10px; border: 1px solid var(--line-strong); background: var(--canvas);
+  color: var(--ink); font: 470 14px/1.4 var(--sans); border-radius: var(--radius-control);
+}
+/* Dropdown lists are portaled above the filter editor and full-screen screener. */
+body:has(.tv-screen) > .dropdown-list { z-index: 110; }
+body:has(.rule-settings [aria-expanded=true]) > .dropdown-list { width: min-content; overflow-wrap: anywhere; }
+@media (pointer: fine) {
+  body:has(.rule-settings [aria-expanded=true]) > .dropdown-list [role=option] {
+    min-height: 30px; padding: 5px 9px;
+  }
+}
+.rule-preview { color: var(--subtle); min-height: 22px; }
+.rule-preview strong { color: var(--accent-ink); font-weight: 530; }
+.rule-builder footer { justify-content: flex-end; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line); }
+.rule-builder footer button { min-width: 90px; }
+@media (max-width: 420px) {
+  .rule-builder > div { padding: 16px 14px; }
+  .rule-settings { gap: 12px 8px; }
+  .rule-builder .stock-views { gap: 10px; }
+  .rule-builder .stock-views button { font-size: 12px; }
+  .rule-list button { gap: 8px; font-size: 13px; }
+  .rule-settings input { font-size: 16px; }
+}
+@media (max-width: 345px) {
+  .rule-builder .stock-views span { display: none; }
+  .rule-settings { grid-template-columns: minmax(0, 1fr); }
+}

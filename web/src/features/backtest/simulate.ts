@@ -165,11 +165,13 @@ function treasuryReturns(dates: string[], rates: Price[]) {
   return cash;
 }
 
-export function sharpeRatios({dates, series}: Result, rates: Price[]) {
+type ReturnSeries = Pick<Series, "dailyReturns">;
+
+export function sharpeRatios({dates, series}: { dates: string[]; series: ReturnSeries[] }, rates: Price[]) {
   return excessReturnRatios(series, treasuryReturns(dates, rates));
 }
 
-function excessReturnRatios(series: Series[], cash: (number | null)[]) {
+function excessReturnRatios(series: ReturnSeries[], cash: (number | null)[]) {
   return series.map(({dailyReturns}) => {
     const n = dailyReturns.length;
     if (n < 2 || n !== cash.length) return null;

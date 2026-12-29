@@ -70,8 +70,10 @@ def create_app(*, web_dist: Path | None = None) -> FastAPI:
     )
     if not is_hosted():
         from backend.market.intraday import TiingoFeed
+        from backend.screener.api import screener_router
 
         application.state.intraday = TiingoFeed()
+        application.include_router(screener_router(DiskCache(settings.cache_dir)))
     application.include_router(calendar_router)
     application.include_router(earnings_router)
     application.include_router(market_router)

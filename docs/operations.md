@@ -25,9 +25,13 @@ Git ignores `data/cache/`, `web/dist/` and local secrets. To enable optional del
 
 For hosted Options, set `OPC_API_KEY` as a server-side production secret. Calls, puts and analytics reuse one chain per symbol and expiration. Workers in the same Vercel region and environment share expiration lists for the Eastern trading date and chains for up to 30 minutes from the original fetch. Entries over 512 KiB stay local. Automatic checks pause after the final delayed quote until the next market open. Usage counters are per worker, so simultaneous cache misses can still consume separate requests against the same provider quota.
 
+## Refresh the stock and ETF screener
+
+The [GitHub Actions publisher](screener/refresh.md) refreshes Neon from a GitHub runner. The computer running the dashboard can be off. Use the [Neon operations guide](screener/neon.md) for the database schema, SQL checks and local recovery. The separate Vane Daily Refresh task serves other features.
+
 ## Refresh ticker suggestions
 
-Options and the local versions of Backtest and Projection search a bundled list of U.S. listings. Typing runs entirely in the browser. To refresh the list from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
+Options and the local versions of Backtest and Projection search a bundled list of U.S. listings. Typing runs entirely in the browser. The [weekly GitHub workflow](https://github.com/K23K-dev/vane/actions/workflows/refresh-tickers.yml) rebuilds suggestions on Wednesdays at 10:37 AM Eastern. It tests the candidate file and commits only actual changes to `web/src/lib/listings.tsv`. The Neon screener runs on its separate daily schedule. A local build uses the directory in its checkout. To refresh the list locally from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
 
 ```sh
 uv run --locked python -m scripts.build_ticker_directory

@@ -43,7 +43,7 @@ async function request<T>(path: string, signal: AbortSignal, inspect?: (response
   });
   // One deadline covers connection, body, and retry. A cold earnings refresh can wait on a backend lock.
   const deadline = window.setTimeout(() => controller.abort(new Error("Request timed out. Please try again.")),
-    path.startsWith("/api/earnings") ? 45_000 : 20_000);
+    path.startsWith("/api/earnings") || path.startsWith("/api/screener") ? 45_000 : 20_000);
   let pause: number | undefined;
   let detail: string | undefined;
   try {

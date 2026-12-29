@@ -45,7 +45,7 @@ function earningsReport(symbol: string, refreshing = false) {
 
 describe("Vane", () => {
   const destinations = [
-    "/", "/?view=cycles", "/?view=signals",
+    "/", "/?view=cycles", "/?view=signals", "/?view=screener",
     "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
   ];
 

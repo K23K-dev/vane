@@ -41,6 +41,10 @@ export default function Dropdown<T extends string>({ label, value, options, onCh
 
   function onKey(event: KeyboardEvent<HTMLButtonElement>) {
     if (event.key === "Tab" || event.key === "Escape") {
+      if (open && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       setOpen(false);
       return;
     }
