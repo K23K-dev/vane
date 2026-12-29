@@ -453,6 +453,7 @@ AMBO	Ambow Education Holding Class A ADR
 AMBP	Ardagh Metal Packaging S.A.
 AMBQ	Ambiq Micro
 AMBR	Amber International Holding ADR
+AMBX	Ambros Therapeutics
 AMC	AMC Entertainment Holdings Class A
 AMCI	AMC Robotics
 AMCR	Amcor
@@ -908,7 +909,7 @@ AWAY	Amplify Travel Tech ETF
 AWF	Alliancebernstein Global High Income Fund
 AWI	Armstrong World Industries
 AWK	American Water Works Company
-AWP	abrdn Global Premier Properties Fund
+AWP	Aberdeen World Property Fund
 AWR	American States Water Company
 AWRE	Aware
 AWX	Avalon Holdings
@@ -917,6 +918,7 @@ AXG	Solowin Holdings Class A
 AXGN	Axogen
 AXIL	AXIL Brands
 AXIN	Axiom Intelligence Acquisition Corp 1 Class A
+AXMVV	Axiom Solutions International
 AXNX	Axonex AI Group Class A
 AXON	Axon Enterprise
 AXP	American Express Company
@@ -1749,6 +1751,7 @@ CBAN	Colony Bankcorp
 CBAT	CBAK Energy Technology
 CBC	Central Bancompany Class A
 CBFV	CB Financial Services
+CBIF	Manning & Napier Callodine BDC Income ETF
 CBIL	Corgi 3-12 Month T-Bill ETF
 CBIO	Crescent Biopharma
 CBK	Commercial Bancgroup
@@ -2221,7 +2224,6 @@ COYY	GraniteShares YieldBOOST COIN ETF
 COZX	Tradr 2X Long CORZ Daily ETF
 CP	Canadian Pacific Kansas City
 CPA	Copa Holdings, S.A. Class A
-CPAC	Cementos Pacasmayo S.A.A. ADR
 CPAG	F/m Compoundr U.S. Aggregate Bond ETF
 CPAI	Counterpoint Quantitative Equity ETF
 CPAY	Corpay
@@ -2628,7 +2630,6 @@ DECW	AllianzIM U.S. Large Cap Buffer20 Dec ETF
 DECZ	TrueShares Structured Outcome (December) ETF
 DEED	First Trust Securitized Plus ETF
 DEEF	Xtrackers FTSE Developed ex US Multifactor ETF
-DEEP	Acquirers Small and Micro Deep Value ETF
 DEFR	Aptus Deferred Income ETF
 DEFT	Defi Technologies
 DEHP	Dimensional Emerging Markets High Profitability ETF
@@ -3133,6 +3134,7 @@ EHY	Amplify Ethereum Max Income Covered Call ETF
 EIC	Eagle Point Income Company
 EIDO	iShares MSCI Indonesia ETF
 EIG	Employers Holdings
+EIGQ	EigenQ Holdings
 EIKN	Eikon Therapeutics
 EIM	Eaton Vance Municipal Bond Fund
 EINC	VanEck Energy Income ETF
@@ -3562,7 +3564,6 @@ FBIZ	First Business Financial Services
 FBK	FB Financial
 FBL	GraniteShares 2x Long META Daily ETF
 FBLA	FB Bancorp
-FBLG	FibroBiologics
 FBLL	Football Manager SPAC Class A
 FBNC	First Bancorp
 FBND	Fidelity Total Bond ETF
@@ -3823,6 +3824,7 @@ FLEE	Franklin FTSE Europe ETF
 FLEL	Leverage Shares 2X Long FLEX Daily ETF
 FLEU	Franklin FTSE Eurozone ETF
 FLEX	Flex
+FLEXV	Flex
 FLG	Flagstar Bank, N.A.
 FLGB	Franklin FTSE United Kingdom ETF
 FLGR	Franklin FTSE Germany ETF
@@ -4846,7 +4848,6 @@ HOST	Host Digital Class A
 HOUR	Hour Loop
 HOV	Hovnanian Enterprises Class A
 HOVR	New Horizon Aircraft Class A
-HOWL	Werewolf Therapeutics
 HOYY	GraniteShares YieldBOOST HOOD ETF
 HP	Helmerich & Payne
 HPAI	Helport AI
@@ -4892,7 +4893,6 @@ HSY	The Hershey Company
 HTAB	Hartford Schroders Tax-Aware Bond ETF
 HTAX	Nomura National High-Yield Municipal Bond ETF
 HTB	HomeTrust Bancshares
-HTCO	High-Trend International Group Class A
 HTCR	Heartcore Enterprises
 HTD	John Hancock Tax Advantaged Dividend Income Fund
 HTEC	ROBO Global Healthcare Technology and Innovation ETF
@@ -4900,6 +4900,7 @@ HTFL	Heartflow
 HTGC	Hercules Capital
 HTH	Hilltop Holdings
 HTHT	H World Group ADR
+HTI	High-Trend International Group Class A
 HTLD	Heartland Express
 HTLM	HomesToLife
 HTO	H2O America
@@ -5824,6 +5825,7 @@ KBFR	Innovator U.S. Small Cap Managed 10 Buffer ETF
 KBH	KB Home
 KBON	Karbon Capital Partners Class A
 KBR	KBR
+KBR-V	KBR Class V
 KBSX	FST
 KBTY	Guinness Atkinson K-Beauty ETF
 KBUF	KraneShares 90% KWEB Defined Outcome January 2027 ETF
@@ -6889,6 +6891,7 @@ MTUS	Metallus
 MTVA	MetaVia
 MTW	Manitowoc Company
 MTX	Minerals Technologies
+MTXL	Eos SENOLYTIX
 MTZ	MasTec
 MU	Micron Technology
 MUA	Blackrock MuniAssets Fund
@@ -8305,7 +8308,6 @@ PUBM	PubMatic Class A
 PUI	Invesco Dorsey Wright Utilities Momentum ETF
 PUK	Prudential Public Limited Company
 PUL	GraniteShares 2x Long P Daily ETF
-PULM	Pulmatrix
 PULS	PGIM Ultra Short Bond ETF
 PUMP	ProPetro Holding
 PUR	Defiance Daily Target 2X Long PURR ETF
@@ -8913,7 +8915,6 @@ RSSX	Return Stacked U.S. Stocks & Gold/Bitcoin ETF
 RSSY	Return Stacked U.S. Stocks & Futures Yield ETF
 RSVR	Reservoir Media, Inc..
 RTAC	Renatus Tactical Acquisition Corp I Class A
-RTAI	Rareview Tax Advantaged Income ETF
 RTB	RTB Digital
 RTH	VanEck Retail ETF
 RTHY	F/m Long-Term Treasury Inflation-Protected Security (TIPS) ETF
@@ -9370,7 +9371,7 @@ SKYX	SKYX Platforms
 SKYY	First Trust Cloud Computing ETF
 SLAB	Silicon Laboratories
 SLB	SLB
-SLBT	SL Science Holding
+SLBT	SL Science Holding Class A
 SLDB	Solid Biosciences
 SLDE	Slide Insurance Holdings
 SLDP	Solid Power Class A
@@ -9470,7 +9471,6 @@ SMST	Defiance Daily Target 2x Short MSTR ETF
 SMTC	Semtech
 SMTG	Leverage Shares 2X Long SMTC Daily ETF
 SMTH	ALPS Smith Core Plus Bond ETF
-SMTI	Sanara MedTech
 SMTJ	Synera Funds Takumi+ ETF
 SMTK	SmartKem
 SMU	Tradr 2X Long SMR Daily ETF
@@ -9590,6 +9590,7 @@ SPCX	Space Exploration Technologies Class A
 SPD	Simplify US Equity PLUS Downside Convexity ETF
 SPDF	Defender Risk Adaptive 500 ETF
 SPDG	State Street SPDR Portfolio S&P Sector Neutral Dividend ETF
+SPDI	SP Funds Equity Income ETF
 SPDN	Direxion Daily S&P 500 Bear 1X ETF
 SPDV	AAM S&P 500 High Dividend Value ETF
 SPDW	State Street SPDR Portfolio Developed World ex-US ETF
@@ -9649,6 +9650,7 @@ SPTS	State Street SPDR Portfolio Short Term Treasury Index ETF
 SPTU	State Street SPDR Portfolio Ultra Short T-Bill Index ETF
 SPTX	Seaport Therapeutics
 SPUC	Simplify US Equity Income ETF
+SPUR	SP Funds S&P U.S. Small Cap ETF
 SPUS	SP Funds S&P 500 Sharia Industry Exclusions ETF
 SPUT	Innovator Equity Premium Income - Daily PutWrite ETF
 SPUU	Direxion Daily S&P 500 Bull 2X ETF
@@ -9841,7 +9843,6 @@ SUSL	iShares ESG MSCI USA Leaders ETF
 SUZ	Suzano S.A. ADR
 SVA	Sinovac Biotech
 SVAL	iShares US Small Cap Value Factor ETF
-SVAQ	Silicon Valley Acquisition Class A
 SVC	Service Properties Trust
 SVCC	Stellar V Capital Class A
 SVCO	Silvaco Group
@@ -10504,6 +10505,7 @@ TYLG	Global X Information Technology Covered Call & Growth ETF
 TYO	Direxion Daily 10-Yr Treasury Bear 3x Shrs
 TYRA	Tyra Biosciences
 TZA	Direxion Small Cap Bear 3X ETF
+TZIC-V	Trinzic Class V
 TZOO	Travelzoo
 U	Unity Software
 UA	Under Armour Class C
@@ -10627,7 +10629,6 @@ UPBD	Upbound Group
 UPC	Universe Pharmaceuticals Class A
 UPGD	Invesco Bloomberg Analyst Rating Improvers ETF
 UPGR	Xtrackers US Green Infrastructure Select Equity ETF
-UPLD	Upland Software
 UPLT	ProShares Ultra Platinum K-1 Free ETF
 UPRO	ProShares UltraPro S&P 500
 UPS	United Parcel Service
@@ -10982,7 +10983,6 @@ VRDN	Viridian Therapeutics
 VREX	Varex Imaging
 VRIG	Invesco Variable Rate Investment Grade ETF
 VRM	Vroom
-VRNS	Varonis Systems
 VRP	Invesco Variable Rate Preferred ETF
 VRRM	Verra Mobility Class A
 VRSA	Versa Bancorp
@@ -11474,7 +11474,7 @@ XRMI	Global X S&P 500 Risk Managed Income ETF
 XRN	Chiron Real Estate
 XRP	Bitwise XRP ETF
 XRPC	Canary XRP ETF
-XRPI	Volatility Shares Trust XRP ETF
+XRPI	XRP ETF
 XRPM	Amplify XRP 3% Monthly Option Income ETF
 XRPN	Evernorth Holdings Class A
 XRPR	REX-Osprey XRP ETF
