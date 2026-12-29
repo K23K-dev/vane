@@ -1,0 +1,97 @@
+name: Refresh ticker search
+
+on:
+  schedule:
+    - cron: "37 10 * * 3"
+      timezone: America/New_York
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vane-ticker-search
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'K23K-dev/vane' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.directory.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.8.17"
+          enable-cache: false
+      - name: Validate the listing importer
+        run: uv run --locked --extra dev python -m pytest -q tests/test_ticker_directory.py
+      - name: Rebuild search suggestions from Nasdaq Trader
+        id: directory
+        run: |
+          .venv/bin/python -m scripts.build_ticker_directory
+          file=web/src/lib/listings.tsv
+          if git diff --quiet -- "$file"; then
+            echo "Ticker directory is already current."
+            exit 0
+          fi
+          # Reject large removals even when the feed passes its absolute row floor.
+          .venv/bin/python - <<'PY'
+          from pathlib import Path
+          import subprocess
+
+          path = "web/src/lib/listings.tsv"
+          def symbols(text):
+              return {line.split("\t", 1)[0] for line in text.splitlines()}
+
+          old = symbols(subprocess.check_output(["git", "show", "HEAD:" + path]).decode("utf-8"))
+          new = symbols(Path(path).read_text(encoding="utf-8"))
+          print(f"{len(new)} listings, {len(new - old)} added, {len(old - new)} removed")
+          if len(old - new) > len(old) * 0.05:
+              raise SystemExit("Unexpected loss of more than 5% of ticker symbols.")
+          PY
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.directory.outputs.changed == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Test search against the new directory
+        if: steps.directory.outputs.changed == 'true'
+        run: |
+          npm --prefix web ci --no-audit --no-fund
+          npm --prefix web test -- src/test/lib/tickerSearch.test.ts
+      - if: steps.directory.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ticker-directory
+          path: web/src/lib/listings.tsv
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ticker-directory
+          path: ${{ runner.temp }}/ticker-directory
+      - name: Commit the validated directory only
+        run: |
+          file=web/src/lib/listings.tsv
+          cp "$RUNNER_TEMP/ticker-directory/listings.tsv" "$file"
+          git diff --check -- "$file"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --only -m "Refresh ticker search from Nasdaq Trader" -- "$file"
+          git push origin HEAD:refs/heads/main

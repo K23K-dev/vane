@@ -23,3 +23,9 @@ GROUP BY as_of, asset ORDER BY asset;
 ```
 
 For development, run `uv sync --locked --extra dev` and `uv run --locked pytest tests/screener -q`. These tests use temporary caches and simulated services. No database credential is needed.
+
+## Weekly ticker search updates
+
+[Refresh ticker search](https://github.com/K23K-dev/vane/actions/workflows/refresh-tickers.yml) rebuilds the bundled autocomplete list from Nasdaq Trader on Wednesdays at 10:37 AM Eastern. It also supports **Run workflow** on **main**. It runs the importer tests, validates both files, rejects a loss of more than 5% of symbols and checks search behavior against any new directory. Only the separate publishing job has write access. It commits only `web/src/lib/listings.tsv` and skips unchanged results. It has no Neon connection.
+
+These pushes provide repository activity when listings change. The [GitHub repository activity API](https://docs.github.com/en/rest/repos/repos#list-repository-activities) reports pushes. GitHub does not explicitly promise that automated pushes reset the scheduled workflow inactivity timer. Both schedules remain subject to the public repository policy.
