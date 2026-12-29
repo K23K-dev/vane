@@ -39,6 +39,10 @@ def tiingo_token() -> str:
     return "" if is_hosted() else _quote_token("TIINGO_API_KEY")
 
 
+def screener_database_url() -> str:
+    return "" if is_hosted() else _quote_token("VANE_SCREENER_DATABASE_URL")
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Runtime settings loaded from environment variables."""

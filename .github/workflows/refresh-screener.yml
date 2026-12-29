@@ -1,0 +1,53 @@
+name: Refresh screener in Neon
+
+on:
+  schedule:
+    # Early close, regular close, then two chances to recover a missed publication.
+    - cron: "20 13,16,18 * * 1-5"
+      timezone: America/New_York
+    - cron: "47 22 * * 1-5"
+      timezone: America/New_York
+  workflow_dispatch:
+    inputs:
+      republish:
+        description: Fetch fresh quotes and replace the latest completed session even if already published
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vane-screener-publisher
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'K23K-dev/vane' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.8.17"
+          enable-cache: false
+      - name: Install locked dependencies
+        run: uv sync --locked --no-dev
+      - name: Publish the completed stock and ETF session
+        env:
+          VANE_SCREENER_DATABASE_URL: ${{ secrets.VANE_SCREENER_DATABASE_URL }}
+          VANE_CACHE_DIR: ${{ runner.temp }}/screener
+          REPUBLISH: ${{ inputs.republish }}
+        run: |
+          test -n "$VANE_SCREENER_DATABASE_URL" || { echo "::error::Missing screener database secret"; exit 1; }
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            args+=(--scheduled --warm-seconds 600)
+          elif [[ "$REPUBLISH" == true ]]; then
+            args+=(--force --warm-seconds 45)
+          fi
+          .venv/bin/python -u -m backend.screener.refresh_neon "${args[@]}"
