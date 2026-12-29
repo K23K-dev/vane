@@ -2,10 +2,8 @@ import {act, renderHook, waitFor} from "@testing-library/react";
 import {expect, it, vi} from "vitest";
 import {ctaSeries} from "../charts/cta";
 import {intradaySeries, useIntraday, withSession} from "../features/market/useIntraday";
-import {scanPatterns} from "../features/technicals/patterns";
 import type {Indicator, Observation} from "../lib/market";
 import {useHistory} from "../lib/useHistory";
-import {bars} from "./technicals/bars";
 
 function series(id: string, history: Observation[]): Indicator {
   const last = history.at(-1)!;
@@ -68,11 +66,6 @@ it("expires an old provisional sector batch after a completed refresh with no se
   rerender(2);
   await act(async () => {});
   expect(result.current.feed?.sector_as_of).toBeNull();
-});
-
-it("counts a pole exactly at the inclusive 7 percent threshold", () => {
-  const history = bars([100, 102, 104, 106, 107, 106, 105.5, 105.5, 105.5, 110]);
-  expect(scanPatterns(history)).toContainEqual(expect.objectContaining({kind: "Bull flag", status: "Breakout"}));
 });
 
 it("scores an exact tie of the 20 and 120 session averages as neutral", () => {

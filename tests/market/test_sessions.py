@@ -1,10 +1,39 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from backend.market.indicators import PUT_CALL, _indicator
 from backend.market.put_call import archived_ratios
-from backend.market.sessions import federal_session_on_or_before, previous_trading_day, trading_day
+from backend.market.sessions import (
+    EASTERN,
+    federal_session_on_or_before,
+    latest_close,
+    latest_close_check,
+    previous_trading_day,
+    trading_day,
+)
+
+
+@pytest.mark.parametrize("now, previous, following", [
+    ("2024-03-29T20:15Z", "2024-03-28T20:00Z", "2024-04-01T20:00Z"),  # Good Friday
+    ("2026-03-09T19:59:59Z", "2026-03-06T21:00Z", "2026-03-09T20:00Z"),  # DST
+    ("2026-07-03T15:00Z", "2026-07-02T20:00Z", "2026-07-06T20:00Z"),  # July 4 observed
+    ("2026-11-27T17:59Z", "2026-11-25T21:00Z", "2026-11-27T18:00Z"),  # Thanksgiving
+    ("2026-11-27T18:00Z", "2026-11-27T18:00Z", "2026-11-30T21:00Z"),  # exact early close
+    ("2026-12-28T14:15Z", "2026-12-24T18:00Z", "2026-12-28T21:00Z"),  # Monday premarket
+    ("2026-12-28T21:00Z", "2026-12-28T21:00Z", "2026-12-29T21:00Z"),  # exact regular close
+])
+def test_session_boundaries_follow_exchange_calendar(now, previous, following):
+    before = latest_close(datetime.fromisoformat(now))
+    assert before.tzinfo == EASTERN
+    assert before == datetime.fromisoformat(previous)
+    boundary = datetime.fromisoformat(following)
+    assert latest_close(boundary - timedelta(seconds=1)) == before
+    assert latest_close(boundary) == boundary
+    # Daily feeds must wait for the full settlement interval, including on early closes.
+    cutoff = boundary + timedelta(minutes=15)
+    assert latest_close_check(cutoff - timedelta(seconds=1)) == before + timedelta(minutes=15)
+    assert latest_close_check(cutoff) == cutoff
 
 
 def test_equity_calendar_matches_put_call_archive_except_known_missing_reports():

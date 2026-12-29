@@ -101,23 +101,10 @@ def latest_close_check(now: datetime) -> datetime:
     return latest_close(now - CLOSE_GRACE) + CLOSE_GRACE
 
 
-def _next_trading_day(day: date) -> date:
-    while not trading_day(day):
-        day += DAY
-    return day
-
-
 def next_open(now: datetime) -> datetime:
     """The next regular opening, including holiday and daylight-saving gaps."""
     local = now.astimezone(EASTERN)
     day = local.date() if local.time() < OPEN else local.date() + DAY
-    return datetime.combine(_next_trading_day(day), OPEN, EASTERN)
-
-
-def next_close(now: datetime) -> datetime:
-    """The first regular close strictly after now."""
-    local = now.astimezone(EASTERN)
-    day = local.date()
-    if regular_close(day) <= local:
+    while not trading_day(day):
         day += DAY
-    return regular_close(_next_trading_day(day))
+    return datetime.combine(day, OPEN, EASTERN)

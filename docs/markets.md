@@ -104,39 +104,9 @@ The chart shows one-year outcomes. The table compares 1, 3, 5 and 10 years. Each
 
 [SPX price history](https://finance.yahoo.com/quote/%5EGSPC/history/) begins January 3, 1928. [S&P Dow Jones Indices](https://www.spglobal.com/spdji/en/indices/equity/sp-500/) reconstructed prices before the index launched in March 1957. Coverage checks account for the [1933 bank holiday](https://economics.yale.edu/sites/default/files/2023-11/Signals%26Stigmas.pdf#page=14) and [1968 four-day trading weeks](https://s3.amazonaws.com/armstrongeconomics-wp/2013/07/NYSE-Closings.pdf#page=12).
 
-## Technicals
-
-Vane scans up to five years of adjusted U.S. stock and ETF prices from Yahoo Finance. The daily candle becomes eligible 15 minutes after the close, including on short trading days.
-
-| Chart range | Pattern interval |
-| --- | --- |
-| 3M, 6M, 1Y | Daily, last 63, 126 or 252 sessions |
-| 3Y, 5Y | Weekly |
-
-The chart can show a week in progress. The scanner waits for its final trading session. Older bars provide context for pivots and averages. Each setup must fit inside the selected range. The list separates developing setups from the latest five completed results for the selected filter. Selecting a setup highlights it in place. Use **Zoom to setup** for a closer look and **Full range** to restore the original view.
-
-- **Support and resistance** connect at least two swing lows or highs. A swing needs three candles on either side. Dots mark touches and dashes extend the line to the latest candle. The scanner skips stale or broken lines.
-- **[Bull and bear flags](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/flag-pennant)** require a rise or fall of at least 7% over 4–15 bars, followed by four quiet bars retracing 8–40% of that move. A flag expires if its range grows beyond 65% of the pole before the deciding bar.
-- **[Cup and handle](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/cup-with-handle)** requires a prior advance of at least 10%, a rounded 30–160-bar base with 8–40% depth, and at least five bars of shallow pullback.
-- **[Double tops and bottoms](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/double-top-reversal)** need a prior move of at least 5%, two turns within 3% of each other and an intervening pullback or bounce of at least 4%. The intervening extreme sets the neckline.
-- **[Head and shoulders](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/head-and-shoulders-top)** and its inverse use five turns. LS, H and RS mark the left shoulder, head and right shoulder. The two intervening turns define the neckline. The scanner checks the size of the head and shoulders against recent trading ranges.
-- **[Wedges](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/rising-wedge) and [triangles](https://chartschool.stockcharts.com/table-of-contents/chart-analysis/chart-patterns/symmetrical-triangle)** use at least two independent touches per boundary across 15–126 bars. The gap between boundaries must shrink by at least 25%. Both boundaries slope in the same direction for a wedge. Ascending and descending triangles have one nearly flat boundary. Symmetrical triangles have falling highs and rising lows.
-
-The chart opens on a developing setup when one qualifies. **Early** applies to flags and handles after two qualifying bars. **Forming** means the shape has met its rules. Reversals, wedges and triangles wait three bars to confirm the last turn and skip shapes that already broke during that wait.
-
-The first subsequent close beyond a boundary decides the outcome. Triangles can break either way. Rising wedges need a close below the lower boundary and falling wedges need a close above the upper one. A break in the opposite direction counts as a failure for a wedge. Select a level below the chart to see its value at the decision date or the latest close for a developing setup.
-
-Unresolved shapes expire and overlapping setups can be missed. A tentative label marks ambiguous geometry.
-
-**Setup quality** compares volume with the median of 20 earlier usable bars and price with the prior 50-bar average. Weekly volume uses average full-day activity. Missing volume stays unknown. A setup shows contraction when recent median volume falls below 80% of the preceding baseline.
-
-**Strong breakout** requires a clear fit, at least 1.5× normal volume and a close at least 0.25 times the previous 14 bars’ average true range past the boundary. Ambiguous or shallow breaks grade weak. Other breaks grade mixed. Grades describe conditions at the close and do not estimate future returns.
-
-**Follow-through** uses the original breakout level. A close back at or through it in the next five bars marks a failed break. If all five closes hold, a wick within 0.1 average true range of the level or through it counts as a held retest. Later candles never change the original grade.
-
 ## Options
 
-Options, Technicals and local Backtest share a [searchable directory](operations.md#refresh-ticker-suggestions). Try `REMX` or `rare earth` and select the fund with a click or the arrow keys and Enter. When a company has multiple share classes, choose the one you want. You can still type a valid ticker outside the list. Some listed stocks and ETFs have no options data.
+Options and the local versions of Backtest and Projection share a [searchable directory](operations.md#refresh-ticker-suggestions). Try `REMX` or `rare earth` and select the fund with a click or the arrow keys and Enter. When a company has multiple share classes, choose the one you want. You can still type a valid ticker outside the list. Some listed stocks and ETFs have no options data.
 
 Each scenario covers one standard 100-share USD contract at expiration. A cash-secured put reserves enough cash to buy 100 shares at the strike. A [covered call](https://www.optionseducation.org/strategies/all-strategies/covered-call-buy-write) includes the shares and caps gains at the strike. Cost above the strike plus premium leaves no break-even price.
 

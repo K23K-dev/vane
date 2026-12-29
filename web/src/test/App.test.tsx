@@ -45,7 +45,7 @@ function earningsReport(symbol: string, refreshing = false) {
 
 describe("Vane", () => {
   const destinations = [
-    "/", "/?view=cycles", "/?view=signals", "/?view=technicals",
+    "/", "/?view=cycles", "/?view=signals",
     "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
   ];
 
@@ -108,79 +108,6 @@ describe("Vane", () => {
     expect(nav.getByRole("link", {name: "Calendar", current: "page"})).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Close navigation"}));
     expect(drawer.open).toBe(false);
-  });
-
-  function chart(ticker: string, closes: number[]) {
-    const closed = Date.now() >= Date.parse("2025-03-14T20:15:00Z");
-    return response({
-      ticker, company_name: ticker + " Fund",
-      completed_session: closed ? "2025-03-14" : "2025-03-13",
-      refresh_at: closed ? "2025-03-17T20:15:00Z" : "2025-03-14T20:15:00Z",
-      prices: closes.map((close, i) => ({
-        date: new Date(Date.UTC(2025, 2, 15 - closes.length + i)).toISOString().slice(0, 10),
-        open: close, close, low: close - 1, high: close + 1, volume: 1000,
-      })),
-    });
-  }
-
-  it("filters triangle results and keeps a downside break distinct from a failed setup", async () => {
-    window.history.replaceState({}, "", "/?view=technicals&symbol=QQQ");
-    const user = userEvent.setup();
-    const closes = [100,102,105,108,110,108,105,102,100,97,95,93,90,92,94,96,98,100,102,104,
-      106,104,103,101,100,99,97,96,94,95,97,99,90];
-    vi.stubGlobal("fetch", () => chart("QQQ", closes));
-    render(<App/>);
-    await user.click(await screen.findByRole("combobox", {name: "Filter patterns"}));
-    await user.click(screen.getByRole("option", {name: "Symmetrical triangle"}));
-    await user.click(screen.getByRole("button", {name: /Symmetrical triangle Breakout ↓/}));
-    expect(screen.getByRole("button", {name: "Upper boundary"})).toBeVisible();
-    await user.click(screen.getByRole("button", {name: "Lower boundary"}));
-    expect(screen.getByText("94.00", {selector: ".ta-price-tag"})).toBeVisible();
-    expect(screen.queryByRole("button", {name: "Invalidation"})).toBeNull();
-  });
-
-  it("opens a historical setup, switches tickers by name and excludes unfinished daily bars", async () => {
-    vi.useFakeTimers({toFake: ["Date"]});
-    vi.setSystemTime(new Date("2025-03-14T19:55:00Z")); // 3:55 p.m. Eastern
-    window.history.replaceState({}, "", "/?view=technicals&symbol=qqq");
-    const user = userEvent.setup();
-    const flag = [100,104,108,112,116,120,118,117,115,116,122];
-    const fetchMock = vi.fn((url: string) => url === "/api/chart/QQQ?range=5y" ? chart("QQQ", [...flag, 125, 125])
-      : url === "/api/chart/AAPL?range=5y" ? chart("AAPL", flag) : response({}, 404));
-    vi.stubGlobal("fetch", fetchMock);
-    render(<App/>);
-    await user.click(await screen.findByRole("button", {name: /Bull flag Breakout/}));
-    expect(screen.getByText("$121.00")).toBeVisible();
-    expect(screen.getByText("$112.00")).toBeVisible();
-    const guide = screen.getByRole("button", {name: "Breakout level", pressed: false});
-    await user.click(guide);
-    expect(screen.getByText("121.00", {selector: ".ta-price-tag"})).toBeInTheDocument();
-    await user.click(screen.getByRole("button", {name: "Invalidation"}));
-    expect(screen.getByText("112.00", {selector: ".ta-price-tag"})).toBeInTheDocument();
-    expect(guide).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("img", {name: /QQQ daily candlesticks with Bull flag/})).toBeVisible();
-    await user.click(screen.getByRole("button", {name: "Latest chart"}));
-    await user.click(screen.getByRole("button", {name: "3M"}));
-    expect(screen.getByRole("button", {name: "3M", pressed: true})).toBeVisible();
-    const ticker = screen.getByRole("combobox", {name: "Stock or ETF ticker"});
-    await user.clear(ticker);
-    await user.type(ticker, "Apple");
-    const firstMatch = screen.getAllByRole("option")[0];
-    expect(firstMatch).toHaveAccessibleName("AAPL Apple");
-    await user.click(firstMatch);
-    const forming = await screen.findByRole("button", {name: /Bull flag Forming/, pressed: true});
-    expect(screen.getByRole("img", {name: /AAPL daily candlesticks with Bull flag/})).toBeVisible();
-    await user.click(screen.getByRole("button", {name: "Trendlines"}));
-    expect(screen.getByRole("img", {name: /AAPL daily candlesticks with trendlines/})).toBeVisible();
-    await user.click(forming);
-    expect(forming).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("button", {name: /Bull flag Breakout/})).toBeNull();
-    expect(window.location.search).toBe("?view=technicals&symbol=AAPL");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    vi.setSystemTime(new Date("2025-03-14T20:15:00Z"));
-    act(() => { window.dispatchEvent(new Event("focus")); });
-    expect(await screen.findByRole("button", {name: /Bull flag Breakout/})).toBeVisible();
-    expect(screen.queryByRole("button", {name: /Bull flag Forming/})).toBeNull();
   });
 
   it("offers a local retry after a render failure and keeps navigation usable", async () => {
@@ -855,7 +782,7 @@ describe("Vane", () => {
     expect(window.location.pathname + window.location.search).toBe("/");
   });
 
-  it.each(["/?view=research", "/?view=macro", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
+  it.each(["/?view=research", "/?view=macro", "/?view=technicals&symbol=QQQ", "/?ticker=AAPL"])("opens retired bookmark %s on Market", async url => {
     const fetchMock = installFetch();
     window.history.replaceState({}, "", url);
     render(<App />);

@@ -44,15 +44,8 @@ class Settings:
     """Runtime settings loaded from environment variables."""
 
     cache_dir: Path
-    price_cache_seconds: int
 
     @classmethod
     def from_env(cls) -> Settings:
         default_cache = Path(gettempdir()) / "disclosed" / "cache" if is_serverless() else PROJECT_ROOT / "data" / "cache"
-        cache_dir = Path(os.environ.get("VANE_CACHE_DIR", default_cache)).expanduser()
-        return cls(
-            cache_dir=cache_dir,
-            price_cache_seconds=max(
-                60, int(os.environ.get("PRICE_CACHE_SECONDS", "14400"))
-            ),
-        )
+        return cls(cache_dir=Path(os.environ.get("VANE_CACHE_DIR", default_cache)).expanduser())

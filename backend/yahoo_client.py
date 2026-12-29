@@ -1,11 +1,11 @@
 """Import inside data loaders so the dashboard can start without pandas."""
 
-from yfinance import Search, Ticker, set_tz_cache_location
+from yfinance import Ticker, set_tz_cache_location
 from yfinance.data import YfData
 
 from backend.settings import Settings, is_serverless
 
-__all__ = ["Search", "Ticker", "YfData"]
+__all__ = ["Ticker", "YfData"]
 
 # Module initialization runs once, before any worker can use the client.
 if is_serverless():

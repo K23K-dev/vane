@@ -27,7 +27,7 @@ For hosted Options, set `OPC_API_KEY` as a server-side production secret. Calls,
 
 ## Refresh ticker suggestions
 
-Technicals, Options and the local versions of Backtest and Projection search a bundled list of U.S. listings. Typing runs entirely in the browser. To refresh the list from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
+Options and the local versions of Backtest and Projection search a bundled list of U.S. listings. Typing runs entirely in the browser. To refresh the list from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
 
 ```sh
 uv run --locked python -m scripts.build_ticker_directory
@@ -86,7 +86,7 @@ The evening job checks Shiller P/E and FINRA margin debt. If either release is s
 
 The dashboard and data health report use Eastern dates. From the 8th, Vane expects the current month's provisional [Shiller P/E](https://datahub.io/core/s-and-p-500). From the 22nd, it expects the previous month's [FINRA balance](https://www.finra.org/rules-guidance/key-topics/margin-accounts/margin-statistics). These are monitoring thresholds. Older readings show their month on the dashboard and count as stale in the health report.
 
-Signals, Cycles and CTA use the same daily market histories. Cycles loads monthly rates separately from `/api/market/history/fedfunds`. Options and Technicals request the selected ticker on demand. Technicals checks again after the next session closes and retries delayed bars. Projection uses the same completed sessions and price sources as Backtest to calculate each ticker’s historical CAGR. The browser keeps projection inputs in memory until the page reloads or closes. Monthly Fed funds rates and hosted Backtest responses have a 15-minute CDN lifetime.
+Signals, Cycles and CTA use the same daily market histories. Cycles loads monthly rates separately from `/api/market/history/fedfunds`. Options requests the chain for the selected ticker on demand. Projection uses the same completed sessions and price sources as Backtest to calculate each ticker’s historical CAGR. The browser keeps projection inputs in memory until the page reloads or closes. Monthly Fed funds rates and hosted Backtest responses have a 15-minute CDN lifetime.
 
 Vane keeps three snapshots per feed. Each successful market publication also saves a small private overview for the same day. If that overview is missing or invalid, Vane builds it from the full snapshot. If the latest full snapshot fails decompression or validation, Vane tries the previous verified copy. Check timestamps and `warnings` in the API response. Calendar verification times are recorded separately for each report in `release_fetched_at`.
 
@@ -100,7 +100,7 @@ Cycles requests `/api/market/history/spx?years=30` unless a matching full histor
 
 Requests time out after 20 seconds, or 45 seconds for earnings. Vane retries a connection failure or a 502, 503 or 504 once within that deadline. It skips retries for options, intraday prices, requests with `refresh` or `wait` parameters, and responses with `Retry-After`.
 
-Technicals, Cycles, Signals and Backtest run calculations in Web Workers. Leaving a tab or changing inputs cancels obsolete work. Browsers that block workers can run the same calculations on the main thread.
+Cycles, Signals and Backtest run calculations in Web Workers. Leaving a tab or changing inputs cancels obsolete work. Browsers that block workers can run the same calculations on the main thread.
 
 ## Data health
 

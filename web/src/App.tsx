@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, ChartCandlestick, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
+import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -12,7 +12,6 @@ const loaders = {
   market: undefined,
   cycles: () => import("./features/cycles/MarketCycles"),
   signals: () => import("./features/signals/MarketSignals"),
-  technicals: () => import("./features/technicals/Technicals"),
   options: () => import("./features/options/OptionsMonitor"),
   calendar: () => import("./features/calendar/Calendar"),
   backtest: () => import("./features/backtest/Backtest"),
@@ -20,7 +19,6 @@ const loaders = {
 };
 const MarketCycles = lazyView(loaders.cycles);
 const MarketSignals = lazyView(loaders.signals);
-const Technicals = lazyView(loaders.technicals);
 const OptionsMonitor = lazyView(loaders.options);
 const Calendar = lazyView(loaders.calendar);
 const Backtest = lazyView(loaders.backtest);
@@ -31,7 +29,6 @@ const views = ([
   { id: "market", label: "Market", icon: LayoutDashboard },
   { id: "cycles", label: "Cycles", icon: Waves },
   { id: "signals", label: "Signals", icon: Activity },
-  { id: "technicals", label: "Technicals", icon: ChartCandlestick },
   { id: "backtest", label: "Backtest", icon: ChartNoAxesCombined },
   { id: "projection", label: "Projection", icon: TrendingUp },
   { id: "options", label: "Options", icon: Layers3 },
@@ -48,7 +45,7 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
   if (view === "market") return "/";
   const params = new URLSearchParams({view});
   if (view === "options" && side === "call") params.set("strategy", "covered-call");
-  if ((view === "options" || view === "technicals") && symbol) params.set("symbol", symbol);
+  if (view === "options" && symbol) params.set("symbol", symbol);
   return "/?" + params;
 }
 
@@ -77,9 +74,8 @@ function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cr
     if (params.get("period") === "1M") params.delete("period");
     if (params.toString() !== previous) return { view, replace: "/?" + params };
   }
-  if (view === "technicals" || view === "options") {
+  if (view === "options") {
     const symbol = normalizeTicker(params.get("symbol") ?? "") || undefined;
-    if (view === "technicals") return { view, symbol };
     return { view, side: params.get("strategy") === "covered-call" ? "call" : "put", symbol };
   }
   const hash = window.location.hash.slice(1);
@@ -215,7 +211,6 @@ function Dashboard() {
           }}/>}
         {view === "cycles" && <MarketCycles {...market}/>}
         {view === "signals" && <MarketSignals {...market}/>}
-        {view === "technicals" && <Technicals symbol={symbol} onSymbolChange={selectTicker}/>}
         {view === "backtest" && <Backtest/>}
         {view === "projection" && <Projection/>}
         {view === "options" && (

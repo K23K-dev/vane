@@ -9,13 +9,11 @@ import type { BacktestSession } from "../features/backtest/useBacktest";
 import type { ProjectionSession } from "../features/projection/portfolio";
 import type { Price } from "../features/backtest/simulate";
 import type { StudySetup } from "../features/signals/signalPresets";
-import type { ScannedChart } from "../features/technicals/types";
 
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
 export type CryptoPreview = { series: Indicator; high_all: number | null };
 
 class TabCache {
-  technicals?: ScannedChart;
   study?: StudySetup;
   backtest?: BacktestSession;
   projection?: ProjectionSession;

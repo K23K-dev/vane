@@ -18,7 +18,7 @@ const periods: [string, (date: Date) => number][] = [
   ["Yearly", date => date.getUTCFullYear()],
 ];
 
-function grouping(dates: Date[], limit: number | "Weekly"): Grouping {
+function grouping(dates: Date[], limit: number): Grouping {
   const first = dates[0];
   const last = dates[dates.length - 1];
   function bucket(interval: string, period: (date: Date) => number): Grouping {
@@ -26,7 +26,6 @@ function grouping(dates: Date[], limit: number | "Weekly"): Grouping {
     const slots = period(last) - start + 1;
     return { interval, slots, slot: date => period(date) - start };
   }
-  if (limit === "Weekly") return bucket(limit, week);
   if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
   for (const [interval, period] of periods) {
     const group = bucket(interval, period);
@@ -48,12 +47,12 @@ export function hasPrices(point: Observation): point is Prices {
 }
 
 /** Group the visible sessions only. Missing or incomplete periods keep their horizontal space. */
-export function groupCandles(history: Observation[], maxBars: number | "Weekly") {
+export function groupCandles(history: Observation[], maxBars: number) {
   const bars: Candle[] = [];
-  const limit = typeof maxBars === "number" ? Math.floor(maxBars) : maxBars;
+  const limit = Math.floor(maxBars);
   const dates = history.map(point => new Date(point.date));
   // A malformed or unordered date cannot safely be assigned to a calendar bucket.
-  if (!dates.length || (typeof limit === "number" && !(limit > 0)) || dates.some((date, i) => !Number.isFinite(date.getTime())
+  if (!dates.length || !(limit > 0) || dates.some((date, i) => !Number.isFinite(date.getTime())
     || date.toISOString().slice(0, 10) !== history[i].date || (i > 0 && date <= dates[i - 1]))) {
     return { bars, interval: "Daily", slotDates: [] };
   }

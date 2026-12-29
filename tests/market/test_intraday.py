@@ -17,7 +17,7 @@ from backend.main import create_app
 from backend.market import intraday
 from backend.market.api import _quote_events, _summary_refresh, market_snapshot, market_summary
 from backend.market.indicators import SECTORS, SPX, MarketSnapshot, _indicator
-from backend.market.sessions import EASTERN, latest_close, next_close, next_open
+from backend.market.sessions import EASTERN, next_open
 
 NOW = datetime(2026, 12, 16, 14, 42, tzinfo=UTC)
 URL = "/api/market/intraday"
@@ -231,22 +231,6 @@ def test_summary_schedule(now, last_close, following):
     series = _indicator(SPX, [(datetime.fromisoformat(last_close).date(), 100)])
     brief = market_summary(MarketSnapshot(as_of=clock, indicators=[series], sectors=[], warnings=[]))
     assert _summary_refresh(brief, clock, hosted=True) == datetime.fromisoformat(following)
-
-
-@pytest.mark.parametrize("now, previous, following", [
-    ("2026-03-09T19:59:59Z", "2026-03-06T21:00Z", "2026-03-09T20:00Z"),  # DST
-    ("2026-07-03T15:00Z", "2026-07-02T20:00Z", "2026-07-06T20:00Z"),  # July 4 observed
-    ("2026-11-27T17:59Z", "2026-11-25T21:00Z", "2026-11-27T18:00Z"),  # Thanksgiving
-    ("2026-11-27T18:00Z", "2026-11-27T18:00Z", "2026-11-30T21:00Z"),  # exact early close
-    ("2026-12-28T14:15Z", "2026-12-24T18:00Z", "2026-12-28T21:00Z"),  # Monday premarket
-    ("2026-12-28T21:00Z", "2026-12-28T21:00Z", "2026-12-29T21:00Z"),  # exact regular close
-])
-def test_session_boundaries_follow_exchange_calendar(now, previous, following):
-    now = datetime.fromisoformat(now)
-    before, after = latest_close(now), next_close(now)
-    assert before.tzinfo == after.tzinfo == EASTERN
-    assert before == datetime.fromisoformat(previous)
-    assert after == datetime.fromisoformat(following)
 
 
 @pytest.fixture
