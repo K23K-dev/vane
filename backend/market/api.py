@@ -29,6 +29,7 @@ from backend.market.indicators import (
     _indicator,
 )
 from backend.market.intraday import FUNDS, INTERVAL, INTRADAY_SYMBOLS, Intraday, TiingoFeed, YahooFeed
+from backend.market.month_bars import MonthBar, month_bars
 from backend.market.sessions import CLOSE_GRACE, DAY, EASTERN, latest_close, next_open, session
 from backend.market.vxo import vxo_history
 from backend.settings import Settings, tiingo_token
@@ -81,7 +82,7 @@ async def _quote_events(read):
     """Send each completed part once. Slow clients never hold the shared feed lock."""
     loop = asyncio.get_running_loop()
     events = asyncio.Queue()
-    common = {"configured", "source", "session", "previous_session"}
+    common = {"configured", "source", "session", "previous_session", "equity_close"}
 
     def publish(batch: Intraday, symbol: str):
         if symbol == "sectors":
@@ -134,6 +135,15 @@ def intraday(request: Request, response: Response, stream: bool = False) -> Intr
         return StreamingResponse(_quote_events(read), media_type="text/event-stream",
                                  headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
     return read()
+
+
+@router.get("/api/market/month-bars/{symbol}")
+def monthly_candles(symbol: str, response: Response) -> dict[str, list[MonthBar]]:
+    response.headers["Cache-Control"] = "private, no-store"
+    bars = month_bars(symbol)
+    if bars is None:
+        raise HTTPException(status_code=404, detail="Unknown market indicator")
+    return {"bars": bars}
 
 
 @router.get("/api/market")
@@ -271,6 +281,8 @@ def crypto_history(
 class CryptoPreview(BaseModel):
     series: MarketIndicator
     high_all: float | None = None
+    high_date: date | None = None
+    drawdowns: list[float] | None = None
 
 
 @router.get("/api/crypto/{indicator_id}")
@@ -280,9 +292,20 @@ def crypto_preview(series: Annotated[MarketIndicator, Depends(crypto_history)]) 
     preview = CryptoPreview(series=series.model_copy(update={"history": points[-28:]}))
     if series.id == "btc" and series.history_matches_latest and points[0].date <= BTC_START:
         peak = 0.0
+        peak_date = None
+        # The overview needs only the last 90 days of drawdown, including both
+        # endpoints. Use each day's running high, even for records inside that window.
+        start = len(points) - 91
+        drawdowns = []
         for i, point in enumerate(points):
-            if point.high is None or point.high < point.value or (point.date - points[0].date).days != i:
+            if (point.high is None or point.high < point.value or point.value <= 0
+                    or (point.date - points[0].date).days != i):
                 return preview
-            peak = max(peak, point.high)
+            if point.high >= peak:
+                peak, peak_date = point.high, point.date
+            if i >= start:
+                drawdowns.append(100 * (point.value - peak) / peak)
         preview.high_all = peak
+        preview.high_date = peak_date
+        preview.drawdowns = drawdowns
     return preview

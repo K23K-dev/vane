@@ -10,6 +10,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   localStorage.clear();
+  delete document.documentElement.dataset.theme;
   window.history.replaceState({}, "", "/");
 });
 

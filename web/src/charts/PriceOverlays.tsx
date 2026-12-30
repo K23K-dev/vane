@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from "react";
 import { Repeat2 } from "lucide-react";
 import { exponentialMovingAverage, halvingCycle, halvings, simpleMovingAverage } from "./overlaySeries";
-import { formatDate, money } from "../lib/format";
+import { money } from "../lib/format";
 import { readLocalJson, saveLocal, storageKeys } from "../lib/storage";
 import type { Observation } from "../lib/market";
 import type { CandleChart } from "./candles";
@@ -47,17 +47,25 @@ export function useAverageLines(all: Observation[], visible: Observation[], {set
   }, [all, bitcoin, enabled]);
   return useMemo(() => daily?.series.map(({days, values}) => ({
     days, enabled: settings[days],
-    values: settings[days] ? visible.map(p => values[daily.indices.get(p.date) ?? -1] ?? null) : [],
-  })) ?? [], [daily, visible, settings]);
+    values: settings[days] ? visible.map(p => {
+      const index = daily.indices.get(p.date);
+      if (index == null) return null;
+      const value = values[index];
+      if (value == null || !("startTime" in p)) return value;
+      // Use this candle's price in place of the day's eventual close. Each day
+      // still contributes once, even when the chart has several bars per day.
+      const weight = bitcoin || values[index - 1] == null ? 1 / days : 2 / (days + 1);
+      return value + (p.value - all[index].value) * weight;
+    }) : [],
+  })) ?? [], [all, bitcoin, daily, visible, settings]);
 }
 
 type Lines = ReturnType<typeof useAverageLines>;
 
-export function OverlayControls({ overlays, lines, index, date, onCycle, symbol }: {
-  overlays: Overlays; lines: Lines; index: number; date?: string; onCycle: () => void; symbol: string;
+export function OverlayControls({ overlays, lines, index, onCycle, symbol }: {
+  overlays: Overlays; lines: Lines; index: number; onCycle: () => void; symbol: string;
 }) {
   const {bitcoin} = overlays;
-  const cycle = overlays.cycle && date ? halvingCycle(date) : null;
   return <div className="price-overlays" role="group" aria-label={(bitcoin ? "Bitcoin" : symbol.toUpperCase()) + " chart overlays"}>
     {lines.map(({days, enabled, values}) =>
       <button key={days} data-average={days} aria-pressed={enabled} type="button"
@@ -68,10 +76,8 @@ export function OverlayControls({ overlays, lines, index, date, onCycle, symbol 
       </button>)}
     {bitcoin && <button type="button" className="btc-cycle-toggle" aria-pressed={overlays.cycle}
       aria-label="4-year halving cycle" onClick={onCycle}><Repeat2 size={15} aria-hidden="true"/>4Y cycle</button>}
-    {overlays.cycle && <div className="btc-cycle-age">
-      {cycle && <span>Year {cycle.year} · {cycle.days} {cycle.days === 1 ? "day" : "days"} since {formatDate(cycle.start)}</span>}
-      <button type="button" aria-pressed={overlays.logScale} onClick={() => overlays.toggle("log")}>Log scale</button>
-    </div>}
+    {overlays.cycle && <button type="button" className="btc-log-toggle" aria-pressed={overlays.logScale}
+      onClick={() => overlays.toggle("log")}>Log scale</button>}
   </div>;
 }
 

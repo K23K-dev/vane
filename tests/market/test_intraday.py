@@ -510,6 +510,7 @@ def test_stream_keeps_local_key_private_and_does_not_buffer_with_gzip(api, upstr
         assert frames[-1]["refresh_at"] == "2026-12-16T14:45:00Z"
         assert all("refresh_at" not in frame for frame in frames[:-1])
         assert all(f["source"] == "Tiingo" and f["session"] == "2026-12-16" for f in frames)
+        assert all(f["equity_close"] == "2026-12-16T21:00:00Z" for f in frames)
         assert len(next(f["sectors"] for f in frames if "sectors" in f)) == 11
         assert client.get(URL + "?stream=1", headers={"sec-fetch-site": "cross-site"}).status_code == 404
         assert len(upstream[0]) == 3
@@ -605,6 +606,7 @@ def test_holiday_chart_recovers_missing_index_and_keeps_etf_close_separate_in_ca
     assert [b.value for b in first.bars["vix"]] == [100, 101, 104]
     assert first.bars["vix"][-1].date == close + timedelta(minutes=10)
     assert first.previous_session.isoformat() == "2026-12-23"
+    assert first.equity_close == close
     assert "vix" not in first.previous_closes
     shared.get.return_value = shared.set.call_args.args[1]
     assert intraday.YahooFeed(QuoteCache()).read(now) == first and len(calls) == 6

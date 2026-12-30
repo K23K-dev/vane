@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#0d1211" />
+    <script>
+      // Restore the saved palette before the first paint, even while the app is loading.
+      try {
+        if (localStorage.getItem("vane.theme") === "light") document.documentElement.dataset.theme = "light";
+      } catch { /* Storage can be disabled. */ }
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?vane-3" />
     <meta
       name="description"

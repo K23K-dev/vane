@@ -81,7 +81,7 @@
 .hc th:first-child { text-align: left; padding-left: 24px; }
 .hc tr > :last-child { padding-right: 24px; }
 .hc thead th { font-size: 12px; background: var(--surface-soft); padding-block: 12px; }
-.hc tbody tr:hover { background: #ffffff05; }
+.hc tbody tr:hover { background: light-dark(var(--surface-soft), #ffffff05); }
 .hc-summary td { width: 18%; font-size: 14px; font-weight: 540; }
 .hc-summary tbody td:has(.hc-positive) { color: var(--ink); }
 .hc-positive { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }

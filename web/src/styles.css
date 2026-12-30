@@ -17,6 +17,9 @@
   --purchase: #55dbad;
   --sale: #ff7c91;
   --sale-soft: #3c2432;
+  --warning: #f4c485;
+  --warning-soft: #30281b;
+  --shadow-popover: 0 12px 40px #03080599;
   --sans: "Geist Variable", "Segoe UI", sans-serif;
   --display: var(--sans);
   --mono: "IBM Plex Mono", Consolas, monospace;
@@ -38,6 +41,47 @@
   scrollbar-gutter: stable;
   scroll-padding-top: 20px;
 }
+/* Walnut keeps an espresso rail alongside the warm light workspace. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #eae6e0;
+  --rail: #2c2928;
+  --surface: #f7f5f0;
+  --surface-soft: #eeebe6;
+  --ink: #292426;
+  --muted: #544f4e;
+  --subtle: #6a635f;
+  --line: #dad5ce;
+  --line-strong: #cdc8c2;
+  --row-line: #e8e4df;
+  --accent: #704060;
+  --accent-ink: #60344e;
+  --accent-soft: #eadfe5;
+  --comparison: #44687a;
+  --purchase: #146443;
+  --sale: #ad3a41;
+  --sale-soft: #f2dfdf;
+  --warning: #91501e;
+  --warning-soft: #f6e5d2;
+  --shadow-popover: 0 8px 28px #33232224, 0 2px 5px #3323220d;
+  --radius-panel: 12px;
+  --radius-control: 8px;
+  --radius-small: 5px;
+}
+:root[data-theme="light"] .site-header {
+  color-scheme: dark;
+  --ink: #fffaf0;
+  --muted: #cfcac4;
+  --subtle: #c2bbb4;
+  --surface-soft: #403c3a;
+  --accent: #e7bf83;
+  --accent-ink: var(--ink);
+  --accent-soft: #47413c;
+  --line: #464240;
+  --line-strong: #736d68;
+  color: var(--ink);
+}
+:root[data-theme="light"] .global-nav a[aria-current=page] svg { color: var(--accent); }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 280px; -webkit-font-smoothing: antialiased; }
 button, input { color: inherit; font: inherit; }
@@ -48,7 +92,7 @@ button, a, input, summary {
 a { color: inherit; }
 button:enabled, summary { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-::selection { background: var(--accent-soft); color: white; }
+::selection { background: var(--accent-soft); color: light-dark(var(--accent-ink), white); }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 :where(.panel) {
   min-width: 0;
@@ -61,7 +105,7 @@ button:enabled, summary { cursor: pointer; }
 .popover {
   position: fixed; z-index: 50; max-width: calc(100% - 16px); overflow-y: auto;
   border: 1px solid var(--line-strong); border-radius: var(--radius-panel);
-  background: var(--surface); color: var(--ink); box-shadow: 0 12px 40px #03080599;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-popover);
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent;
 }
 .app-shell {
@@ -104,33 +148,78 @@ button:enabled, summary { cursor: pointer; }
 .wordmark img { display: block; width: 31px; height: 31px; }
 .wordmark strong { font: 645 25px/1 var(--display); letter-spacing: -.055em; }
 .global-nav { display: flex; flex-direction: column; gap: 6px; }
-.global-nav a, .nav-collapse {
+.global-nav a, .nav-footer button {
   display: flex; align-items: center; gap: 13px;
   min-height: 46px; padding-inline: 14px;
   border-radius: var(--radius-control); color: var(--muted); text-decoration: none;
   font: 510 14px/1.25 var(--sans); letter-spacing: -.007em; white-space: nowrap;
 }
-.global-nav svg, .nav-collapse svg { flex: none; width: 19px; height: 19px; stroke-width: 1.75; }
-.global-nav a:hover, .nav-collapse:hover { color: var(--ink); background: var(--surface-soft); }
+.global-nav svg, .nav-footer svg { flex: none; width: 19px; height: 19px; stroke-width: 1.75; }
+.global-nav a:hover, .nav-footer button:hover { color: var(--ink); background: var(--surface-soft); }
 .global-nav a[aria-current=page] { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .global-nav a[aria-current=page] svg { stroke-width: 2; }
-.nav-collapse {
-  margin-top: auto; border: none; background: transparent;
-  color: var(--subtle); font-size: 13px;
+.nav-footer { margin-top: auto; display: grid; gap: 2px; flex: none; }
+.nav-footer button { border: none; background: transparent; color: var(--subtle); font-size: 13px; }
+.nav-footer .theme-switch { padding-right: 10px; gap: 0; }
+.theme-switch span:first-of-type { margin-inline: 13px 6px; }
+.theme-track {
+  flex: none; margin-left: auto; width: 32px; padding: 3px;
+  border-radius: 10px; background: var(--line-strong);
+}
+.theme-track::before {
+  content: ""; display: block; width: 14px; height: 14px; border-radius: 50%;
+  background: var(--ink); transition: transform 140ms ease-out;
+}
+.theme-switch[aria-checked=true] svg { color: var(--accent); }
+.theme-switch[aria-checked=true] .theme-track { background: var(--accent); }
+.theme-switch[aria-checked=true] .theme-track::before { transform: translateX(12px); background: var(--rail); }
+@media (min-width: 1180px) {
+  :root[data-theme="light"] .global-nav { gap: 5px; }
+  :root[data-theme="light"] .global-nav a { min-height: 42px; }
+  :root[data-theme="light"] .global-nav svg { width: 18px; height: 18px; }
+  .app-shell {
+    --nav-motion: 220ms cubic-bezier(.25, .75, .25, 1);
+    transition: grid-template-columns var(--nav-motion);
+  }
+  .compact-nav { --sidebar-width: 78px; }
+  /* Keep icons in the same column as the rail and page resize together. */
+  .wordmark, .global-nav a, .nav-footer button { min-width: 0; max-width: 100%; overflow: clip; }
+  .wordmark { padding-left: 9px; }
+  .wordmark img { flex: none; }
+  .global-nav a, .nav-footer button { padding-left: 15px; }
+  .wordmark strong, .global-nav span, .nav-collapse span, .theme-switch span:first-of-type {
+    transition: opacity 110ms ease-out 80ms;
+  }
+  .compact-nav :is(.wordmark strong, .global-nav span, .nav-collapse span, .theme-switch span:first-of-type) {
+    opacity: 0; transition: opacity 75ms ease-in;
+  }
+  .nav-footer .theme-switch {
+    position: relative;
+    transition: min-height var(--nav-motion), color 140ms, background-color 140ms;
+  }
+  .theme-switch span:first-of-type { min-width: 0; overflow: clip; margin-right: 38px; }
+  .theme-track { position: absolute; right: 9px; }
+  .theme-switch svg, .theme-track { transition: transform var(--nav-motion); }
+  .compact-nav .theme-switch { min-height: 54px; }
+  .compact-nav .theme-switch svg { transform: translateY(-12px); }
+  .compact-nav .theme-track { transform: translateY(12px); }
 }
 @media (min-width: 981px) {
-  .compact-nav { --sidebar-width: 78px; }
-  .compact-nav :is(.wordmark strong, .global-nav span, .nav-collapse span) { display: none; }
-  .compact-nav .site-bar { padding-inline: 13px; }
-  .compact-nav :is(.global-nav a, .wordmark, .nav-collapse) { padding-inline: 0; justify-content: center; align-self: stretch; }
+  .site-bar { gap: clamp(12px, 5vh, 38px); }
+  .global-nav { overflow-y: auto; margin: -5px; padding: 5px; scrollbar-width: thin; }
+  .wordmark { flex: none; }
 }
 @media (min-width: 981px) and (max-width: 1179px) {
   .app-shell { --sidebar-width: 78px; }
-  .wordmark strong, .nav-collapse { display: none; }
+  .wordmark strong, .nav-footer .nav-collapse { display: none; }
   .app-shell .site-bar { padding-inline: 7px; }
   .global-nav a, .wordmark { padding-inline: 0; justify-content: center; align-self: stretch; }
   .global-nav a { flex-direction: column; min-height: 60px; gap: 6px; font-size: 11px; }
-  .app-shell .global-nav span { display: inline; }
+  .nav-footer .theme-switch {
+    padding: 0; flex-direction: column; gap: 5px; justify-content: center; min-height: 54px;
+  }
+  .theme-switch span:first-of-type { display: none; }
+  .theme-track { margin: 0; }
 }
 @media (max-width: 980px) {
   :root { --gutter: 22px; --gap: 15px; --bar-height: 52px; scroll-padding-top: calc(var(--bar-height) + 14px); }
@@ -160,12 +249,14 @@ button:enabled, summary { cursor: pointer; }
   .nav-drawer[open] { animation: drawer-in 180ms ease-out; }
   .nav-drawer::backdrop { background: #030806a8; animation: dim-in 160ms ease-out; }
   .nav-drawer .site-bar { padding: 0; gap: 0; overflow: hidden; }
+  .nav-footer { border-top: 1px solid var(--line); padding: 8px 12px max(8px, env(safe-area-inset-bottom)); }
+  .nav-footer .theme-switch { min-height: 48px; font-size: 15px; }
   .drawer-heading {
     display: flex; align-items: center; justify-content: space-between; min-height: 60px;
     padding-inline: 22px 10px; border-bottom: 1px solid var(--line);
   }
   .global-nav {
-    gap: 4px; padding: 12px 12px max(12px, env(safe-area-inset-bottom));
+    gap: 4px; padding: 12px;
     overflow-y: auto; overscroll-behavior: contain;
   }
   .global-nav a { min-height: 48px; font-size: 15px; }

@@ -2,10 +2,10 @@ body:has(.screener .rule-builder[open]) { overflow: hidden; }
 .rule-builder {
   width: min(500px, calc(100% - 24px)); max-width: none; max-height: calc(100dvh - 24px);
   border: 1px solid var(--line-strong); border-radius: var(--radius-panel); padding: 0; scrollbar-width: thin;
-  background: var(--surface); box-shadow: 0 24px 64px #03080599; color: var(--ink);
+  background: var(--surface); box-shadow: 0 24px 64px light-dark(#2c292829, #03080599); color: var(--ink);
   scrollbar-color: var(--line-strong) transparent; text-align: left; overscroll-behavior: contain;
 }
-.rule-builder::backdrop { background: #030806ac; }
+.rule-builder::backdrop { background: light-dark(#2c292866, #030806ac); }
 .rule-builder > div { padding: 20px 22px; }
 .rule-builder header, .rule-builder footer { display: flex; align-items: center; gap: 10px; }
 .rule-builder header { margin-bottom: 16px; }

@@ -21,11 +21,15 @@ const fear: Indicator = {
   source_url: "https://alternative.me/crypto/fear-and-greed-index/", note: null,
   history: [369, 392, 398, 399].map(i => ({date: utc(i), value: i === 399 ? 0 : 10, rating: "extreme fear"})),
 };
-const cryptoPanel = (revision = 0) => <MarketOverview data={null} loading={false} error="" onRefresh={() => {}}
-  cryptoOpen onCryptoChange={() => {}} revision={revision}/>;
+function BitcoinOverview({revision}: {revision: number}) {
+  const [focus, setFocus] = useState("btc");
+  return <MarketOverview data={null} loading={false} error="" onRefresh={() => {}}
+    focus={focus} onFocusChange={setFocus} revision={revision}/>;
+}
+const cryptoPanel = (revision = 0) => <BitcoinOverview revision={revision}/>;
 const reply = (body: unknown) => Promise.resolve({ok: true, json: async () => body});
 
-it("switches to Crypto and restores the selected stock indicator when returning to Stocks", async () => {
+it("switches between Bitcoin and a stock in the shared chart without hiding the other quotes", async () => {
   const data: MarketSnapshot = {
     as_of: "2026-12-11", warnings: [], sectors: [],
     indicators: [{
@@ -34,11 +38,6 @@ it("switches to Crypto and restores the selected stock indicator when returning 
       history: [{date: "2026-12-10", value: 100}, {date: "2026-12-11", value: 101}],
     }],
   };
-  function Overview() {
-    const [open, setOpen] = useState(false);
-    return <MarketOverview data={data} loading={false} error="" onRefresh={() => {}}
-      cryptoOpen={open} onCryptoChange={setOpen}/>;
-  }
   const request = vi.fn((url: string) => {
     if (url === "/api/crypto/btc") return reply({series: {...btc, history: history.slice(-28)}, high_all: null});
     if (url === "/api/crypto/btc/history") return reply(btc);
@@ -46,18 +45,20 @@ it("switches to Crypto and restores the selected stock indicator when returning 
     throw new Error("Unexpected request " + url);
   });
   vi.stubGlobal("fetch", request);
-  render(<TabCacheProvider><Overview/></TabCacheProvider>);
+  render(<MarketOverview data={data} loading={false} error="" onRefresh={() => {}}/>, {wrapper: TabCacheProvider});
   const qqq = {name: "View Nasdaq-100 history"};
   fireEvent.click(screen.getByRole("button", qqq));
   expect(screen.getByRole("region", {name: "Nasdaq-100 history"})).toBeVisible();
-  expect(request).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", {name: "Crypto", pressed: false}));
+  const bitcoin = await screen.findByRole("button", {name: /Bitcoin · BTC.*90\.00/});
+  expect(request.mock.calls.map(([url]) => url).sort()).toEqual(["/api/crypto/btc", "/api/crypto/crypto_fear_greed"]);
+  fireEvent.click(bitcoin);
   const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
-  expect(screen.getByRole("button", {name: "Crypto", pressed: true})).toBeVisible();
+  expect(bitcoin).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByRole("button", {name: /BTC drawdown/})).toBeDisabled();
-  expect(screen.queryByRole("button", qqq)).toBeNull();
+  expect(screen.getByRole("button", qqq)).toBeVisible();
   expect(screen.queryByRole("region", {name: "Nasdaq-100 history"})).toBeNull();
-  fireEvent.click(screen.getByRole("button", {name: "Stocks", pressed: false}));
+  fireEvent.click(screen.getByRole("button", qqq));
+  expect(bitcoin).toHaveAttribute("aria-pressed", "false");
   expect(chart).not.toBeInTheDocument();
   expect(screen.getByRole("button", {...qqq, pressed: true})).toBeVisible();
   expect(screen.getByRole("region", {name: "Nasdaq-100 history"})).toBeVisible();
@@ -71,7 +72,8 @@ it("uses the same Bitcoin all-time high for the preview, chart and intraday upda
     if (url === "/api/crypto/btc/history") return reply(btc);
     if (url === "/api/crypto/btc") {
       const tail = [...history.slice(-28, -1), { ...history.at(-1)!, value: price }];
-      return reply({ series: { ...btc, value: price, history: tail }, high_all: 150 });
+      const drawdowns = [-35, ...Array(89).fill(-40), (price - 150) / 150 * 100];
+      return reply({ series: { ...btc, value: price, history: tail }, high_all: 150, high_date: utc(0), drawdowns });
     }
     return Promise.reject(new Error("Sentiment unavailable"));
   });
@@ -86,9 +88,12 @@ it("uses the same Bitcoin all-time high for the preview, chart and intraday upda
   expect(chart.queryByRole("group", {name: "Chart type"})).toBeNull();
   expect(chart.queryByText(/In progress/)).toBeNull();
   expect(chart.getByText(/-10.00% 24h/)).toBeVisible();
-  const drawdown = screen.getByRole("button", {name: /BTC drawdown/});
+  const drawdown = within(screen.getByRole("region", {name: "Crypto"})).getByRole("button", {name: /BTC drawdown/});
   expect(drawdown).toHaveTextContent("-40.00%");
-  expect(drawdown).toHaveTextContent(/ATH\s*\$150\.00/);
+  expect(drawdown).toHaveTextContent("Sep 17, 2014");
+  expect(drawdown).not.toHaveTextContent("Intraday");
+  expect(drawdown).toHaveTextContent("High $150.00");
+  expect(drawdown.querySelector('svg[aria-hidden="true"]')).toBeVisible();
   fireEvent.click(drawdown);
   const drawdownChart = screen.getByRole("region", {name: "BTC drawdown history"});
   expect(within(drawdownChart).queryByRole("link", {name: /Kraken/})).toBeNull();
@@ -116,10 +121,10 @@ it.each([
     if (url.endsWith("/btc")) return reply({series: {...btc, value: 105, history: tail}});
     return reply({series: fear});
   });
-  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
-  expect(await screen.findByText("History unavailable. Refresh to retry.")).toBeVisible();
+  render(cryptoPanel(), {wrapper: TabCacheProvider});
+  expect(await screen.findByText("History unavailable.")).toBeVisible();
   expect(screen.getByRole("button", {name: /Bitcoin · BTC/})).toHaveTextContent("$105.00");
-  view.rerender(cryptoPanel(1));
+  fireEvent.click(screen.getByRole("button", {name:"Retry"}));
   const chart = await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"});
   expect(chart).toHaveTextContent("$105.00");
   expect(load).toHaveBeenCalledTimes(2);
@@ -168,13 +173,13 @@ it("retries a gapped Bitcoin archive for drawdown without losing the usable pric
     if (url.endsWith("/btc")) return reply({series: {...btc, history: history.slice(-28)}, high_all: 150});
     return reply({series: fear});
   });
-  const view = render(cryptoPanel(), {wrapper: TabCacheProvider});
+  render(cryptoPanel(), {wrapper: TabCacheProvider});
   expect(await screen.findByRole("region", {name: "Bitcoin · BTC/USD history"})).toBeVisible();
   fireEvent.click(screen.getByRole("button", {name: /BTC drawdown/}));
-  expect(await screen.findByText("History unavailable. Refresh to retry.")).toBeVisible();
+  expect(await screen.findByText("History unavailable.")).toBeVisible();
   expect(load).toHaveBeenCalledTimes(2);
   repaired = true;
-  view.rerender(cryptoPanel(1));
+  fireEvent.click(screen.getByRole("button", {name:"Retry"}));
   expect(await screen.findByRole("region", {name: "BTC drawdown history"})).toHaveTextContent("-40.00%");
   expect(load).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole("button", {name: /Bitcoin · BTC/}));
@@ -243,13 +248,20 @@ it("keeps daily averages aligned to candle closes and restores the normal range 
   expect(short()).toHaveTextContent("$1,975.50");
   expect(long()).toHaveTextContent("$1,900.50");
   expect(container.querySelectorAll("path[data-average]")).toHaveLength(2);
+  expect(screen.queryByLabelText("Candle prices")).toBeNull();
+  expect(screen.getByRole("img", {name: /Daily candlesticks/})).toBeVisible();
+  expect(screen.queryByText("Daily")).toBeNull();
   fireEvent.keyDown(screen.getByRole("img"), {key: "ArrowLeft"});
+  expect(screen.getByLabelText("Candle prices")).toHaveTextContent("C1999.00");
   expect(long()).toHaveTextContent("$1,899.50");
   expect(container.querySelector(".market-reading")).not.toHaveTextContent(/Apr 20|UTC/);
   expect(container.querySelector(".market-cursor time")).toHaveAttribute("datetime", "2024-04-20");
   fireEvent.click(cycle());
   expect(button("All")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByText(/Year 1 · 1 day since Apr 20, 2024/)).toBeVisible();
+  expect(screen.queryByLabelText("Candle prices")).toBeNull();
+  expect(screen.getByRole("img", {name: /2 weeks candlesticks/})).toBeVisible();
+  expect(screen.queryByText("2 weeks")).toBeNull();
+  expect(screen.queryByText(/Year \d+ · \d+ days? since/)).toBeNull();
   expect(container.querySelectorAll("[data-halving]")).toHaveLength(2);
   expect(screen.queryByRole("link", {name: /Halving dates|Kraken/})).toBeNull();
   expect(screen.getByRole("link", {name: /TradingView/})).toBeVisible();

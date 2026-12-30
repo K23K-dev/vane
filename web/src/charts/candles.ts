@@ -2,23 +2,41 @@ import type { Observation } from "../lib/market";
 
 export const intradayIntervalMs = 5 * 60_000;
 export type Prices = Observation & { open: number; high: number; low: number };
-export type Candle = Prices & { startDate: string; slot: number; closing_print?: boolean };
+export type Candle = Prices & { startDate: string; startTime?: string; slot: number; closing_print?: boolean };
 export type CandleChart = { bars: Candle[]; slots: number };
 type Grouping = { interval: string; slots: number; slot: (date: Date, index: number) => number };
 
 const monday = Date.UTC(1970, 0, 5);
 export const week = (date: Date) => Math.floor((date.getTime() - monday) / (7 * 86_400_000));
 const month = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
-const periods: [string, (date: Date) => number][] = [
+type Period = [string, (date: Date) => number];
+const shortPeriods: Period[] = [
   ["Weekly", week],
   ["2 weeks", date => Math.floor(week(date) / 2)],
   ["Monthly", month],
+];
+const longPeriods: Period[] = [
   ["Quarterly", date => Math.floor(month(date) / 3)],
   ["6 months", date => Math.floor(month(date) / 6)],
   ["Yearly", date => date.getUTCFullYear()],
 ];
+const periods = [...shortPeriods, ...longPeriods];
+const marketPeriods: Period[] = [
+  ...shortPeriods, ["2 months", date => Math.floor(month(date) / 2)], ...longPeriods,
+];
+// Bitcoin trades every UTC day, so short calendar buckets never introduce weekend gaps.
+const bitcoinPeriods: Period[] = [
+  ["2 days", date => Math.floor(date.getTime() / (2 * 86_400_000))],
+  ["3 days", date => Math.floor(date.getTime() / (3 * 86_400_000))],
+  ...marketPeriods,
+];
 
-function grouping(dates: Date[], limit: number): Grouping {
+// Allow about two pixels for a candle body and one for the gap.
+export function marketCandleLimit(width: number) {
+  return Math.max(64, Math.min(360, Math.floor(width / 3)));
+}
+
+function grouping(dates: Date[], limit: number, choices: Period[]): Grouping {
   const first = dates[0];
   const last = dates[dates.length - 1];
   function bucket(interval: string, period: (date: Date) => number): Grouping {
@@ -27,7 +45,7 @@ function grouping(dates: Date[], limit: number): Grouping {
     return { interval, slots, slot: date => period(date) - start };
   }
   if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
-  for (const [interval, period] of periods) {
+  for (const [interval, period] of choices) {
     const group = bucket(interval, period);
     if (group.slots <= limit) return group;
   }
@@ -47,7 +65,7 @@ export function hasPrices(point: Observation): point is Prices {
 }
 
 /** Group the visible sessions only. Missing or incomplete periods keep their horizontal space. */
-export function groupCandles(history: Observation[], maxBars: number) {
+export function groupCandles(history: Observation[], maxBars: number, market?: "stocks" | "bitcoin") {
   const bars: Candle[] = [];
   const limit = Math.floor(maxBars);
   const dates = history.map(point => new Date(point.date));
@@ -56,7 +74,8 @@ export function groupCandles(history: Observation[], maxBars: number) {
     || date.toISOString().slice(0, 10) !== history[i].date || (i > 0 && date <= dates[i - 1]))) {
     return { bars, interval: "Daily", slotDates: [] };
   }
-  const { interval, slots, slot } = grouping(dates, limit);
+  const choices = market === "bitcoin" ? bitcoinPeriods : market === "stocks" ? marketPeriods : periods;
+  const { interval, slots, slot } = grouping(dates, limit, choices);
   // Label the time axis even when a close has no matching open, high or low.
   const slotDates = new Array<string | undefined>(slots);
   let previous = -1;

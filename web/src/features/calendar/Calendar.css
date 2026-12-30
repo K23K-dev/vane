@@ -1,7 +1,7 @@
 .earnings-page {
   container: earnings / inline-size; font-variant-numeric: tabular-nums;
   --month-width: clamp(300px, 27cqi, 354px);
-  --release-color: #ffbf79;
+  --release-color: light-dark(var(--warning), #ffbf79);
 }
 .earnings-title, .earnings-toolbar, .earnings-shortcuts header, .earnings-day header {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -130,7 +130,9 @@
 .earnings-day a:is(:hover, :focus-visible) :is(strong, .earnings-link-icon) { color: var(--accent); }
 .earnings-day .economic-release { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 12px; }
 .economic-release svg:first-child, .earnings-company .company-logo { width: 36px; height: 36px; border-radius: var(--radius-control); }
-.economic-release svg:first-child { color: var(--release-color); padding: 8px; background: #ffbf7915; }
+.economic-release svg:first-child {
+  color: var(--release-color); padding: 8px; background: light-dark(var(--warning-soft), #ffbf7915);
+}
 .economic-release strong { font: 550 14px/1.4 var(--sans); }
 .economic-release span { font: 470 13px/1.4 var(--mono); color: var(--muted); white-space: nowrap; }
 .economic-release svg:last-child, .earnings-link-icon { color: var(--subtle); }

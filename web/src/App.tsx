@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, ListFilter, Menu, PanelLeftClose, PanelLeftOpen, TrendingUp, Waves, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
+import { Activity, CalendarDays, LayoutDashboard, ChartNoAxesCombined, Layers3, ListFilter, Menu, PanelLeftClose, PanelLeftOpen, Sun, TrendingUp, Waves, X } from "lucide-react";
 import MarketOverview from "./features/market/MarketOverview";
 import ViewBoundary, { lazyView } from "./components/ViewBoundary";
 import { useMarket } from "./features/market/useMarket";
@@ -57,13 +57,13 @@ function viewUrl(view: AppView, side?: OptionSide, symbol?: string) {
 const bitcoinUrl = "/?asset=btc";
 const mobileQuery = "(max-width: 980px)";
 
-function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cryptoOpen?: boolean; replace?: string } {
+function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; indicator?: string; replace?: string } {
   const params = new URLSearchParams(window.location.search);
   const requested = params.get("view");
   if (params.has("ticker")) return { view: "market", replace: "/" };
   if (requested === "puts") return { view: "options", replace: viewUrl("options") };
   if (requested === "crypto" || (!requested && window.location.hash === "#crypto")) {
-    return { view: "market", cryptoOpen: true, replace: bitcoinUrl };
+    return { view: "market", indicator: "btc", replace: bitcoinUrl };
   }
   if (requested === "earnings" || (!requested && window.location.hash === "#earnings")) {
     return { view: "calendar", replace: viewUrl("calendar") };
@@ -87,7 +87,7 @@ function readLocation(): { view: AppView; side?: OptionSide; symbol?: string; cr
   if (!view && (hash === "calendar" || (backtestEnabled && hash === "backtest"))) {
     return { view: hash, replace: viewUrl(hash) };
   }
-  return { view: view ?? "market", cryptoOpen: (!view || view === "market") && params.get("asset") === "btc" };
+  return { view: view ?? "market", indicator: (!view || view === "market") && params.get("asset") === "btc" ? "btc" : undefined };
 }
 
 function handleClientNavigation(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -108,11 +108,12 @@ export default function App() {
 
 function Dashboard() {
   const [page, setPage] = useState(readLocation);
-  const { view, side = "put", symbol, cryptoOpen = false } = page;
+  const { view, side = "put", symbol, indicator = "spy" } = page;
   const [compact, setCompact] = useState(() => readLocal(storageKeys.compactNav) === "true");
+  const [light, setLight] = useState(() => readLocal(storageKeys.theme) === "light");
   const [mobile, setMobile] = useState(() => window.matchMedia?.(mobileQuery).matches ?? false);
   const drawer = useRef<HTMLDialogElement>(null);
-  const market = useMarket((view === "market" && !cryptoOpen) || view === "cycles" || view === "signals" || view === "options");
+  const market = useMarket(view === "market" || view === "cycles" || view === "signals" || view === "options");
   function volatility(id: "vix" | "vxn") {
     // A failed summary keeps its old expected_session, even after the next close.
     if (market.saved || market.loading || market.error || !market.data) return null;
@@ -120,6 +121,13 @@ function Dashboard() {
     if (!reading?.as_of || (market.data.expected_session && reading.as_of < market.data.expected_session)) return null;
     return reading.value;
   }
+
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.theme = light ? "light" : "dark";
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    if (meta) meta.content = getComputedStyle(root).getPropertyValue("--canvas").trim();
+  }, [light]);
 
   useEffect(() => {
     const media = window.matchMedia?.(mobileQuery);
@@ -145,10 +153,18 @@ function Dashboard() {
 
   function openView(nextView: AppView, nextSide?: OptionSide, symbol?: string) {
     drawer.current?.close();
-    if (view === nextView && !cryptoOpen && (!nextSide || side === nextSide)) return;
+    if (view === nextView && indicator === "spy" && (!nextSide || side === nextSide)) return;
     window.history.pushState({}, "", viewUrl(nextView, nextSide, symbol));
     setPage({ view: nextView, side: nextSide, symbol });
     document.documentElement.scrollTop = 0;
+  }
+
+  function selectIndicator(id: string) {
+    const bitcoin = id === "btc" || id === "btc_drawdown";
+    if (bitcoin !== (new URLSearchParams(window.location.search).get("asset") === "btc")) {
+      window.history.replaceState(window.history.state, "", bitcoin ? bitcoinUrl : "/");
+    }
+    setPage({ view: "market", indicator: id });
   }
 
   function selectTicker(ticker: string) {
@@ -171,6 +187,15 @@ function Dashboard() {
       </a>
     ))}
   </nav>;
+  const themeSwitch = <button type="button" className="theme-switch" role="switch"
+    aria-checked={light} aria-label="Light mode" title={light ? "Switch to dark mode" : "Switch to light mode"}
+    onClick={() => {
+      setLight(!light);
+      saveLocal(storageKeys.theme, light ? "dark" : "light");
+    }}>
+    <Sun aria-hidden="true"/><span>Light mode</span>
+    <span className="theme-track" aria-hidden="true"/>
+  </button>;
 
   return (
     <div className={"app-shell" + (compact ? " compact-nav" : "")}>
@@ -191,29 +216,29 @@ function Dashboard() {
                 </button>
               </div>
               {navigation}
+              <div className="nav-footer">{themeSwitch}</div>
             </div>
           </dialog>
         </> : <div className="site-bar">
           {home}
           {navigation}
-          <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
-            title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
-              setCompact(!compact);
-              saveLocal(storageKeys.compactNav, String(!compact));
-            }}>
-            {compact ? <PanelLeftOpen aria-hidden="true"/> : <PanelLeftClose aria-hidden="true"/>}
-            <span>{compact ? "Expand" : "Collapse"}</span>
-          </button>
+          <div className="nav-footer">
+            <button className="nav-collapse" type="button" aria-label={compact ? "Expand navigation" : "Collapse navigation"}
+              title={compact ? "Expand navigation" : "Collapse navigation"} onClick={() => {
+                setCompact(!compact);
+                saveLocal(storageKeys.compactNav, String(!compact));
+              }}>
+              {compact ? <PanelLeftOpen aria-hidden="true"/> : <PanelLeftClose aria-hidden="true"/>}
+              <span aria-hidden="true">Collapse</span>
+            </button>
+            {themeSwitch}
+          </div>
         </div>}
       </header>
 
       <ViewBoundary key={view} label={views.find(item => item.id === view)!.label}>
         {view === "market" && <MarketOverview {...market} onSignals={() => openView("signals")}
-          cryptoOpen={cryptoOpen} onCryptoChange={open => {
-            if (open === cryptoOpen) return;
-            window.history.replaceState(window.history.state, "", open ? bitcoinUrl : "/");
-            setPage({ view: "market", cryptoOpen: open });
-          }}/>}
+          focus={indicator} onFocusChange={selectIndicator}/>}
         {view === "cycles" && <MarketCycles {...market}/>}
         {view === "signals" && <MarketSignals {...market}/>}
         {view === "screener" && <Screener/>}

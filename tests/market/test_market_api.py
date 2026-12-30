@@ -228,18 +228,32 @@ def test_crypto_is_independent_of_weekday_snapshots_and_charts_are_lazy(dashboar
     dashboard.app.dependency_overrides[market_api.market_snapshot] = lambda: pytest.fail("equity snapshot read")
 
     preview = dashboard.get("/api/crypto/btc").json()
-    assert preview.keys() == {"series", "high_all"}
+    assert preview.keys() == {"series", "high_all", "high_date", "drawdowns"}
     assert preview["high_all"] == 120
+    assert preview["high_date"] == first.isoformat()
+    assert preview["drawdowns"] == [-25.0] * 91
     assert len(preview["series"]["history"]) == 28
     assert dashboard.get("/api/crypto/btc/history").json() == btc.model_dump(mode="json")
     score = dashboard.get("/api/crypto/crypto_fear_greed").json()
     assert score["series"]["rating"] == "fear"
-    assert score["high_all"] is None
+    assert score["high_all"] is score["high_date"] is score["drawdowns"] is None
     assert dashboard.get("/api/crypto/crypto_fear_greed/history").json() == sentiment.model_dump(mode="json")
     assert dashboard.get("/api/crypto/unknown").status_code == 404
 
+    btc.history[20].high = 120
+    tied = dashboard.get("/api/crypto/btc").json()
+    assert tied["high_all"] == 120
+    assert tied["high_date"] == btc.history[20].date.isoformat()
+
+    btc.history[-3].high = 150
+    record = dashboard.get("/api/crypto/btc").json()
+    assert record["drawdowns"] == [-25.0] * 88 + [-40.0] * 3
+    assert record["high_date"] == btc.history[-3].date.isoformat()
+
     first_candle = btc.history.pop(0)
-    assert dashboard.get("/api/crypto/btc").json()["high_all"] is None
+    incomplete = dashboard.get("/api/crypto/btc").json()
+    assert incomplete["high_all"] is incomplete["high_date"] is incomplete["drawdowns"] is None
     btc.history.insert(0, first_candle)
     btc.history[-2].high = None
-    assert dashboard.get("/api/crypto/btc").json()["high_all"] is None
+    missing_high = dashboard.get("/api/crypto/btc").json()
+    assert missing_high["high_all"] is missing_high["high_date"] is missing_high["drawdowns"] is None

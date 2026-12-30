@@ -49,7 +49,7 @@ While Stocks is visible during trading, a single local server shares two ETF cha
 
 Every visitor with access to the Vercel deployment automatically gets the five-minute feed. Protect the entire deployment, including API routes and alternate domains, before publishing. Vane itself has no login. [Yahoo Finance restricts redistribution](https://help.yahoo.com/kb/account/SLN2310.html).
 
-While **Market → Stocks** is visible, the browser checks the server's `refresh_at` deadlines every five minutes and on return to the tab. Quotes stream during trading and through the delayed volatility close. Once complete, they wait until the next open, including holidays and early closes. Late quotes retry, then back off to hourly checks. The summary has separate deadlines for late closes, overnight publications and monthly updates. **Refresh** still requests both immediately.
+While **Market overview** is visible, the browser checks the server's `refresh_at` deadlines every five minutes and on return to the tab. Quotes stream during trading and through the delayed volatility close. Once complete, they wait until the next open, including holidays and early closes. Late quotes retry, then back off to hourly checks. The summary has separate deadlines for late closes, overnight publications and monthly updates.
 
 Each Vercel worker checks memory first. Workers in the same region can reuse a validated batch through [Runtime Cache](https://vercel.com/docs/runtime-cache) for the current five-minute interval. A completed session can be reused until the next open. A missing, slow or invalid cache entry falls back to Yahoo. The cache never receives Tiingo data. Intraday responses bypass the browser and CDN caches.
 

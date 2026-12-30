@@ -66,10 +66,11 @@ function currentRates() {
   ]});
 }
 
-it("reuses current Fed funds on quick visits and refreshes after an explicit revision", async () => {
+it("reuses current Fed funds on quick visits and refreshes after a market retry", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
   const user = userEvent.setup();
   const rates = vi.fn(currentRates);
-  openCycles(async () => Response.json({...spx, history: bars}), undefined, rates);
+  const requests = openCycles(async () => Response.json({...spx, history: bars}), undefined, rates);
   expect(await screen.findByRole("button", {name: "Price + rates", pressed: true})).toBeEnabled();
   expect(screen.getByText("Rates rising")).toBeVisible();
   await user.click(screen.getByRole("link", {name: "Market"}));
@@ -77,7 +78,12 @@ it("reuses current Fed funds on quick visits and refreshes after an explicit rev
   expect(await screen.findByRole("button", {name: "Price + rates", pressed: true})).toBeEnabled();
   expect(rates).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole("link", {name: "Market"}));
-  await user.click(screen.getByRole("button", {name: "Refresh market data"}));
+  vi.stubGlobal("fetch", async (path: string) => path === "/api/market/summary" ? Response.json({}, {status: 404}) : requests(path));
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  const retry = await screen.findByRole("button", {name: "Retry"});
+  vi.stubGlobal("fetch", requests);
+  await user.click(retry);
   await user.click(screen.getByRole("link", {name: "Cycles"}));
   await waitFor(() => expect(rates).toHaveBeenCalledTimes(2));
 });

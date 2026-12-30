@@ -1,6 +1,17 @@
 .pj {
   container: projection/inline-size; font-size: 13.5px; font-variant-numeric: tabular-nums;
   --edge: 18px;
+  --holding-1: light-dark(var(--accent), #53ce9e);
+  --holding-2: light-dark(#af6e3d, #ddc49b);
+  --holding-3: light-dark(var(--comparison), #91bdda);
+  --holding-4: light-dark(#aa4942, #d49180);
+  --holding-5: light-dark(#795e94, #b4a0de);
+  --holding-6: light-dark(#628049, #9ac980);
+  --holding-7: light-dark(#a8557d, #e4afc8);
+  --holding-8: light-dark(#2b7974, #6ab4b3);
+  --holding-9: light-dark(#8b7b39, #c9c892);
+  --holding-10: light-dark(#6b6875, #b0afb8);
+  --custom-rate: light-dark(var(--accent), #998565);
 }
 .app-shell > .pj { padding-bottom: 28px; }
 .pj > header,
@@ -107,7 +118,7 @@
   grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-width: 0; position: relative;
   container: portfolio-plot / inline-size; padding: 21px 24px;
   --plot: clamp(235px, calc(100vh - 622px), 405px);
-  --principal: #498982;
+  --principal: light-dark(#8a7988, #498982);
 }
 .pj .headline, .pj .headline time, .pj .hold-history, .pj .hold-footer,
 .pj .position-ticker, .pj .threshold span {
@@ -146,7 +157,7 @@
 .pj .runway:focus-visible { outline: 1px solid var(--accent); outline-offset: 6px; }
 .pj .guide {
   position: absolute; width: 100%; height: 1px;
-  background: repeating-linear-gradient(90deg, #b6d6c52b 0 2px, transparent 2px 6px);
+  background: repeating-linear-gradient(90deg, light-dark(var(--line-strong), #b6d6c52b) 0 2px, transparent 2px 6px);
   pointer-events: none;
 }
 .pj .guide:first-child { background: var(--line-strong); }
@@ -166,10 +177,10 @@
 .pj .stem .appreciation { background: var(--purchase); }
 .pj .stem .decline { background: repeating-linear-gradient(135deg, #bc6562 0 2px, #7b4240 2px 5px); }
 .pj .stem > div + div { box-shadow: inset 0 -1px var(--surface); }
-.pj .column[data-current=true] { background: #c8f4e507; }
+.pj .column[data-current=true] { background: light-dark(var(--accent-soft), #c8f4e507); }
 .pj .column[data-current=true] .stem { filter: brightness(1.12); }
 .pj .bed[data-active=true] .column[data-current=false] { opacity: .58; }
-.pj .threshold { position: absolute; z-index: 2; border-top: 1px dashed #dac389bd; pointer-events: none; }
+.pj .threshold { position: absolute; z-index: 2; border-top: 1px dashed light-dark(var(--accent), #dac389bd); pointer-events: none; }
 .pj .threshold.above { border-color: transparent; }
 .pj .threshold span {
   position: absolute; bottom: 7px; left: 0; gap: 6px; font-size: 12px; color: var(--accent-ink);
@@ -181,8 +192,9 @@
   border-left: 1px solid var(--line-strong); line-height: 13px;
 }
 .pj .threshold i {
-  position: absolute; right: 0; top: -.5px; background: #f2d8a3; width: 9px; height: 9px;
-  border: 1.8px solid #132522; box-shadow: 0 0 0 3px #e8d1a537; transform: translate(50%, -50%);
+  position: absolute; right: 0; top: -.5px; background: light-dark(var(--accent), #f2d8a3); width: 9px; height: 9px;
+  border: 1.8px solid light-dark(var(--surface), #132522);
+  box-shadow: 0 0 0 3px light-dark(#70406024, #e8d1a537); transform: translate(50%, -50%);
   border-radius: 50%;
 }
 .pj .threshold.tight span { left: calc(100% + 7px); bottom: 0; transform: translateY(50%); padding-left: 6px; }
@@ -253,7 +265,7 @@
 .pj .position-grid .weight input, .pj .position-grid .rate-input input { text-align: right; }
 .pj .position-grid .applied-rate { grid-template-columns: minmax(0, 1fr) 84px; align-items: center; gap: 14px; }
 .pj .position-grid .applied-rate input[type=range] { min-width: 0; }
-.pj .position-row[data-linked=false] .rate-input:not(.invalid) { border-color: #998565; }
+.pj .position-row[data-linked=false] .rate-input:not(.invalid) { border-color: var(--custom-rate); }
 .pj .position-row[data-linked=false] .rate-input input { color: var(--accent-ink); }
 .pj .historic {
   background: none; border: none; padding: 0; font: 490 13px var(--sans);
@@ -261,7 +273,7 @@
   white-space: nowrap; gap: 7px; min-height: 32px; font-variant-numeric: tabular-nums;
 }
 .pj .historic:disabled { opacity: 1; color: var(--muted); }
-.pj .historic:not(:disabled) { text-decoration: underline dotted #998565; text-underline-offset: 4px; }
+.pj .historic:not(:disabled) { text-decoration: underline dotted var(--custom-rate); text-underline-offset: 4px; }
 .pj .historic:hover:not(:disabled) { text-decoration-style: solid; }
 .pj .position-row .issue { margin-top: 4px; }
 .pj .new-holding .newweight { text-align: center; }

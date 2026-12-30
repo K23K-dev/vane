@@ -69,7 +69,7 @@ export default function MarketCycles({data, revision, ...status}: MarketPageProp
   }, [series, partial]);
   const waiting = !data ? !status.error : partial && !series && !failed;
   const error = status.error || (!waiting && !history ? "SPX history is unavailable." : "");
-  return <MarketPage title="Market cycles" {...status} retryOnly error={error}>
+  return <MarketPage title="Market cycles" {...status} error={error}>
     {history && series?.as_of && data?.expected_session && series.as_of < data.expected_session &&
       <p className="chart-notice" role="status">SPX through {formatDate(series.as_of)}. Waiting for the latest close.</p>}
     {history && <FractalStudy history={history} {...rates}/>}

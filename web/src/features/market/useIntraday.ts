@@ -18,6 +18,7 @@ type Feed = {
   source?: "Yahoo Finance" | "Tiingo";
   session: string;
   previous_session?: string | null;
+  equity_close?: string | null;
   bars: Partial<Record<IntradayId, Bar[]>>;
   // Remember an official print after merging it into a completed candle.
   auctions?: Partial<Record<IntradayId, Bar>>;
@@ -40,6 +41,12 @@ export function isVolatility(id: string): id is "vix" | "vxn" {
   return id === "vix" || id === "vxn";
 }
 
+// VXN can have a published quote after the last complete five-minute candle.
+export function vxnClosingPrint(id: string, session?: Intraday) {
+  const last = session?.bars.at(-1);
+  return id === "vxn" && last?.closing_print ? last : undefined;
+}
+
 function validBars(bars: Bar[], day: string) {
   return Array.isArray(bars) && bars.every((bar, i) => bar && hasPrices(bar) &&
     typeof bar.date === "string" && bar.date.startsWith(day + "T") && Number.isFinite(Date.parse(bar.date)) &&
@@ -49,6 +56,29 @@ function validBars(bars: Bar[], day: string) {
 // A candle is stamped at its start, but an auction print is stamped at the bell.
 function barEnd(bar: Bar) {
   return Date.parse(bar.date) + (bar.closing_print === true ? 0 : intradayIntervalMs);
+}
+
+function withClosingPrice(bar: Bar, value: number): Bar {
+  return {...bar, value, high: Math.max(bar.high, value), low: Math.min(bar.low, value)};
+}
+
+// A fund's last five-minute trade can differ from its published daily close.
+// Bar timestamps here already mark interval ends. Never put a close on an earlier bar.
+function settleFund(bars: Bar[], value: number, close: Feed["equity_close"]) {
+  const last = bars.at(-1)!;
+  const end = Date.parse(last.date);
+  // Older feeds do not identify short sessions. Only trust an explicit print or 16:00 ET.
+  const bell = close ? Date.parse(close)
+    : last.closing_print || timeEastern(new Date(end)) === "16:00" ? end : null;
+  if (bell == null || end > bell) return;
+  if (end === bell && !last.closing_print) {
+    bars[bars.length - 1] = withClosingPrice(last, value);
+    return;
+  }
+  // Missing final intervals stay empty. A closing print is a point, not a candle.
+  const print = {date: new Date(bell).toISOString(), open: value, high: value, low: value, value, closing_print: true};
+  if (last.closing_print) bars[bars.length - 1] = print;
+  else bars.push(print);
 }
 
 function previousClose(feed: Feed, id: IntradayId, daily: Indicator) {
@@ -77,6 +107,9 @@ export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intrad
   const rows = feed.bars[id];
   if (!rows?.length) return;
   const bars = rows.map(bar => ({...bar, date: new Date(barEnd(bar)).toISOString()}));
+  if (!volatility && daily.as_of === day && daily.value != null && Number.isFinite(daily.value) && daily.value > 0) {
+    settleFund(bars, daily.value, feed.equity_close);
+  }
   const candle = daily.as_of === day ? undefined : {
     date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
     low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
@@ -173,7 +206,10 @@ function validatedPrices(frame: Frame): Feed {
   const sector_at_close = !!sector_as_of && (frame.sector_at_close === true ||
     (frame.sector_at_close === undefined && timeEastern(new Date(sector_as_of)) === "16:00"
       && Date.parse(sector_as_of) % 60000 === 0));
-  return {configured: true, source: frame.source, session: day, previous_session: frame.previous_session, sector_at_close,
+  const close = frame.equity_close;
+  const equity_close = typeof close === "string" && close.startsWith(day + "T") && Number.isFinite(Date.parse(close))
+    ? close : undefined;
+  return {configured: true, source: frame.source, session: day, previous_session: frame.previous_session, equity_close, sector_at_close,
     bars, previous_closes, sectors: sector_as_of ? frame.sectors! : {}, sector_as_of, warning};
 }
 
@@ -203,9 +239,7 @@ function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
     const bar = rows.at(-1)!;
     if (bar.closing_print || barEnd(bar) !== barEnd(print)) continue;
     auctions[id] = print;
-    const {value} = print;
-    bars[id] = [...rows.slice(0, -1), {...bar, value,
-      high: Math.max(bar.high, value), low: Math.min(bar.low, value)}];
+    bars[id] = [...rows.slice(0, -1), withClosingPrice(bar, print.value)];
   }
   const keepSectors = prior.sector_as_of && (!next.sector_as_of ||
     Date.parse(prior.sector_as_of) > Date.parse(next.sector_as_of));

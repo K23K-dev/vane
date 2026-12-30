@@ -34,7 +34,7 @@
 .bt-schedule strong { color: var(--ink); font: 550 14px/38px var(--sans); }
 .bt-breakdown { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; color: var(--subtle); }
 .bt-breakdown b { color: var(--ink); font-weight: 510; margin-left: 3px; }
-.bt-order-gap { color: #f4c485; }
+.bt-order-gap { color: var(--warning); }
 @container bt-editor (max-width: 309px) {
   .bt-entry-grid { gap: 7px; grid-template-columns: minmax(0,1fr) 86px; }
   .bt-entry .dropdown-trigger { padding-inline: 6px; gap: 3px; font-size: 12px; }

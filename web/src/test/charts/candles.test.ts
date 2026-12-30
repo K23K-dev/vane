@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { groupCandles } from "../../charts/candles";
+import { groupCandles, marketCandleLimit } from "../../charts/candles";
 
 const session = (date: string, open = 100, high = 102, low = 99, value = 101) =>
   ({ date, open, high, low, value });
@@ -66,6 +66,53 @@ it("uses fixed pairs of Monday weeks when single weeks would overfill the chart"
   expect(bars.map(bar => [bar.startDate, bar.date])).toEqual([
     ["2024-01-08", "2024-01-16"], ["2024-01-22", "2024-01-29"],
   ]);
+});
+
+it("pairs calendar months from January only when requested, including partial months at either end", () => {
+  const history = [
+    session("2023-12-29"), session("2024-01-02", 105, 120, 103, 110),
+    session("2024-02-29", 110, 112, 91, 95), session("2024-03-01"),
+  ];
+  expect(groupCandles(history, 3).interval).toBe("Quarterly");
+  const result = groupCandles(history, 3, "stocks");
+  expect(result.interval).toBe("2 months");
+  expect(result.slotDates).toEqual(["2023-12-29", "2024-02-29", "2024-03-01"]);
+  expect(result.bars[1]).toEqual({
+    slot: 1, startDate: "2024-01-02", date: "2024-02-29", open: 105, high: 120, low: 91, value: 95,
+  });
+});
+
+it("bounds the market candle count on very narrow or wide plots", () => {
+  expect(marketCandleLimit(180)).toBe(64);
+  expect(marketCandleLimit(803)).toBe(267);
+  expect(marketCandleLimit(1600)).toBe(360);
+});
+
+it.each([
+  ["BTC", "2014-09-17", 803, "Monthly", 148],
+  ["BTC", "2014-09-17", 510, "Monthly", 148],
+  ["BTC", "2014-09-17", 420, "2 months", 74],
+  ["BTC", "2025-12-29", 803, "2 days", 184],
+  ["BTC", "2025-12-29", 510, "3 days", 122],
+  ["BTC", "2026-09-29", 249, "2 days", 47],
+  ["SPY", "1993-01-29", 803, "2 months", 204],
+  ["QQQ", "1999-03-10", 510, "2 months", 167],
+  ["SPY", "2021-12-29", 803, "Weekly", 262],
+  ["SPY", "2021-12-29", 510, "2 weeks", 131],
+  ["QQQ", "2025-12-29", 803, "Daily", 262],
+] as const)("groups %s from %s at %i pixels into %s candles", (symbol, start, width, interval, count) => {
+  const history = [];
+  const end = "2026-12-29";
+  for (let day = Date.parse(start); day <= Date.parse(end); day += 86_400_000) {
+    const date = new Date(day);
+    if (symbol !== "BTC" && [0, 6].includes(date.getUTCDay())) continue;
+    history.push(session(date.toISOString().slice(0, 10)));
+  }
+  const result = groupCandles(history, marketCandleLimit(width), symbol === "BTC" ? "bitcoin" : "stocks");
+  expect(result.interval).toBe(interval);
+  expect(result.bars).toHaveLength(count);
+  expect(result.bars[0].startDate).toBe(start);
+  expect(result.bars.at(-1)?.date).toBe(end);
 });
 
 it.each([

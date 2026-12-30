@@ -71,9 +71,12 @@ export default function FullHistory({ id, snapshot, focus, revision, crypto, pre
   }
   const missing = !indicator && entry?.snapshot === snapshot;
   if (!indicator && !failed && !missing) return <LoadingHistory focus={focus}/>;
-  if (!indicator) return <section className="market-panel market-history market-wait" role="status">
-    <h2>Indicator history</h2>
-    <p>History unavailable. Refresh to retry.</p>
+  if (!indicator) return <section className="market-panel market-history" role="status">
+    <div className="market-wait">
+      <h2>Indicator history</h2>
+      <p>History unavailable.</p>
+      {failed && <button type="button" className="market-retry" onClick={() => setRequests(n => n + 1)}>Retry</button>}
+    </div>
   </section>;
   const notice = failed ? "Refresh failed. Showing the previous chart."
     : entry?.snapshot !== snapshot ? "Updating chart…" : undefined;

@@ -15,7 +15,7 @@
   display: grid; place-items: center; width: 30px; height: 30px;
   border: none; border-radius: var(--radius-small); color: var(--canvas); background: var(--accent);
 }
-.ticker-search button:hover { background: color-mix(in srgb, var(--accent), white 16%); }
+.ticker-search button:hover { background: color-mix(in srgb, var(--accent), light-dark(black, white) 16%); }
 .ticker-error { color: var(--sale); font-size: 12px; }
 @container (max-width: 685px) {
   .ticker-search input { font-size: 16px; }

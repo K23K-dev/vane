@@ -12,7 +12,12 @@ import type { StudySetup } from "../features/signals/signalPresets";
 import type { Asset, ScreenState, Snapshot } from "../features/screener/screen";
 
 type SavedChain = { data: OptionChain & { expiry: string }; received: number; isDefault: boolean };
-export type CryptoPreview = { series: Indicator; high_all: number | null };
+export type CryptoPreview = {
+  series: Indicator;
+  high_all: number | null;
+  high_date?: string | null;
+  drawdowns?: number[] | null;
+};
 
 class TabCache {
   study?: StudySetup;

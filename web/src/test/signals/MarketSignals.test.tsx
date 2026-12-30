@@ -203,6 +203,7 @@ it("expresses drawdowns as positive drops and shows volatility in context", asyn
 });
 
 it("retains the entire previous study when one history fails without mixing snapshots or filters", async () => {
+  vi.useFakeTimers({toFake: ["Date"]});
   const request = install();
   let updated = false;
   vi.stubGlobal("fetch", async (url: string) => {
@@ -217,8 +218,11 @@ it("retains the entire previous study when one history fails without mixing snap
   const chart = await screen.findByRole("region", {name:"SPX historical matches"});
   fireEvent.click(within(chart).getByRole("button", {name:"Show all"}));
   updated = true;
-  fireEvent.click(screen.getByRole("button", {name:"Refresh market data"}));
+  expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
+  vi.setSystemTime(Date.now() + 5 * 60_000);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
   expect(await screen.findByText("Refresh failed. Showing previous results.")).toBeVisible();
+  expect(screen.getByRole("button", {name:"Retry"})).toBeEnabled();
   expect(within(chart).getByRole("button", {name:"Included only", pressed:true})).toBeVisible();
   expect(within(chart).getByRole("button", {name:/Apr 7, 2021.*overlapping/})).toBeVisible();
   fireEvent.change(screen.getByLabelText("VIX threshold"), {target:{value:"40"}});

@@ -32,9 +32,11 @@ export function moveCursor(event: KeyboardEvent, value: number, { min = 0, max, 
   return Math.max(min, Math.min(max, next));
 }
 
-// On phones the indicator list sits below the chart and the header stays pinned.
+// Highlights precede the chart, while the indicator list can sit below it.
+// Keep the current position when the selected chart is already easy to see.
 export function revealChart(chart: Element | null | undefined) {
   if (!chart) return;
-  const top = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
-  if (chart.getBoundingClientRect().top < top) chart.scrollIntoView({ block: "start" });
+  const header = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  const top = chart.getBoundingClientRect().top;
+  if (top < header || top > window.innerHeight / 2) chart.scrollIntoView({ block: "start" });
 }

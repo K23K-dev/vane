@@ -2,6 +2,7 @@ import type { OptionSide } from "../features/options/options";
 
 // Older preferences still use "disclosed". Keep these names stable across releases.
 export const storageKeys = {
+  theme: "vane.theme",
   compactNav: "disclosed.compact-nav",
   chartType: "disclosed.market-chart.v1",
   marketSummary: "disclosed.market-summary.v1",

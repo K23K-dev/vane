@@ -1,72 +1,108 @@
 import { drawdownLabel, type Drawdown } from "../../charts/drawdown";
+import { Sparkline } from "../../charts/MarketHistory";
 import { formatDate, money } from "../../lib/format";
 import { changeLabel, sentimentLabel, type Indicator } from "../../lib/market";
-import { Sparkline } from "../../charts/MarketHistory";
+import "./MarketHighlights.css";
 
-type Props = {
-  loading: boolean;
-  sentiment?: Indicator;
-  spy?: Drawdown;
-  qqq?: Drawdown;
-  marketDate: string;
-  today: string;
+type Reading = {
+  value: number;
+  peak: number;
+  peakDate?: string | null;
+  values?: number[] | null;
+};
+
+type Selection = {
   focus: string;
   onFocusChange: (id: string) => void;
 };
 
-function SentimentGauge({ score }: { score: number }) {
-  const angle = Math.max(0, Math.min(100, score)) * 1.8;
-  return <svg className="sentiment-gauge" viewBox="0 0 108 62" aria-hidden="true">
-    {([["#ff778e", 0, 25], ["#ffa371", 25, 20], ["#edcb7c", 45, 10], ["#94d5ab", 55, 20], ["#51dbae", 75, 25]] as const).map(([color, start, width]) =>
-      <path key={color} d="M 8 54 A 46 46 0 0 1 100 54" pathLength="100" stroke={color} strokeWidth="8"
-        fill="none" strokeDasharray={(width - 1.6) + " 100"} strokeDashoffset={-start - .8}/>)}
-    <g transform={"rotate(" + angle + " 54 54)"}>
-      <path d="M14 54 54 50 54 58Z" fill="currentColor"/>
-      <circle cx="54" cy="54" r="6" fill="currentColor"/>
-      <circle cx="54" cy="54" r="2.5" fill="var(--surface)"/>
-    </g>
-  </svg>;
+type Props = Selection & {
+  spy?: Drawdown;
+  qqq?: Drawdown;
+  btc?: Reading;
+  cnn?: Indicator;
+  crypto?: Indicator;
+  today: string;
+  marketDate: string;
+  cryptoDay: string;
+  loading: boolean;
+  loadingBtc: boolean;
+  loadingCrypto: boolean;
+};
+
+function equityReading(series?: Drawdown): Reading | undefined {
+  const current = series?.history.at(-1);
+  if (!series || !current) return;
+  // Match the summary's three months of trading sessions on full-history snapshots too.
+  return {...current, values: series.history.slice(-63).map(point => point.value)};
 }
 
-export function SentimentCard({ source, series, loading, active, onSelect, today, marketDate = today }: {
-  series?: Indicator; loading: boolean; active: boolean; onSelect: () => void;
-  source: "CNN" | "Crypto"; today: string; marketDate?: string;
+function DrawdownReading({ ticker, reading, today, loading, focus, onFocusChange }: Selection & {
+  ticker: "SPY" | "QQQ" | "BTC"; reading?: Reading; today: string; loading: boolean;
 }) {
-  const crypto = source === "Crypto";
-  const score = series?.value;
-  const display = crypto ? score : score?.toFixed(1);
-  const day = series?.as_of;
-  const lagging = day && (day < marketDate || Date.parse(today) - Date.parse(day) > 4 * 86_400_000);
-  return <button type="button" className="market-highlight market-sentiment" title={crypto ? series?.source : undefined}
-    aria-pressed={active} aria-busy={loading} disabled={score == null} onClick={onSelect}>
-    <span className="highlight-label">{source} Fear &amp; Greed</span>
+  const id = ticker.toLowerCase() + "_drawdown";
+  return <button type="button" className="market-highlight drawdown-reading" disabled={!reading}
+    aria-pressed={focus === id} aria-busy={loading} onClick={() => onFocusChange(id)}>
+    <span className="highlight-label">{ticker} drawdown</span>
     <span className="highlight-value">
-      <strong>{loading ? <span className="skeleton"/> : display ?? "—"}</strong>
-      {score != null && <span className="sentiment-rating" data-rating={series?.rating}>{sentimentLabel(series?.rating)}</span>}
+      <strong className={reading && reading.value < 0 ? "market-down" : undefined}>
+        {loading ? <span className="skeleton"/> : reading ? drawdownLabel(reading.value) : "—"}
+      </strong>
+      {reading?.values && <Sparkline values={reading.values} markLatest/>}
     </span>
-    {score != null && series && <>
-      <span className="highlight-meta">{lagging ? "As of " + formatDate(day, today) : changeLabel(series)}</span>
-      <SentimentGauge score={score}/>
-    </>}
+    <span className="highlight-peak">
+      {reading && <>High {money(reading.peak)}{reading.peakDate &&
+        <> · <time dateTime={reading.peakDate}>{formatDate(reading.peakDate, today)}</time></>}</>}
+    </span>
   </button>;
 }
 
-export default function MarketHighlights({ loading, sentiment, spy, qqq, marketDate, today, focus, onFocusChange }: Props) {
-  return <section className="market-highlights" aria-label="Sentiment and drawdowns" aria-busy={loading}>
-    <SentimentCard source="CNN" series={sentiment} loading={loading} active={focus === "fear_greed"}
-      marketDate={marketDate} today={today} onSelect={() => onFocusChange("fear_greed")}/>
-    {([["SPY", spy], ["QQQ", qqq]] as const).map(([ticker, series]) => {
-      const current = series?.history.at(-1);
-      return <button key={ticker} type="button" className="market-highlight market-drawdown"
-        aria-pressed={focus === series?.id} disabled={!current}
-        onClick={() => series && onFocusChange(series.id)}>
-        <span className="highlight-label">{ticker} drawdown</span>
-        <strong className="highlight-value">{loading ? <span className="skeleton"/> : current ? drawdownLabel(current.value) : "—"}</strong>
-        {current && series && <>
-          <span className="highlight-meta">ATH <b>{money(current.peak)}</b></span>
-          <Sparkline points={series.history} drawdown/>
-        </>}
-      </button>;
-    })}
-  </section>;
+function SentimentReading({ source, series, today, marketDate = today, loading, focus, onFocusChange }: Selection & {
+  source: "CNN" | "Crypto"; series?: Indicator; today: string; marketDate?: string; loading: boolean;
+}) {
+  const crypto = source === "Crypto";
+  const id = crypto ? "crypto_fear_greed" : "fear_greed";
+  const score = series?.value;
+  const day = series?.as_of;
+  const lagging = day && (day < marketDate || Date.parse(today) - Date.parse(day) > 4 * 86_400_000);
+  const detail = lagging
+    ? <><span className="sr-only">As of </span><time dateTime={day}>{formatDate(day, today)}</time></>
+    : series?.change != null && <>{changeLabel(series)}{crypto && <span className="sentiment-window"> in 24h</span>}</>;
+  return <button type="button" className="market-highlight sentiment-reading" title={series?.source}
+    disabled={score == null} aria-pressed={focus === id} aria-busy={loading} onClick={() => onFocusChange(id)}>
+    <span className="highlight-label">
+      <span className="sr-only">{source} </span>Fear &amp; Greed
+      {score != null && (!crypto || detail) && <small>
+        <span aria-hidden="true"> · {!crypto && "CNN"}{!crypto && detail && ", "}</span>{detail}
+      </small>}
+    </span>
+    <span className="highlight-value">
+      <strong>{loading ? <span className="skeleton"/> : (crypto ? score : score?.toFixed(1)) ?? "—"}</strong>
+      {score != null && <span data-rating={series?.rating}>{sentimentLabel(series?.rating)}</span>}
+    </span>
+    {score != null && <span className="sentiment-scale" aria-hidden="true">
+      <i style={{left: Math.max(0, Math.min(100, score)) + "%"}}/>
+    </span>}
+  </button>;
+}
+
+export default function MarketHighlights({ spy, qqq, btc, cnn, crypto, today, marketDate, cryptoDay,
+  loading, loadingBtc, loadingCrypto, ...selection }: Props) {
+  return <>
+    <section className="market-highlights stock-highlights" aria-labelledby="stocks-heading">
+      <h2 id="stocks-heading">U.S. stocks</h2>
+      <div className="highlight-group">
+        <DrawdownReading ticker="SPY" reading={equityReading(spy)} today={today} loading={loading} {...selection}/>
+        <DrawdownReading ticker="QQQ" reading={equityReading(qqq)} today={today} loading={loading} {...selection}/>
+        <SentimentReading source="CNN" series={cnn} today={today} marketDate={marketDate} loading={loading} {...selection}/>
+      </div>
+    </section>
+    <section className="market-highlights crypto-highlights" aria-labelledby="crypto-heading">
+      <h2 id="crypto-heading">Crypto</h2>
+      <div className="highlight-group">
+        <DrawdownReading ticker="BTC" reading={btc} today={cryptoDay} loading={loadingBtc} {...selection}/>
+        <SentimentReading source="Crypto" series={crypto} today={cryptoDay} loading={loadingCrypto} {...selection}/>
+      </div>
+    </section>
+  </>;
 }

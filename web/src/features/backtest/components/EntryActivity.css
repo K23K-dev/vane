@@ -9,7 +9,7 @@
 .ea-grid > :first-child { text-align: left; }
 summary.ea-grid { list-style: none; }
 .ea-grid::-webkit-details-marker { display: none; }
-summary.ea-grid:hover { background: #ffffff06; }
+summary.ea-grid:hover { background: light-dark(var(--surface-soft), #ffffff06); }
 summary.ea-grid:focus-visible { outline-offset: -2px; }
 .ea-grid svg { color: var(--muted); }
 details[open] > .ea-grid svg { transform: rotate(180deg); color: var(--accent); }
@@ -26,7 +26,7 @@ details[open] > .ea-grid svg { transform: rotate(180deg); color: var(--accent); 
 .ea-log tr > :first-child { padding-left: var(--inset); }
 .ea-log tr > :last-child { text-align: right; padding-right: var(--inset); }
 .ea-waiting { color: var(--muted); }
-.ea-waiting td:first-child { color: #f4c485; }
+.ea-waiting td:first-child { color: var(--warning); }
 
 @container bt-results (max-width: 900px) {
   .bt-activity { --inset: 19px; }

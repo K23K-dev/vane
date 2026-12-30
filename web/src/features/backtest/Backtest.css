@@ -20,7 +20,7 @@
   grid-template-columns: minmax(0,1fr); --loading-plot-height: clamp(330px, 38cqw + 90px, 475px);
 }
 .bt-empty { display: grid; place-items: center; min-height: 390px; color: var(--muted); }
-.bt-alert { background: #30281b; color: #f4c485; border-radius: var(--radius-control); padding: 9px 14px; }
+.bt-alert { background: var(--warning-soft); color: var(--warning); border-radius: var(--radius-control); padding: 9px 14px; }
 
 /* The form and the chart each adapt to the width of their own column. */
 .bt-editor { grid-area: 1 / 2; container: bt-editor / inline-size; }
@@ -128,7 +128,7 @@
   background: var(--accent); color: var(--canvas); border: none; border-radius: var(--radius-control);
   font-size: 14px; font-weight: 620;
 }
-.bt-submit button:hover:enabled { background: color-mix(in srgb, var(--accent) 85%, white); }
+.bt-submit button:hover:enabled { background: light-dark(var(--accent-ink), color-mix(in srgb, var(--accent) 85%, white)); }
 .bt-submit p, .bt-alert { font-size: 12.5px; line-height: 1.45; }
 .bt-submit p { color: var(--sale); display: flex; gap: 6px; margin: 0 0 12px; overflow-wrap: anywhere; }
 .bt-submit p svg { flex: none; margin-top: 2px; }

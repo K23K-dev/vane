@@ -55,9 +55,9 @@ body:has(.tv-screen.tv-wide) { overflow: hidden; }
 .tv-filters i, .tv-display i { height: 25px; width: 1px; background: var(--line); margin-inline: 4px; flex: none; }
 .us-flag {
   width: 18px; height: 18px; display: inline-block; position: relative; overflow: hidden; border-radius: 50%;
-  background: repeating-linear-gradient(#df4350 0 1.4px, var(--ink) 1.4px 2.8px);
+  background: repeating-linear-gradient(#df4350 0 1.4px, #f8f6ee 1.4px 2.8px);
 }
-.us-flag::before { content: ""; position: absolute; inset: 0 42% 46% 0; background: radial-gradient(circle,var(--ink) .5px,transparent 1px) 0 0/3px 3px #2864b5; }
+.us-flag::before { content: ""; position: absolute; inset: 0 42% 46% 0; background: radial-gradient(circle,#f8f6ee .5px,transparent 1px) 0 0/3px 3px #2864b5; }
 .tv-filters button.tv-reset { color: var(--accent); }
 .tv-top .tv-chip {
   background: var(--accent-soft); color: var(--accent-ink); border-radius: var(--radius-control);
@@ -78,7 +78,7 @@ body:has(.tv-screen.tv-wide) { overflow: hidden; }
 
 .tv-top .flyout {
   position: fixed; z-index: 65; width: min(320px, calc(100vw - 24px)); max-width: none;
-  background: var(--surface); color: var(--ink); box-shadow: 0 12px 40px #03080599;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-popover);
   border: 1px solid var(--line-strong); border-radius: var(--radius-panel); margin: 0; padding: 6px; overflow-y: auto;
   scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; overscroll-behavior: contain;
   white-space: normal; text-align: left; font: 470 13px/1.45 var(--sans);
@@ -217,12 +217,13 @@ body:has(.tv-screen.tv-wide) { overflow: hidden; }
   flex: 0 0 28px; width: 28px; height: 28px; position: relative;
   display: grid; place-items: center; border-radius: 50%; overflow: hidden;
   font: 650 10.5px/1 var(--sans); letter-spacing: -.2px;
-  color: #e7d7af; background: #473d2b; box-shadow: 0 0 0 1px #ffffff13;
+  color: light-dark(#735728, #e7d7af); background: light-dark(#efe4cb, #473d2b);
+  box-shadow: 0 0 0 1px light-dark(#29242613, #ffffff13);
 }
-.tv-screen .listing-logo[data-tone="1"] { background: #21463c; color: #a9e4c9; }
-.tv-screen .listing-logo[data-tone="2"] { background: #293e50; color: #b9d4ef; }
-.tv-screen .listing-logo[data-tone="3"] { background: #453343; color: #e2b8d7; }
-.tv-screen .listing-logo[data-tone="4"] { background: #423732; color: #f6c6a8; }
+.tv-screen .listing-logo[data-tone="1"] { background: light-dark(#dfeae4, #21463c); color: light-dark(var(--purchase), #a9e4c9); }
+.tv-screen .listing-logo[data-tone="2"] { background: light-dark(#e1e8ed, #293e50); color: light-dark(#405e71, #b9d4ef); }
+.tv-screen .listing-logo[data-tone="3"] { background: light-dark(var(--accent-soft), #453343); color: light-dark(var(--accent-ink), #e2b8d7); }
+.tv-screen .listing-logo[data-tone="4"] { background: light-dark(var(--warning-soft), #423732); color: light-dark(var(--warning), #f6c6a8); }
 .tv-screen .listing-logo[data-loaded="true"] { background: #fafbf9; }
 .tv-screen .listing-logo img {
   opacity: 0; width: 70%; height: 70%; position: absolute; inset: 15%;

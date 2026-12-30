@@ -47,6 +47,12 @@ class Intraday(BaseModel):
 
     @computed_field
     @property
+    def equity_close(self) -> datetime | None:
+        """End of the ETF session, including early closes, independent of feed delays."""
+        return regular_close(self.session).astimezone(UTC) if self.session else None
+
+    @computed_field
+    @property
     def sector_at_close(self) -> bool:
         # A delayed closing auction can leave a recent intraday batch on screen.
         stamp = self.sector_as_of

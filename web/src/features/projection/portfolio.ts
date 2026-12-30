@@ -30,11 +30,6 @@ export function example(): ProjectionSession {
   };
 }
 
-const colors = [
-  "#53ce9e", "#ddc49b", "#91bdda", "#d49180", "#b4a0de",
-  "#9ac980", "#e4afc8", "#6ab4b3", "#c9c892", "#b0afb8",
-];
-
 export function numberOf(value: string) {
   return value.trim() ? Number(value) : NaN;
 }
@@ -85,7 +80,7 @@ export function resolveRates(rows: Holding[], histories: Record<string, ReturnHi
     const invalid = !Number.isFinite(rate) || Math.abs(rate) > 50;
     const error = invalid && !pending ? tick(row.symbol) + " needs a projected CAGR from −50% to 50%." : "";
     return {
-      symbol: row.symbol, color: colors[i], weight: numberOf(row.weight),
+      symbol: row.symbol, color: `var(--holding-${i + 1})`, weight: numberOf(row.weight),
       history, linked, value, rate, unavailable, pending, error,
     };
   });

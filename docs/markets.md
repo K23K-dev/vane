@@ -4,13 +4,14 @@
 
 ## Market
 
+At the top of Market overview, **U.S. stocks** groups the SPY and QQQ drawdowns with CNN Fear & Greed. **Crypto** pairs Bitcoin’s drawdown with Crypto Fear & Greed. Select any reading to see its history in the main chart. The small trend lines show about three months of drawdown, measured against the high reached by each day.
+
 Each indicator has its own publication schedule. Select a chart to see observation dates. Changing the visible range leaves moving average and percentile windows unchanged.
 
 | Indicator | Calculation and source |
 | --- | --- |
 | SPY and QQQ moving averages | The 50-day and 200-day exponential moving averages (EMAs) start with the mean of the first 50 or 200 trading closes. Each new close gets a weight of 2 ÷ (days + 1). Grouped candles show the daily EMA on the last session in the candle. Select either EMA to hide or show it on both ETF charts. |
 | SPY and QQQ drawdown | Percentage below each ETF’s all-time closing high (ATH) as of the selected day. The peak can predate the visible chart range. |
-| Sector breadth | Number of the 11 sector ETFs above their own 50-session moving average. All 11 need closes for the same 50 consecutive trading sessions. ETF prices come from Yahoo Finance. |
 | VIX and VXN | [Cboe implied volatility](https://www.cboe.com/tradable_products/vix/vix_historical_data). Changes are in index points. Percentiles compare the displayed reading with daily closes strictly before the selected day. |
 | Put/call ratio | [Cboe daily statistics](https://www.cboe.com/markets/us/options/market-statistics/daily) report total put volume divided by total call volume across products on Cboe. A reading of 0.80 means about 80 puts traded per 100 calls. The dashed line at 1.00 marks equal volumes. The change is the difference from the previous trading session, shown only when both reports are available. |
 | Shiller P/E | Monthly readings from Robert Shiller via DataHub. Percentiles use the preceding 10 years, 30 years and all available history. |
@@ -28,11 +29,19 @@ The daily archive starts on September 27, 1995. Vane bundles the [Cboe historica
 
 The archive uses the total volume ratio from `pcratioarchive.csv`, then `totalpcarchive.csv`, then `totalpc.csv` through October 4, 2019. Later files take precedence where their dates overlap. From [October 7, 2019](https://cdn.cboe.com/data/us/options/market_statistics/daily/2019-10-07_daily_options) onward, the source is the **TOTAL PUT/CALL RATIO** row in each session’s report. A refresh requests at most four missing reports after the bundled dates. If a report is late, the row shows the date of the last available reading for up to seven days. [Hedging and other trading activity](https://www.cboe.com/insights/posts/how-early-exercise-order-flow-impacts-equity-option-put-call-ratios) can affect the ratio, so it cannot establish market direction or fair value on its own.
 
-If a Signals refresh fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Refresh** to try again.
+Signals checks for updates automatically. If an update fails, Vane keeps the previous chart and results together while the filters are unchanged. Select **Retry** beside the error to try again.
 
 With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY, QQQ, VIX and VXN open on **1D** once bars are available. Times show the end of each completed five-minute interval during regular U.S. stock trading hours. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
 
-When the final candles are missing, Vane can show the **Official close** as a separate point at the closing time. Missing intervals stay empty. If Yahoo returns an empty one-day chart for VIX or VXN, Vane checks the five-day feed and keeps only the requested session.
+SPY, QQQ, VIX and VXN show the candle interval beside the date. Hover over a candle, tap it, or use the arrow keys on the chart to see its open, high, low and close.
+
+On **1M**, SPY and QQQ use hourly candles built from Yahoo Finance's regular-session prices. Bitcoin uses four-hour Kraken candles. Narrow charts combine adjacent candles within a day. The selected time marks the start of the candle in Eastern time for ETFs and UTC for Bitcoin. If these prices are unavailable or a session is missing, Vane keeps the daily chart. The final candle of each day uses the daily close or the current quote. Moving averages still count each day once, using the selected candle’s close for that day.
+
+Longer ranges choose a candle interval based on the width of the plot. Changing the width never changes the selected date range.
+
+When the final candles are missing, Vane can show the **Official close** as a separate point at the closing time. For VXN, the headline keeps the published close and the **1D** chart ends at the last complete five-minute candle. If Yahoo returns an empty one-day chart for VIX or VXN, Vane checks the five-day feed and keeps only the requested session.
+
+SPY and QQQ use the latest completed five-minute trade until the daily close arrives. Vane then uses that close in the table and the final **1D** candle, including on early-close days. If the closing interval is missing, the published price appears as a separate point at the bell. Earlier candles keep their original prices.
 
 The indicator table and **1D** chart use the same previous trading session's close, even after the official daily close arrives. If daily history skips that session, Vane can use the previous close supplied with a one-day feed. The five-day fallback requires the previous session's daily close. For a settled sector with a missing baseline, the grid can use the closing return from a complete batch of all 11 sector quotes. A dash means Vane could not verify the return.
 
@@ -116,11 +125,11 @@ The browser remembers the last ticker and pinned contracts. If the selected stri
 
 ## Bitcoin
 
-Select **Crypto** in [Market overview](http://127.0.0.1:8765/?asset=btc) to chart Bitcoin, its drawdown from the all-time high or Crypto Fear & Greed. Select **Stocks** to return to the previous stock indicator.
+In [Market overview](http://127.0.0.1:8765/), select **BTC** in Market indicators to open the [Bitcoin chart](http://127.0.0.1:8765/?asset=btc). Under **Crypto**, select **BTC drawdown** or **Fear & Greed** to see those histories in the same chart.
 
 [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) supplies recent BTC/USD prices. [Yahoo Finance](https://finance.yahoo.com/quote/BTC-USD/history/) fills older daily prices back to September 17, 2014. Exchange prices can differ. The 24-hour comparison uses the nearest five-minute boundary one day earlier. Trading days begin at midnight UTC, and the current candle is provisional.
 
 - Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day.
-- Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable. **Refresh** retries the history when drawdown is selected. If the live quote is missing, the price chart labels the last completed close with its UTC date.
+- Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable. If the chart fails to load, select **Retry** in the chart. If the live quote is missing, the price chart labels the last completed close with its UTC date.
 - The cycle overlay starts each year on the anniversary of a [recorded halving](https://bitcoin.org/en/halving) until the next halving.
-- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while Crypto is selected and the page is visible.
+- [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while Market overview is visible. Vane downloads full crypto histories only when you select them.

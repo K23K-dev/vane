@@ -12,7 +12,7 @@ import { debtAmount, marginPath, marginSeries, MarginStats } from "./MarginDebt"
 import { putCallAverages, putCallInterval } from "./putCall";
 import { dateTicks, firstAtOrAfter, logPriceTicks, nearest, priceScale } from "./axes";
 import { moveCursor, pointerFraction } from "./interaction";
-import { barTime, isVolatility, type Intraday } from "../features/market/useIntraday";
+import { barTime, isVolatility, vxnClosingPrint, type Intraday } from "../features/market/useIntraday";
 
 const dayMs = 86_400_000;
 const chartMonths = [1, 3, 12, 24, 60, 120, 360];
@@ -34,22 +34,20 @@ function rangeStarts(history: Observation[], shortRanges: boolean) {
   return starts;
 }
 
-export function Sparkline({ points, drawdown = false }: { points: Observation[]; drawdown?: boolean }) {
+export function Sparkline({ values, markLatest }: { values: number[]; markLatest?: boolean }) {
   const gradient = useId();
-  const tail = points.slice(drawdown ? -63 : -28);
-  if (tail.length < 2) return null;
-  const values = tail.map(point => point.value);
+  if (values.length < 2) return null;
   const min = Math.min(...values);
-  const max = drawdown ? 0 : Math.max(...values);
-  const span = max - min || 1;
-  const path = values.map((v, i) => (i === 0 ? "M" : "L") + (i * 80 / (values.length - 1)).toFixed(1) + "," + (3 + 22 * (max - v) / span).toFixed(1)).join(" ");
-  const anchor = drawdown ? 3 : 30;
+  const max = Math.max(...values);
+  const y = (v: number) => max === min ? 14 : 3 + 22 * (max - v) / (max - min);
+  const path = values.map((v, i) => (i === 0 ? "M" : "L") + (i * 80 / (values.length - 1)).toFixed(1) + "," + y(v).toFixed(1)).join(" ");
   return <svg className="market-spark" viewBox="0 0 80 30" preserveAspectRatio="none" aria-hidden="true">
-    <defs><linearGradient id={gradient} x1="0" y1={drawdown ? 1 : 0} x2="0" y2={drawdown ? 0 : 1}>
+    <defs><linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
       <stop stopColor="currentColor" stopOpacity=".19"/><stop offset="1" stopColor="currentColor" stopOpacity="0"/>
     </linearGradient></defs>
-    <path d={path + " L80," + anchor + " L0," + anchor + " Z"} fill={`url(#${gradient})`}/>
+    <path d={path + " L80,30 L0,30 Z"} fill={`url(#${gradient})`}/>
     <path d={path} className="market-spark-line"/>
+    {markLatest && <circle cx="80" cy={y(values.at(-1)!)} r="2" fill="currentColor"/>}
   </svg>;
 }
 
@@ -85,14 +83,11 @@ function HistoricalPercentiles({ indicator, current }: { indicator: Indicator; c
   const isCape = id === "cape";
   const kind = isCape ? "valuation" : "volatility";
   const ranks = useMemo(() => historicalRanks(history, current, kind), [history, current, kind]);
-  const method = isCape
-    ? "Share of earlier monthly Shiller P/E readings below the displayed value"
-    : "Share of earlier " + id.toUpperCase() + " daily closes below the displayed value.";
   return <div className="market-valuation" role="group"
     aria-label={isCape ? "Historical valuation percentiles" : "Historical volatility percentiles"}>
-    <span className="market-valuation-title" title={method}>
-      {isCape ? "Valuation percentile" : "Volatility percentile"} <Info size={14} aria-hidden="true"/>
-    </span>
+    {isCape ? <span className="market-valuation-title" title="Share of earlier monthly Shiller P/E readings below the displayed value">
+      Valuation percentile <Info size={14} aria-hidden="true"/>
+    </span> : <span className="market-valuation-title">Volatility percentile</span>}
     {ranks.map(({label, rank}) => <div key={label}>
       <span>{label}</span><b>{rank === null ? "—" : rank + "%"}</b>
       <i aria-hidden="true">{rank !== null && <i style={{width: rank + "%"}}/>}</i>
@@ -122,16 +117,6 @@ function SentimentDetails({ history, current, crypto }: { history: Observation[]
         <dd>{available ? <>{point.value.toFixed(crypto ? 0 : 1)} <span data-rating={point.rating}>{sentimentLabel(point.rating)}</span></> : "—"}</dd>
       </div>;
     })}
-  </dl>;
-}
-
-function CtaDetails({point}: {point: CtaPoint}) {
-  return <dl className="market-context cta-stats" aria-label="SPX trend model inputs">
-    <div><dt>3M return</dt><dd>{signedPct(point.fast)}</dd></div>
-    <div><dt>6M return</dt><dd>{signedPct(point.medium)}</dd></div>
-    <div><dt>12M return</dt><dd>{signedPct(point.slow)}</dd></div>
-    <div><dt>SMA crossover</dt><dd>{point.crossover === 1 ? "20D > 120D" : point.crossover === -1 ? "20D < 120D" : "20D = 120D"}</dd></div>
-    <div><dt>3M volatility</dt><dd>{point.volatility.toFixed(2)}%</dd></div>
   </dl>;
 }
 
@@ -168,6 +153,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const isDrawdown = indicator.unit === "drawdown";
   const volatility = isVolatility(indicator.id);
   const intraday = isDrawdown ? undefined : session;
+  const closingPrint = vxnClosingPrint(indicator.id, intraday);
   const overlays = useOverlaySettings(indicator.id);
   const { bitcoin: isBitcoin, cycle, logScale } = overlays;
   const [period, setPeriod] = useState<number | null | "1D">();
@@ -191,11 +177,15 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const loadingDaily = requestDaily && period !== undefined && period !== "1D" && !notice;
   const start = selected ? ranges.get(selected) : undefined;
   const months = start === undefined ? null : selected;
-  const sessions = useMemo(() => day?.bars ?? (start ? all.slice(start) : all), [all, start, day?.bars]);
+  const sessions = useMemo(() => {
+    if (!day) return start ? all.slice(start) : all;
+    return closingPrint ? day.bars.slice(0, -1) : day.bars;
+  }, [all, start, day, closingPrint]);
   const interval = isPutCall ? putCallInterval(months, ranges) : null;
   const averages = useMemo(() => interval && putCallAverages(sessions, interval), [sessions, interval]);
   const points = averages ?? sessions;
-  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points, day ? "intraday" : isBitcoin ? "candles" : "auto");
+  const { plot, width: plotWidth, chart, canSwitch, selectMode } = useCandles(points,
+    day ? "intraday" : isBitcoin ? "bitcoin" : "auto", months === 1 ? indicator.id : undefined, intraday);
   useLayoutEffect(() => {
     cursor.current?.style.removeProperty("--pointer-x");
     setHover(null);
@@ -205,16 +195,20 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
   const last = visible.length - 1;
   const currentIndex = Math.min(hover ?? last, last);
   const candle = chart?.bars[currentIndex];
-  const current = visible[currentIndex];
+  // The separate quote sets the resting reading, never a candle or cursor stop.
+  const restingClose = day && hover == null ? closingPrint : undefined;
+  const current = restingClose ?? visible[currentIndex];
   // The marker follows the average. The daily quote, change and explanation stay together.
   const average = averages?.[currentIndex];
   const quote = average ? all.at(-1) : current;
   const averageLabel = interval === "weekly" ? "Weekly average" : "Monthly average";
   const cta = isCta ? current as CtaPoint : undefined;
-  const sessionTime = session?.candle && current?.date === session.day ? barTime(session.bars.at(-1)!.date) : null;
+  const selectedTime = hover != null && candle?.startTime ? candle.startTime + (isBitcoin ? " UTC" : " ET") : null;
+  const sessionTime = !selectedTime && session?.candle && current?.date === session.day ? barTime(session.bars.at(-1)!.date) : null;
   // The current quote and sidebar use the same daily return, even when
   // today's price is part of a weekly or monthly candle.
-  const liveDay = !!sessionTime && !!intraday;
+  const monthQuote = months === 1 && (indicator.id === "spy" || indicator.id === "qqq") && hover == null && !day;
+  const liveDay = (!!sessionTime && !!intraday) || monthQuote;
   const debt = current && margin?.readings.get(current.date);
   const isBitcoinSeries = isBitcoin || indicator.id.startsWith("btc_");
   const isLatestBTC = isBitcoinSeries && current?.date === isoDay();
@@ -295,65 +289,63 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
     setHover(next);
   }
   const reading = debt?.balance ?? quote?.value ?? indicator.value;
+  const emptyMessage = isBitcoin && !chart ? "Bitcoin candles unavailable for this period."
+    : day ? (!points.length && "No five-minute candles available.")
+    : points.length < 2 && (isPutCall ? "The chart needs at least two daily readings." : "The chart needs at least two readings.");
   return <section className="market-panel market-history" aria-label={indicator.label + " history"}
     data-chart={isCta ? "cta" : margin ? "margin" : chart ? "candles" : isDrawdown ? "drawdown" : isSentiment ? "sentiment" : undefined}>
-    {(notice || loadingDaily) && <p className="chart-notice" role="status">{notice ?? "Loading daily history…"}</p>}
-    <div className="market-history-top">
-      <div className="market-history-heading">
-        <h2>{isCape ? "Shiller P/E" : indicator.label}
-          {isCape && <span aria-hidden="true">CAPE</span>}
-        </h2>
-        {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
-        {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
-          {[true, false].map(growth => <button key={String(growth)} type="button" aria-pressed={growth === showGrowth}
-            onClick={() => { setShowGrowth(growth); setHover(null); }}>{growth ? "YoY growth" : "Balance"}</button>)}
+    <div className="market-history-header">
+      <div className="market-history-top">
+        <div className="market-history-heading">
+          <h2>{isCape ? "Shiller P/E" : indicator.label}
+            {isCape && <span aria-hidden="true">CAPE</span>}
+          </h2>
+          {canSwitch && <ChartMode candles={!!chart} onChange={mode => { selectMode(mode); setHover(null); }}/>}
+          {canCompare && <div className="market-segment margin-mode" role="group" aria-label="Margin debt chart">
+            {[true, false].map(growth => <button key={String(growth)} type="button" aria-pressed={growth === showGrowth}
+              onClick={() => { setShowGrowth(growth); setHover(null); }}>{growth ? "YoY growth" : "Balance"}</button>)}
+          </div>}
+        </div>
+        {(ranges.size > 0 || intraday) && <div className="market-range" role="group" aria-label="Chart period">
+          {intraday && <button type="button" aria-pressed={!!day} onClick={() => {setPeriod("1D"); setHover(null);}}>1D</button>}
+          {periods.map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
+            aria-busy={loadingDaily && period === n}
+            onClick={() => {
+              if (cycle) setCyclePeriod(n); else setPeriod(n);
+              if (requestDaily) requestDaily(); else setHover(null);
+            }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
         </div>}
       </div>
-      {(ranges.size > 0 || intraday) && <div className="market-range" role="group" aria-label="Chart period">
-        {intraday && <button type="button" aria-pressed={!!day} onClick={() => {setPeriod("1D"); setHover(null);}}>1D</button>}
-        {periods.map(n => <button key={n ?? "all"} type="button" aria-pressed={!day && months === n}
-          aria-busy={loadingDaily && period === n}
-          onClick={() => {
-            if (cycle) setCyclePeriod(n); else setPeriod(n);
-            if (requestDaily) requestDaily(); else setHover(null);
-          }}>{!n ? "All" : n < 12 ? n + "M" : n / 12 + "Y"}</button>)}
-      </div>}
-    </div>
-    <div className="market-reading">
-      <strong>{reading == null ? "—" : margin ? debtAmount(reading) : isDrawdown ? drawdownLabel(reading) : isSentiment ? reading.toFixed(isCryptoSentiment ? 0 : 1) : level(reading, indicator.unit)}</strong>
-      {isSentiment && current && <span className="sentiment-rating" data-rating={current.rating}>{sentimentLabel(current.rating)}</span>}
-      {cta && <span className={cta.value > 0 ? "market-up" : cta.value < 0 ? "market-down" : undefined}>
-        {cta.value > 0 ? "Long" : cta.value < 0 ? "Short" : "Neutral"}
-      </span>}
-      {cta && <span>SPX {level(cta.close, "index")}</span>}
-      {!isCta && !isDrawdown && change != null && change !== 0 && (debt || candle || average || !current || current === points.at(-1)) &&
-        <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
-          {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
-          {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
-          {rolling && " 24h"}{liveDay && " 1D"}
+      <div className="market-reading">
+        <strong>{reading == null ? "—" : margin ? debtAmount(reading) : isDrawdown ? drawdownLabel(reading) : isSentiment ? reading.toFixed(isCryptoSentiment ? 0 : 1) : level(reading, indicator.unit)}</strong>
+        {isSentiment && current && <span className="sentiment-rating" data-rating={current.rating}>{sentimentLabel(current.rating)}</span>}
+        {cta && <span className={cta.value > 0 ? "market-up" : cta.value < 0 ? "market-down" : undefined}>
+          {cta.value > 0 ? "Long" : cta.value < 0 ? "Short" : "Neutral"}
         </span>}
-      {bitcoinClose && current && <time className="market-reading-date" dateTime={current.date}>
-        Close · {formatDate(current.date)} UTC
-      </time>}
-      {!isBitcoin && (quote || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + " · " + barTime(current.date)
-        : average ? "Daily · " + formatDate(quote?.date) : candle ? candleDate(candle) : observationDate(quote?.date ?? indicator.as_of, isCape || !!margin)}
-        {sessionTime && " · " + sessionTime}
-        {volatility && (day || liveDay) && " · Delayed"}
-        {isLatestBTC && " · In progress (UTC)"}</span>}
-      {average && <span className="market-ratio-average" aria-live="polite" aria-atomic="true">
-        <span>{averageLabel} <b>{level(average.value, "ratio")}</b></span>
-        <span>{candleDate(average)}</span>
-      </span>}
+        {cta && <span>SPX {level(cta.close, "index")}</span>}
+        {!isCta && !isDrawdown && change != null && change !== 0 && (debt || candle || average || !current || current === points.at(-1)) &&
+          <span className={change < 0 ? "market-down" : "market-up"} title={day || liveDay ? "Change from previous close" : candle && !rolling ? "Change from open to close" : undefined}>
+            {change < 0 ? <TrendingDown aria-hidden="true"/> : <TrendingUp aria-hidden="true"/>}
+            {debt ? signedPct(change) + " MoM" : candle && !volatility ? signedPct(change) : changeLabel({...indicator, change})}
+            {rolling && " 24h"}{liveDay && " 1D"}
+          </span>}
+        <div className="market-reading-meta">
+          {chart && !isBitcoin && <span className="market-interval">{candle?.closing_print ? "Official close" : chart.interval}</span>}
+          {bitcoinClose && current && <time className="market-reading-date" dateTime={current.date}>
+            Close · {formatDate(current.date)} UTC
+          </time>}
+          {!isBitcoin && (quote || indicator.as_of) && <span className="market-reading-date">{day && current ? formatDate(day.day) + (restingClose ? "" : " · " + barTime(current.date))
+            : average ? "Daily · " + formatDate(quote?.date) : candle ? candleDate(candle) : observationDate(quote?.date ?? indicator.as_of, isCape || !!margin)}
+            {selectedTime && " · " + selectedTime}
+            {sessionTime && !closingPrint && " · " + sessionTime}
+            {volatility && (day || liveDay) && " · Delayed"}
+            {isLatestBTC && " · In progress (UTC)"}</span>}
+          {isBitcoin && selectedTime && <span className="market-reading-date">{selectedTime}</span>}
+          {hover != null && candle && !candle.closing_print && <CandleDetails bar={candle}/>}
+        </div>
+      </div>
     </div>
-    {debt && <MarginStats reading={debt} compare={!!compare}/>}
-    {cta && <CtaDetails point={cta}/>}
-    {isPutCall && points.length < 2 && <p className="market-no-trend">The chart needs at least two daily readings.</p>}
-    {candle && chart && <CandleDetails bar={candle} interval={chart.interval}/>}
-    {overlays.enabled && !day && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
-      overlays={overlays} lines={lines} index={currentIndex} date={current?.date}
-      onCycle={() => { overlays.toggle("cycle"); setHover(null); }}/>}
-    {isBitcoin && !chart ? <p className="chart-notice" role="status">Bitcoin candles unavailable for this period.</p> :
-      (points.length > 1 || !!day) && <>
+    {emptyMessage ? <p className="market-no-trend" role="status">{emptyMessage}</p> : <>
       <div className="market-chart-layout" data-cycle={cycle || undefined}>
         <div className="market-plot" ref={plot}>
         {cycle && chart && <CycleGuide chart={chart} first={points[0].date} last={points[points.length - 1].date}/>}
@@ -369,7 +361,7 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
           {ticks.map(tick => <line key={tick} x1="0" x2="1000" y1={y(tick)} y2={y(tick)}
             className={(isCta && tick === 0) || (isPutCall && tick === 1) ? "market-chart-grid reference" : "market-chart-grid"}/>)}
           <g className="chart-series" key={[day ? "1D" : months, !!chart, !!compare, cycle, logScale].join("-")}>
-            {chart ? <CandleMarks chart={chart} y={y}/> : <>
+            {chart ? <CandleMarks chart={chart} y={y} plotWidth={plotWidth}/> : <>
               {cta && <>
                 <defs><linearGradient id={gradient} gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="8" y2="133">
                   <stop offset=".5" stopColor="var(--purchase)"/>
@@ -412,24 +404,33 @@ export default function MarketHistory({ indicator, spy, notice, intraday: sessio
         <span key={left} hidden={coveredTick(left, label, i)} style={{left: left + "%"}}>{label}</span>
       )}</div>
     </>}
-    {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC || !!sessionTime}/>}
-    {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
-    {!intradayOnly && !isDrawdown && current && (isCape || volatility) &&
-      <HistoricalPercentiles indicator={indicator} current={current}/>}
-    {isCta && <div className="market-history-foot cta-key">
-      <span className="market-down">−100 Short</span><span>0 Neutral</span><span className="market-up">+100 Long</span>
-    </div>}
-    {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
-      {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
-        SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
-      </a>}
-      {session && (day || (session.candle && session.source !== indicator.source)) &&
-        <a href={session.source === "Yahoo Finance" ? "https://finance.yahoo.com/" : "https://www.tiingo.com/"}
-          target="_blank" rel="noreferrer">{session.source}<ArrowUpRight size={13} aria-hidden="true"/></a>}
-      {!day && !isBitcoinSeries && <a href={indicator.source_url} target="_blank" rel="noreferrer">
-        {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
-      </a>}
-      {externalChart && <a href={externalChart} target="_blank" rel="noreferrer" aria-label={`View ${indicator.label} on TradingView`}>TradingView<ArrowUpRight size={13} aria-hidden="true"/></a>}
-    </div>}
+    <div className="market-history-details">
+      {(notice || loadingDaily) && <p className="chart-notice" role="status">{notice ?? "Loading daily history…"}</p>}
+      {debt && <MarginStats reading={debt} compare={!!compare}/>}
+      {average && <div className="market-ratio-average" aria-live="polite" aria-atomic="true">
+        <span>{averageLabel} <b>{level(average.value, "ratio")}</b></span>
+        <span>{candleDate(average)}</span>
+      </div>}
+      {overlays.enabled && !day && (!isBitcoin || chart) && points.length > 1 && <OverlayControls symbol={indicator.id}
+        overlays={overlays} lines={lines} index={currentIndex}
+        onCycle={() => { overlays.toggle("cycle"); setHover(null); }}/>}
+      {drawdown && <DrawdownDetails point={drawdown} live={isLatestBTC || !!sessionTime}/>}
+      {current && isSentiment && <SentimentDetails history={all} current={current} crypto={isCryptoSentiment}/>}
+      {!intradayOnly && !isDrawdown && current && (isCape || volatility) &&
+        <HistoricalPercentiles indicator={indicator} current={current}/>}
+      {!isCta && (!isBitcoinSeries || externalChart) && <div className="market-history-foot">
+        {compare && spyPath && spy?.source_url && <a href={spy.source_url} target="_blank" rel="noreferrer">
+          SPY · {spy.source}<ArrowUpRight size={13} aria-hidden="true"/>
+        </a>}
+        {session && (day || (session.candle && session.source !== indicator.source)) &&
+          <a href={session.source === "Yahoo Finance" ? "https://finance.yahoo.com/" : "https://www.tiingo.com/"}
+            target="_blank" rel="noreferrer">{session.source}<ArrowUpRight size={13} aria-hidden="true"/></a>}
+        {!isBitcoinSeries && (!day || (!volatility && !day.candle && day.source !== indicator.source)) &&
+          <a href={indicator.source_url} target="_blank" rel="noreferrer">
+            {indicator.source}<ArrowUpRight size={13} aria-hidden="true"/>
+          </a>}
+        {externalChart && <a href={externalChart} target="_blank" rel="noreferrer" aria-label={`View ${indicator.label} on TradingView`}>TradingView<ArrowUpRight size={13} aria-hidden="true"/></a>}
+      </div>}
+    </div>
   </section>;
 }

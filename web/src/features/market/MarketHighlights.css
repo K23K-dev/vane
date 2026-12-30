@@ -1,0 +1,111 @@
+.stock-highlights { grid-area: stocks; }
+.crypto-highlights { grid-area: crypto; }
+.market-highlights { min-width: 0; }
+.market-highlights h2 {
+  display: flex; align-items: center; gap: 15px; margin: 0 0 7px;
+  font: 580 16px/20px var(--display); letter-spacing: -.025em;
+}
+.market-highlights h2::after { content: ""; height: 1px; flex: 1; background: var(--line-strong); opacity: .68; }
+.highlight-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.crypto-highlights .highlight-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.market-highlight {
+  --space: clamp(12px, 1.85cqw, 28px);
+  position: relative; display: grid; grid-template-rows: auto 1fr minmax(18px, auto); gap: 5px;
+  min-width: 0; padding: 4px var(--space) 6px; text-align: left;
+  background: transparent; border: none; border-radius: var(--radius-control);
+}
+.market-highlight:first-child { padding-left: 10px; margin-left: -10px; }
+.market-highlight:last-child { padding-right: 10px; margin-right: -6px; }
+.market-highlight + .market-highlight::before {
+  content: ""; position: absolute; inset: 8px auto 8px 0; width: 1px; background: var(--line);
+}
+.market-highlight:enabled:hover { background: color-mix(in srgb, var(--ink) 4%, transparent); }
+.market-highlight[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.market-highlight[aria-pressed=true] .highlight-label { color: var(--accent-ink); }
+.market-highlight:focus-visible { outline-offset: -2px; }
+.highlight-label { color: var(--muted); font: 510 14px/1.3 var(--sans); letter-spacing: -.012em; }
+.highlight-label small { color: var(--subtle); font-size: 11.5px; font-weight: 440; white-space: nowrap; }
+.highlight-value { display: flex; align-items: center; min-width: 0; gap: clamp(7px, 1cqw, 16px); min-height: 31px; }
+.highlight-value strong { font: 575 clamp(24px, 2.05cqw, 30px)/1.08 var(--display); letter-spacing: -.043em; white-space: nowrap; }
+.highlight-value .skeleton { width: 2.7em; height: .8em; margin-block: .14em; }
+.highlight-value [data-rating] { font: 495 13px/1.2 var(--sans); letter-spacing: -.01em; }
+.drawdown-reading .highlight-value { justify-content: space-between; }
+.drawdown-reading .market-spark {
+  --trend: var(--sale); width: 42%; min-width: 0; max-width: 110px; height: 30px; margin-right: 3px;
+}
+.highlight-peak { font: 430 12px/18px var(--sans); color: var(--muted); letter-spacing: -.005em; }
+.highlight-peak time { white-space: nowrap; }
+
+/* One scale for both feeds. Every fifth tick is longer and the marker follows the raw score. */
+.sentiment-scale { display: flex; align-items: center; position: relative; height: 18px; margin-inline: 2px; }
+.sentiment-scale::before {
+  content: ""; width: 100%; height: 13px; opacity: .8;
+  background: linear-gradient(90deg, var(--sale), light-dark(#ab8035, var(--accent)), var(--purchase));
+  mask: repeating-linear-gradient(to right, black 0 2px, transparent 2px 2%) center / 100% 9px no-repeat,
+        repeating-linear-gradient(to right, black 0 2px, transparent 2px 10%);
+}
+.sentiment-scale i {
+  position: absolute; transform: translateX(-50%); width: 4px; height: 17px;
+  background: var(--ink); box-shadow: 0 0 0 2px var(--canvas); border-radius: 2px;
+}
+
+@container market (max-width: 1135px) {
+  .market-highlight { --space: 12px; }
+  .sentiment-window { display: none; }
+  .highlight-label { font-size: 13px; }
+  .highlight-label small { font-size: 11px; }
+  .highlight-peak { font-size: 11px; }
+  .highlight-value { gap: 7px; }
+  .highlight-value [data-rating] { font-size: 12px; }
+}
+@container market (max-width: 975px) {
+  .market-highlight { --space: 10px; }
+  .highlight-label small { font-size: 10.5px; }
+  .highlight-peak { font-size: 10.5px; }
+}
+@media (max-height: 700px) {
+  @container market (width > 875px) {
+    .market-highlights h2 { margin-bottom: 3px; }
+    .market-highlight { gap: 2px; padding-block: 2px; }
+    .highlight-value { min-height: 28px; }
+  }
+}
+@container market (max-width: 875px) {
+  .crypto-highlights .highlight-group { grid-template-columns: 2fr 1fr; }
+  .crypto-highlights .market-spark { width: 55%; max-width: 220px; }
+  .market-highlight { --space: clamp(12px, 2cqw, 18px); }
+  .highlight-peak { font-size: 11.5px; }
+  .highlight-label small { font-size: 11px; }
+}
+@container market (max-width: 565px) {
+  .market-highlights h2 { font-size: 15px; margin-bottom: 4px; }
+  .highlight-group, .crypto-highlights .highlight-group { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .market-highlight { gap: 4px; padding-block: 6px; }
+  .highlight-value { min-height: 28px; gap: 8px; }
+  .highlight-value strong { font-size: 23px; }
+  .drawdown-reading .market-spark { height: 27px; max-width: 76px; }
+  .highlight-peak { font-size: 11px; }
+  .highlight-label { font-size: 12.5px; }
+  .highlight-label small { font-size: 10.5px; }
+  .sentiment-reading {
+    grid-column: 1/-1; grid-template-columns: 1fr auto; grid-template-rows: auto 18px;
+    align-items: center; margin-left: -10px; padding-left: 10px;
+  }
+  .market-highlight + .sentiment-reading::before { content: none; }
+  .sentiment-scale { grid-column: 1/-1; }
+  .crypto-highlights .drawdown-reading {
+    grid-column: 1/-1; grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 16px; padding-right: 6px;
+  }
+  .crypto-highlights .drawdown-reading .highlight-value { display: contents; }
+  .crypto-highlights .drawdown-reading strong { grid-area: 2/1; }
+  .crypto-highlights .drawdown-reading .market-spark {
+    grid-area: 1/2/4/3; width: 100%; max-width: 220px; height: 48px; align-self: center; justify-self: end;
+  }
+}
+@container market (max-width: 345px) {
+  .highlight-value strong { font-size: 21px; }
+  .highlight-peak { font-size: 10px; }
+  .sentiment-reading { grid-template-columns: minmax(0, 1fr) auto; }
+  .highlight-label small { display: block; }
+}

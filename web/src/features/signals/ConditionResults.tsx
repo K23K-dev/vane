@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { ChartNoAxesColumn } from "lucide-react";
 import { signedPct } from "../../lib/format";
 import { horizons, type ConditionsResult } from "./conditions";
@@ -39,7 +39,7 @@ function ReturnSummary({summary}: Pick<ConditionsResult, "summary">) {
   </section>;
 }
 
-export default function ConditionResults({result,archiveNotice}: {result:ConditionsResult; archiveNotice?:string}) {
+export default function ConditionResults({result,archiveNotice}: {result:ConditionsResult; archiveNotice?:ReactNode}) {
   const [showAll, setShowAll] = useState(false);
   const [date, setDate] = useState<string>();
   const {episodes, summary} = result;

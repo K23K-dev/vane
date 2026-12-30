@@ -56,7 +56,10 @@ export function changeLabel(series: Indicator) {
   return sign + n.toFixed(2) + (series.unit === "multiple" ? "×" : " pts");
 }
 
-const reading = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const quoteDigits = { minimumFractionDigits: 2, maximumFractionDigits: 2 };
+const reading = new Intl.NumberFormat("en-US", quoteDigits);
+// Use the same decimal rounding in the compact OHLC row, including half-cent trades.
+export const candlePrice = new Intl.NumberFormat("en-US", {...quoteDigits, useGrouping: false}).format;
 
 export function observationDate(date: string | null, monthly = false): string {
   if (!date) return "Date unavailable";

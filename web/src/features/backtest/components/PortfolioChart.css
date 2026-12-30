@@ -23,6 +23,8 @@
 }
 .pc-annual small { font-size: 11px; font-weight: 420; color: var(--subtle); margin-left: 8px; }
 .pc-annual td { border-radius: var(--radius-small); }
+/* Values supply their own heatmap background, up to 28% of the text color. */
+:root[data-theme="light"] .pc-annual td { --purchase: #0d5438; --sale: #8e2c34; }
 .pc-annual tbody tr:hover td { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .pc-pager { display: flex; align-items: center; justify-content: space-between; margin: 0 3px 6px; }
 .pc-pager button, .pc-pager span { font: 500 12px/1.25 var(--sans); }

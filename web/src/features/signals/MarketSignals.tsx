@@ -111,11 +111,11 @@ function useObservations(id: "spx" | "vix", active: boolean, {data,revision}: Pr
 
 export default function MarketSignals({data, revision, ...status}: MarketPageProps) {
   return <MarketPage title="Market signals" {...status}>
-    {(data || !status.error) && <HistoricalConditions data={data} revision={revision}/>}
+    {(data || !status.error) && <HistoricalConditions data={data} revision={revision} {...status}/>}
   </MarketPage>;
 }
 
-function HistoricalConditions(props: Props) {
+function HistoricalConditions(props: MarketPageProps) {
   const cache = useTabCache();
   const [expanded, setExpanded] = useState(false);
   const [filters, setFilters] = useState(cache.study?.filters ?? defaultPreset.filters);
@@ -164,10 +164,12 @@ function HistoricalConditions(props: Props) {
   const lag = missing?.map(s => s.id.toUpperCase() + " through " + formatDate(s.as_of)).join(" · ");
   const notice = fallback ? (unavailable ? "Refresh failed. Showing previous results." : "Updating history…")
     : lag || archiveNotice;
+  const retry = !props.error && (unavailable || archiveFailed) &&
+    <button type="button" className="market-retry" onClick={props.onRefresh} disabled={props.loading}>Retry</button>;
   const message = !rules.length ? "Select at least one condition."
       : invalid ? "Check the highlighted thresholds."
-      : spx.failed ? "SPX history is unavailable. Refresh to try again."
-      : vix.failed ? "History unavailable for VIX. Refresh or remove the condition."
+      : spx.failed ? "SPX history is unavailable."
+      : vix.failed ? "History unavailable for VIX. You can also remove the condition."
       : !ready || !result || loadingArchive ? null
       : !result.sessions ? "No shared history for these conditions."
       : "No matches in " + result.sessions.toLocaleString("en-US") + " sessions. Try a wider threshold.";
@@ -193,9 +195,10 @@ function HistoricalConditions(props: Props) {
         Exclude overlapping periods
       </label>
     </section>
-    {(ready || fallback) && result?.episodes.length ? <ConditionResults result={result} archiveNotice={notice}/>
+    {(ready || fallback) && result?.episodes.length ? <ConditionResults result={result}
+        archiveNotice={retry && notice ? <>{notice} {retry}</> : notice}/>
       : message ? <section className="panel hc-empty" role="status">
-          {ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message}
+          <div>{ready && archiveFailed && "VXO unavailable. Using VIX only. "}{message} {retry}</div>
         </section>
       : <div className="panel hc-results">
           <LoadingChart label={!props.data ? "Loading market data…" : loading ? "Loading market history…"

@@ -49,7 +49,9 @@ describe("Vane", () => {
     "/?view=backtest", "/?view=projection", "/?view=options", "/?view=calendar",
   ];
 
-  it("opens Market without fetching Crypto or Calendar data", async () => {
+  const overviewRequests = ["/api/crypto/btc", "/api/crypto/crypto_fear_greed", "/api/market/summary"];
+
+  it("opens one overview with stock and crypto previews, deferring full crypto history and calendar data", async () => {
     const fetchMock = installFetch();
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Market overview" })).toBeVisible();
@@ -59,11 +61,49 @@ describe("Vane", () => {
     expect(header).not.toHaveTextContent(/\b\d{1,2}:\d{2}\b/);
     const nav = within(navigation);
     expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(destinations);
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
-    const selector = within(screen.getByRole("group", {name: "Market view"}));
-    expect(selector.getByRole("button", {name: "Stocks", pressed: true})).toBeVisible();
-    expect(selector.getByRole("button", {name: "Crypto", pressed: false})).toBeVisible();
-    expect(screen.queryByRole("region", {name: "Crypto indicators"})).toBeNull();
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(overviewRequests);
+    expect(screen.queryByRole("group", {name: "Market view"})).toBeNull();
+    expect(screen.queryByRole("button", {name: /^(Stocks|Crypto)$/})).toBeNull();
+    const indicators = within(screen.getByRole("region", {name: "Market indicators"}));
+    expect(indicators.getByRole("button", {name: "View S&P 500 history", pressed: true})).toBeVisible();
+    expect(indicators.getByRole("button", {name: /Bitcoin · BTC/})).toBeVisible();
+    expect(screen.getByRole("button", {name: /Crypto Fear & Greed/})).toBeVisible();
+  });
+
+  it("starts dark, keeps light mode across views and reloads, and switches back while collapsed", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    const page = render(<App/>);
+    const toggle = () => screen.getByRole("switch", {name: "Light mode"});
+    expect(toggle()).not.toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    await user.click(toggle());
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(localStorage.getItem("vane.theme")).toBe("light");
+    await user.click(screen.getByRole("link", {name: "Calendar"}));
+    expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
+    expect(toggle()).toBeChecked();
+    page.unmount();
+    delete document.documentElement.dataset.theme;
+    render(<App/>);
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    await user.click(screen.getByRole("button", {name: "Collapse navigation"}));
+    toggle().focus();
+    await user.keyboard(" ");
+    expect(toggle()).not.toBeChecked();
+    expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+    expect(localStorage.getItem("vane.theme")).toBe("dark");
+  });
+
+  it("switches themes even when browser storage is disabled", async () => {
+    installFetch();
+    const user = userEvent.setup();
+    const blocked = () => { throw new DOMException("Storage disabled", "SecurityError"); };
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked);
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked);
+    render(<App/>);
+    await user.click(screen.getByRole("switch", {name: "Light mode", checked: false}));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
   });
 
   it("keeps every destination accessible after collapsing the sidebar and reloading", async () => {
@@ -96,6 +136,9 @@ describe("Vane", () => {
     });
     expect(screen.queryByRole("navigation")).toBeNull();
     await user.click(menu);
+    await user.click(within(drawer).getByRole("switch", {name: "Light mode"}));
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
+    expect(drawer.open).toBe(true);
     const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
     expect(nav.getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(destinations);
     await user.click(nav.getByRole("link", {name: "Market", current: "page"}));
@@ -105,6 +148,7 @@ describe("Vane", () => {
     expect(drawer.open).toBe(false);
     expect(await screen.findByRole("heading", {name: "Calendar"})).toBeVisible();
     await user.click(menu);
+    expect(within(drawer).getByRole("switch", {name: "Light mode"})).toBeChecked();
     expect(nav.getByRole("link", {name: "Calendar", current: "page"})).toBeVisible();
     await user.click(screen.getByRole("button", {name: "Close navigation"}));
     expect(drawer.open).toBe(false);
@@ -141,18 +185,17 @@ describe("Vane", () => {
     window.history.replaceState({}, "", url);
     const fetchMock = installFetch();
     render(<App/>);
-    expect(await screen.findByText("Data unavailable. Refresh to retry.")).toBeVisible();
+    expect(await screen.findByText("Data unavailable.")).toBeVisible();
+    expect(screen.getByRole("button", {name: "Retry"})).toBeEnabled();
     expect(screen.getByRole("link", {name: "Market", current: "page"})).toBeVisible();
     expect(screen.getByRole("heading", {name: "Market overview"})).toBeVisible();
-    expect(screen.getByRole("button", {name: "Crypto", pressed: true})).toBeVisible();
-    expect(screen.queryByRole("region", {name: "Market indicators"})).toBeNull();
+    expect(screen.getByRole("button", {name: /Bitcoin · BTC/})).toBeDisabled();
+    expect(screen.getByRole("button", {name: "View S&P 500 history"})).toBeEnabled();
     expect(window.location.pathname + window.location.search + window.location.hash).toBe("/?asset=btc");
-    expect(fetchMock.mock.calls.map(([path]) => path).sort()).toEqual([
-      "/api/crypto/btc", "/api/crypto/crypto_fear_greed",
-    ]);
+    expect(fetchMock.mock.calls.map(([path]) => path).sort()).toEqual(overviewRequests);
   });
 
-  it("refreshes only the selected market view, reuses fresh quotes and stops polling hidden feeds", async () => {
+  it("refreshes both markets together, reuses quotes across chart selections and stops polling off Market", async () => {
     vi.useFakeTimers({toFake: ["Date"]});
     vi.setSystemTime(new Date("2026-12-12T12:00:00Z"));
     const btc = {id: "btc", label: "Bitcoin · BTC/USD", unit: "usd", value: 90, as_of: "2026-12-12",
@@ -163,11 +206,13 @@ describe("Vane", () => {
       ]};
     const fear = {id: "crypto_fear_greed", label: "Crypto Fear & Greed", unit: "index", value: 30,
       rating: "fear", as_of: btc.as_of, history: [{date: btc.as_of, value: 30, rating: "fear"}]};
+    const spy = {...btc, id: "spy", label: "S&P 500 · SPY", source: "Test"};
     const load = vi.fn((url: string) => {
-      if (url === "/api/crypto/btc") return response({series: btc, high_all: 110});
+      if (url === "/api/crypto/btc") return response({series: btc, high_all: 110, high_date: "2026-12-11"});
       if (url === "/api/crypto/crypto_fear_greed") return response({series: fear});
       if (url === "/api/crypto/btc/history") return response(btc);
-      if (url === "/api/market/summary") return response({indicators: [], sectors: [], warnings: [], as_of: btc.as_of});
+      if (url === "/api/market/summary") return response({indicators: [spy], sectors: [], warnings: [], as_of: btc.as_of});
+      if (url === "/api/calendar" || url === "/api/earnings") return response({events: []});
       return response({detail: "Unexpected route"}, 404);
     });
     vi.stubGlobal("fetch", load);
@@ -177,31 +222,39 @@ describe("Vane", () => {
     const chart = {name: "Bitcoin · BTC/USD history"};
     expect(await screen.findByRole("region", chart)).toBeVisible();
     expect(load.mock.calls.map(([url]) => url).sort()).toEqual([
-      "/api/crypto/btc", "/api/crypto/btc/history", "/api/crypto/crypto_fear_greed",
+      "/api/crypto/btc", "/api/crypto/btc/history", "/api/crypto/crypto_fear_greed", "/api/market/summary",
     ]);
     load.mockClear();
-    await user.click(screen.getByRole("button", {name: "Refresh market data"}));
-    expect(load.mock.calls.map(([url]) => url).sort()).toEqual([
-      "/api/crypto/btc", "/api/crypto/crypto_fear_greed",
-    ]);
+    expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(load.mock.calls.map(([url]) => url).sort()).toEqual(overviewRequests);
     load.mockClear();
     const nav = within(screen.getByRole("navigation", {name: "Primary navigation"}));
     await user.click(nav.getByRole("link", {name: "Market"}));
     expect(window.location.search).toBe("");
-    expect(screen.getByRole("button", {name: "Stocks", pressed: true})).toBeVisible();
+    const stock = screen.getByRole("button", {name: "View S&P 500 history", pressed: true});
+    expect(screen.getByRole("region", {name: "S&P 500 · SPY history"})).toBeVisible();
     expect(screen.queryByRole("region", chart)).toBeNull();
-    expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
-    load.mockClear();
-    await user.click(screen.getByRole("button", {name: "Crypto", pressed: false}));
+    expect(load).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", {name: /Bitcoin · BTC/, pressed: false}));
     expect(window.location.search).toBe("?asset=btc");
     expect(screen.getByRole("region", chart)).toBeVisible();
+    expect(stock).toHaveAttribute("aria-pressed", "false");
     expect(load).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", {name: "Stocks", pressed: false}));
+    await user.click(stock);
     expect(window.location.search).toBe("");
+    expect(stock).toHaveAttribute("aria-pressed", "true");
     expect(load).not.toHaveBeenCalled();
     vi.setSystemTime(Date.now() + 5 * 60_000);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
-    expect(load.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
+    expect(load.mock.calls.map(([url]) => url).sort()).toEqual(overviewRequests);
+    await user.click(nav.getByRole("link", {name: "Calendar"}));
+    await screen.findByRole("heading", {name: "Calendar"});
+    load.mockClear();
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(load.mock.calls.filter(([url]) => overviewRequests.includes(url))).toHaveLength(0);
   });
 
   it("opens a fresh hosted chart before the summary and keeps it mounted as daily ranges arrive", async () => {
@@ -221,6 +274,7 @@ describe("Vane", () => {
     const load = vi.fn((url: string) => {
       if (url === "/api/market/summary") return summary;
       if (url === "/api/market/history/spy") return history;
+      if (url !== "/api/market/intraday?stream=1") return response({}, 404);
       return new Response(quotes, {headers: {"Content-Type": "text/event-stream; charset=utf-8"}});
     });
     vi.stubGlobal("fetch", load);
@@ -235,7 +289,7 @@ describe("Vane", () => {
     expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).toHaveTextContent("$105.00");
     expect(screen.getByRole("button", {name: "View Nasdaq-100 history"})).not.toHaveTextContent("%");
     expect(screen.getByRole("button", {name: /SPY drawdown/})).toBeDisabled();
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load.mock.calls.map(([path]) => path).sort()).toEqual([...overviewRequests, "/api/market/intraday?stream=1"].sort());
     expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
     expect(localStorage.getItem("disclosed.market-summary.v1")).toBeNull();
 
@@ -243,7 +297,7 @@ describe("Vane", () => {
       history: [{date: "2026-12-10", value: 101}]};
     await act(async () => { finishSummary(Response.json({as_of: "2026-12-10T23:00:00Z", partial_history: ["spy"],
       indicators: [spy], sectors: [], warnings: [], intraday_enabled: true})); });
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(4);
     expect(chart).toHaveTextContent("$105.00+3.96%");
     expect(within(chart).getByRole("img")).toBe(plot);
     await act(async () => { fireEvent.click(within(chart).getByText("All")); });
@@ -253,7 +307,7 @@ describe("Vane", () => {
     expect(within(chart).getByRole("img")).toBe(plot);
     expect(within(chart).getByText("1D")).toHaveAttribute("aria-pressed", "true");
     expect(within(chart).getByText("All")).toBeVisible();
-    expect(load).toHaveBeenCalledTimes(3);
+    expect(load).toHaveBeenCalledTimes(5);
     expect(localStorage.getItem("vane.market-spy.v1")).toBeNull();
   });
 
@@ -269,17 +323,22 @@ describe("Vane", () => {
     let finish!: (value: Response) => void;
     const summary = new Promise<Response>(resolve => { finish = resolve; });
     const bar = {date: "2026-12-11T14:30:00Z", open: 100, high: 106, low: 99, value: 105};
-    const load = vi.fn((path: string) => path === "/api/market/summary" ? summary :
-      response({configured: true, session: "2026-12-11", bars: {spy: [bar], qqq: []}, sectors: {}}));
+    const load = vi.fn((path: string) => {
+      if (path === "/api/market/summary") return summary;
+      if (path === "/api/market/intraday?stream=1") {
+        return response({configured: true, session: "2026-12-11", bars: {spy: [bar], qqq: []}, sectors: {}});
+      }
+      return response({}, 404);
+    });
     vi.stubGlobal("fetch", load);
     await act(async () => { render(<App/>); });
-    expect(load.mock.calls.map(([path]) => path).sort()).toEqual(["/api/market/intraday?stream=1", "/api/market/summary"]);
+    expect(load.mock.calls.map(([path]) => path).sort()).toEqual([...overviewRequests, "/api/market/intraday?stream=1"].sort());
     const chart = screen.getByRole("region", {name: "SPY history"});
     expect(chart).toHaveTextContent("$100.00");
     expect(chart).not.toHaveTextContent("$105.00");
     await act(async () => { finish(Response.json(saved)); });
     expect(chart).toHaveTextContent("$105.00");
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(4);
   });
 
   it("opens Market on SPY, reuses it for drawdowns and loads Shiller P/E only on selection", async () => {
@@ -314,7 +373,8 @@ describe("Vane", () => {
     expect(screen.getByRole("button", {name: "View S&P 500 history", pressed: true})).toBeVisible();
     expect(requested()).toEqual(["/api/market/summary", "/api/market/history/spy"]);
     const drawdown = screen.getByRole("button", {name: /SPY drawdown/});
-    expect(drawdown).toHaveTextContent("-20.05%ATH $200.00");
+    expect(drawdown).toHaveTextContent("-20.05%");
+    expect(drawdown).toHaveTextContent("$200.00");
     await user.click(drawdown);
     expect(screen.getByLabelText("Drawdown details")).toHaveTextContent("All-time high$200.00High dateJan 1, 2024");
     await user.click(screen.getByRole("button", {name: "View Shiller P/E history"}));
@@ -433,33 +493,37 @@ describe("Vane", () => {
     vi.stubGlobal("fetch", (url: string) => url === "/api/market/summary" ? market() : response({events: [], warnings: []}));
     render(<App/>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Source unavailable");
-    await user.click(screen.getByRole("button", {name: "Refresh market data"}));
+    await user.click(screen.getByRole("button", {name: "Retry"}));
     expect(await screen.findByRole("alert")).toHaveTextContent("Request failed (503)");
   });
 
   it("preserves the last market summary on failed or malformed refreshes until recovery", async () => {
+    vi.useFakeTimers({toFake: ["Date"]});
     const user = userEvent.setup();
     const summary = (as_of: string, day_pct: number) => ({
       as_of, indicators: [], partial_history: [], warnings: [],
       sectors: [{ticker: "XLK", name: "Technology", day_pct, month_pct: 2, ytd_pct: 3}],
     });
-    vi.stubGlobal("fetch", vi.fn()
+    const market = vi.fn()
       .mockResolvedValueOnce(await response(summary("2026-12-08", 1)))
       .mockResolvedValueOnce(await response({detail: "Data unavailable"}, 404))
       .mockResolvedValueOnce(await response({indicators: null}))
       .mockResolvedValueOnce(await response({...summary("2026-12-09", 0), sectors: []}))
-      .mockResolvedValueOnce(await response(summary("2026-12-09", 2))));
+      .mockResolvedValueOnce(await response(summary("2026-12-09", 2)));
+    vi.stubGlobal("fetch", (url: string) => url === "/api/market/summary" ? market() : response({}, 404));
     render(<App/>);
     expect(await screen.findByText("+1.00%")).toBeVisible();
-    const refresh = screen.getByRole("button", {name:"Refresh market data"});
+    expect(screen.queryByRole("button", {name: /Refresh|Retry/})).toBeNull();
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
     for (const error of ["Data unavailable", "Invalid market summary", "No market data returned"]) {
-      await user.click(refresh);
       expect(await screen.findByRole("alert")).toHaveTextContent("Showing earlier data. " + error);
       expect(screen.getByText("+1.00%")).toBeVisible();
+      await user.click(screen.getByRole("button", {name: "Retry"}));
     }
-    await user.click(refresh);
     expect(await screen.findByText("+2.00%")).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button", {name: "Retry"})).toBeNull();
   });
 
   it("opens Calendar on demand and selects reports across the new year", async () => {
@@ -472,7 +536,7 @@ describe("Vane", () => {
     const nav = within(screen.getByRole("navigation", { name: "Primary navigation" }));
     const calendar = nav.getByRole("link", { name: "Calendar" });
     expect(calendar).toHaveAttribute("href", "/?view=calendar");
-    const requests = () => fetchMock.mock.calls.map(([url]) => url).filter(url => url !== "/api/market/summary").sort();
+    const requests = () => fetchMock.mock.calls.map(([url]) => url).filter(url => !overviewRequests.includes(String(url))).sort();
     expect(requests()).toEqual([]);
 
     await user.click(calendar);
@@ -788,7 +852,7 @@ describe("Vane", () => {
     render(<App />);
     expect(await screen.findByRole("heading", {name: "Market overview"})).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe("/");
-    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(["/api/market/summary"]);
+    expect(fetchMock.mock.calls.map(([url]) => url).sort()).toEqual(overviewRequests);
   });
 
   it("syncs navigation when a legacy ticker URL appears in browser history", async () => {

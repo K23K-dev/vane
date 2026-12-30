@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import { holdingPlot, pricePlot } from "./signalPlot";
 import { formatDate, signedPct } from "../../lib/format";
@@ -26,7 +26,7 @@ function tone(outcome:Outcome | null) {
 }
 
 type Props = {
-  prices:Observation[]; rows:Episode[]; archiveNotice?:string;
+  prices:Observation[]; rows:Episode[]; archiveNotice?:ReactNode;
   selected:number; select:(index:number) => void;
 };
 
