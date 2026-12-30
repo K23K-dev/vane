@@ -7,8 +7,8 @@ import { parseImport, templateCsv } from "../features/screener/importValues";
 
 it("isolates issuer, ETF and bond lists while sharing daily measures", () => {
   const ids = (asset: "stock" | "etf" | "bond", scope = "") => pickerMetricsFor(asset, scope).map(m => m.id);
-  expect(ids("stock")).toEqual(expect.arrayContaining(["S162", "S096", "S049", "S909"]));
-  expect(ids("etf")).toEqual(expect.arrayContaining(["E109", "S096", "S049", "S909"]));
+  expect(ids("stock")).toEqual(expect.arrayContaining(["S162", "S096", "S041", "S909"]));
+  expect(ids("etf")).toEqual(expect.arrayContaining(["E109", "S096", "S041", "S909"]));
   expect(ids("etf")).not.toContain("S162");
   expect(ids("stock")).not.toContain("E109");
   expect(ids("bond")).not.toContain("S096");
@@ -19,20 +19,24 @@ it("isolates issuer, ETF and bond lists while sharing daily measures", () => {
     .toEqual(["symbol", "B905", "B028"]);
 });
 
-it("keeps extended-hours prices and changes while removing volumes from both lists", () => {
+it("excludes every extended-hours field and ETF alias while keeping regular-session metrics", () => {
+  const retired = Array.from({length: 17}, (_, i) => "S0" + (49 + i));
+  const rules = retired.map((key): Rule => ({key, op: "show", value: 0}));
   for (const asset of ["stock", "etf"] as const) {
     const ids = pickerMetricsFor(asset).map(m => m.id);
-    const hours = visibleColumns(asset, "Extended hours", []);
-    for (const key of ["S064", "S056", "S054", "S049"]) {
-      expect(ids).toContain(key);
-      expect(hours).toContain(key);
-    }
-    for (const key of ["S055", "S065"]) {
+    const views = viewsFor(asset);
+    const columns = Object.values(views).flat();
+    expect(views).not.toHaveProperty("Extended hours");
+    expect(visibleColumns(asset, "Overview", rules)).toEqual(visibleColumns(asset, "Overview", []));
+    for (const [index, key] of retired.entries()) {
       expect(ids).not.toContain(key);
-      expect(ids.map(id => etfIds[id])).not.toContain(etfIds[key]);
+      expect(ids).not.toContain("E0" + (42 + index));
+      expect(etfIds).not.toHaveProperty(key);
       expect(pickerFields.has(key)).toBe(false);
+      expect(columns).not.toContain(key);
     }
-    expect(ids).toContain("S046");
+    expect(ids).toEqual(expect.arrayContaining(["S032", "S044", "S046", "S102", "S909"]));
+    for (const key of ["S032", "S044"]) expect(pickerFields.get(key)?.metric.group).toBe("Market data");
   }
 });
 

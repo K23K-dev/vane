@@ -32,7 +32,7 @@ def test_checked_in_browser_catalog_and_implementation_ledger_are_reproducible()
     assert catalog.TRACKER.read_text(encoding="utf-8") == ledger, "Run python -m scripts.build_screener_catalog"
 
 
-def test_every_audited_filter_has_one_matching_browser_field_and_documented_method():
+def test_audited_filters_document_retirements_and_match_the_browser_catalog():
     with (catalog.DOCS / "filters.csv").open(encoding="utf-8-sig", newline="") as source:
         audit = list(csv.DictReader(source))
     with catalog.TRACKER.open(encoding="utf-8-sig", newline="") as source:
@@ -49,7 +49,10 @@ def test_every_audited_filter_has_one_matching_browser_field_and_documented_meth
     assert set(daily) == {r["key"] for r in ledger if r["implementation"] == "Daily"}
     definitions, aliases = catalog.CATALOG.read_text(encoding="utf-8").split("export const etfIds")
     etf_ids = json.loads(aliases.split("=", 1)[1].strip().removesuffix(";"))
-    assert etf_ids == {r["key"]: r["audit_id"] for r in ledger if r["key"] != r["audit_id"]}
+    assert etf_ids == {r["key"]: r["audit_id"] for r in ledger
+                       if r["key"] != r["audit_id"] and r["implementation"] != "Retired"}
+    retired = {f"S{i:03}" for i in range(49, 66)} | {f"E{i:03}" for i in range(42, 59)}
+    assert {r["audit_id"] for r in ledger if r["implementation"] == "Retired"} == retired
     extended = {}
     for line in definitions.splitlines():
         if line.strip().startswith('"'):
@@ -66,6 +69,9 @@ def test_every_audited_filter_has_one_matching_browser_field_and_documented_meth
         )
         key, state = row["key"], row["implementation"]
         assert row["display"].strip() and row["method_or_gap"].strip(), row
+        if state == "Retired":
+            assert key not in extended and key not in daily and key not in etf_ids
+            continue
         assert state in {"Daily", "Mapped", "Import only"}, row
         if key != row["audit_id"]:
             # Only an ETF's shared price or technical entry can reuse a stock key.

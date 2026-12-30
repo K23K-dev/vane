@@ -4,9 +4,9 @@
 
 [Open the screener](http://127.0.0.1:8765/?view=screener) · [Coverage by filter](coverage.csv) · [Implementation register](implementation.csv) · [Original feasibility audit](README.md)
 
-**The screener offers 431 of the 491 audited entries** across 237 stock, 115 ETF and 79 bond filters. The original audit mapped 473. The [filter review](filter-review.md) lists the 42 retired entries and the reasons for each removal. The remaining 18 have no verified automated source. [The original follow-up](follow-up.md) preserves measurements for the initial 82 gaps.
+**The screener offers 401 of the 491 audited entries** across 222 stock, 100 ETF and 79 bond filters. The original audit mapped 473. The [filter review](filter-review.md) lists the 72 retired entries and the reasons for each removal. The remaining 18 have no verified automated source. [The original follow-up](follow-up.md) preserves measurements for the initial 82 gaps.
 
-The picker, comparisons and columns exclude modeled forecasts, stock IPO dates, the ETF U.S. venue flag, strategy and currency hedge, extended-hours volumes, bond ratings and guarantees. Exchange, analyst estimates, IPO offer price and pre-market and post-market prices and changes remain available. Extended-hours figures come from completed five-minute bars. LQD retains Call terms and source links.
+The stock and ETF screener uses regular-session data only. The picker, comparisons and columns exclude extended-hours fields, modeled forecasts, stock IPO dates, the ETF U.S. venue flag, strategy and currency hedge, bond ratings and guarantees. Exchange and analyst mean remain available through Add column. LQD retains Call terms and source links.
 
 ## Stock and ETF listing coverage
 
@@ -25,7 +25,7 @@ The ETF screen includes Nasdaq, NYSE, NYSE Arca, Cboe BZX and TXSE. It follows t
 
 ## Original filter verification sample
 
-This historical table includes the 42 retired entries. The counts measure methods and sample coverage before the picker cleanup. The live menu also includes Vane-specific fields outside the audit.
+This historical table includes the 72 retired entries. The counts measure methods and sample coverage before the picker cleanup. The live menu also includes Vane-specific fields outside the audit.
 
 | Menu | Audited | Automated path | At least one value | Unavailable |
 | --- | ---: | ---: | ---: | ---: |
@@ -36,7 +36,7 @@ This historical table includes the 42 retired entries. The counts measure method
 
 The run used no supplemental imports. The fixed regression sample uses [44 stocks](reference-stocks.txt) and [44 ETFs](reference-etfs.txt) at the December 28 close to keep the measurements comparable. The application uses the full exchange lists above. For bonds it counted an entry once if any Treasury or either corporate holdings list had a value. Observations include valid zero and false values. The separate LQD and HYG columns carry their own dates and counts. A blank populated count marks an unavailable field, recorded as CSV-only in the original audit. A zero means no observation in that list, which also applies to fields specific to a different bond list. Detailed observations appear in [coverage.csv](coverage.csv).
 
-- **Daily data** covered all 143 selectable outputs for each of 88 symbols. Price above the 200-day SMA together with 14-day RSI between 40 and 65 yielded 24 stocks and 15 ETFs on that date. The same 58 families appear in both menus. Other shared fields bring the total to 79 paired definitions across the two menus.
+- **Daily data** covered all 143 selectable outputs for each of 88 symbols. Price above the 200-day SMA together with 14-day RSI between 40 and 65 yielded 24 stocks and 15 ETFs on that date. The same 58 families appear in both menus. The initial audit counted 79 paired definitions. Removing the 17 extended-hours measures leaves 62 shared definitions.
 - **Treasuries** returned 465 CUSIPs on December 29, including 455 monthly balances and 180 historical buyback yields. The Fed curve supported 173 F-spreads and Z-spreads and 135 G-spreads. Maturity on or after January 1, 2050 returned 35 issues.
 - **Corporate holdings** used December 28 issuer files. LQD returned 3,214 positions. HYG returned 1,326 of 1,328 fixed-income lines. One excluded position had matured and one had zero price. Four retained HYG positions lacked usable yields and duration. These are fund positions. A security may occur in both portfolios.
 - **Six mapped entries** lacked observations in those lists. Pre-market and post-market volumes S055, S065, E048 and E058 failed the volume checks. E102 needs a fund with a reviewed signed daily target. A separate API test with explicit symbols returned +3× for TQQQ, −3× for SQQQ and +3× for SOXL. The Treasury FRN reset B077 needs a qualifying announced reset.
@@ -70,7 +70,7 @@ Stocks, ETFs and bonds start with up to 50 matches. As the last five rows come i
 | Area | Data and implementation | Limits and interpretation |
 | --- | --- | --- |
 | [Daily prices and technicals](phase-1.md) | Yahoo daily chart bars, SPY benchmark, Vane session calendar and Treasury rates. [Daily calculations](../../backend/screener/metrics.py) and [technicals](../../backend/screener/technicals.py) | Completed U.S. closes. The 1M, 2M and 3M selector changes return, drawdown, Sharpe and trend independently of indicator lookbacks. |
-| [Session calculations](../../backend/screener/sessions.py) | Five-minute Yahoo chart bars and daily candle geometry. Relative volume at close divides final-slot volume by the average of ten previous matching slots. VWAP weights typical prices by volume. RSI 14 starts at the session open. | Regular slots must be complete for VWAP and intraday RSI. Pre-market runs from 04:00 to the open, post-market from close until 20:00 Eastern or 17:00 on early closes. Only completed bars are eligible. Extended-hours volume remains outside the picker. |
+| [Session calculations](../../backend/screener/sessions.py) | Five-minute Yahoo chart bars and daily candle geometry. Relative volume at close divides final-slot volume by the average of ten previous matching slots. VWAP weights typical prices by volume. RSI 14 starts at the session open. | VWAP and intraday RSI require complete regular-session bars. Last regular print and relative volume at close appear under Market data. The screener does not request pre-market or post-market bars. |
 | [Issuer identity](registration.md) | Yahoo quote summary, reported earnings timestamps, current index membership and reviewed SEC records for 44 reviewed tickers | A single observed U.S. venue is a limited alternative for a primary listing. No historical membership reconstruction. |
 | [Stock statements and estimates](issuers.md) | Annual, quarterly and trailing Yahoo financial series, summary and distribution data. Dates S900–S903 identify trailing, annual, forecast and balance periods. | Reporting currencies and periods must align. The 20 [modeled scenarios](estimates.md) remain documented for the original audit only. S120 uses matched bank revenue and credit-loss provisions. |
 | [ETF profiles and distributions](funds.md) | Yahoo summaries, price and distribution events, iShares data and reviewed fund mandates | NAV, portfolio data, costs and distributions can have different dates. Inverse and leveraged objectives apply to the stated daily period. |
@@ -111,7 +111,7 @@ The [loader](../../web/src/features/screener/useScreener.ts) cancels obsolete re
 
 ## Maintaining the catalog
 
-The [original catalog](filters.csv) and [source register](sources.csv) preserve the feasibility work. `Daily` in [implementation.csv](implementation.csv) means the shared daily engine. `Mapped` means a backend registry provides a defined method. `Import only` is a historical designation for a field without an automated source. The screener omits those fields. Search the `display` and `method_or_gap` columns for substitutions. Shared ETF entries use the corresponding stock calculation key. The browser also accepts the original ETF ID when searching.
+The [original catalog](filters.csv) and [source register](sources.csv) preserve the feasibility work. `Daily` in [implementation.csv](implementation.csv) means the shared daily engine. `Mapped` means a backend registry provides a defined method. `Retired` preserves the 34 stock and ETF entries for extended hours in the audit without generating browser fields or import options. `Import only` is a historical designation for a field without an automated source. The screener omits those fields. Search the `display` and `method_or_gap` columns for substitutions. Shared ETF entries use the corresponding stock calculation key. The browser also accepts the original ETF ID when searching.
 
 Edit the relevant Python registry and [catalog generator](../../scripts/build_screener_catalog.py), then regenerate [extended.ts](../../web/src/features/screener/extended.ts) and the implementation register. The original daily families and their variants are in [catalog.ts](../../web/src/features/screener/catalog.ts). Keep the raw registry for audit scripts. Use `pickerMetricsFor` and `pickerFields` in interactive controls. Their shared predicate `isSelectableMetric` excludes retired and import-only entries. When changing bond coverage, review the list-specific filters in that file and presets in [screen.ts](../../web/src/features/screener/screen.ts). Update the coverage checks and guide whenever an unavailable field gains an automatic source.
 

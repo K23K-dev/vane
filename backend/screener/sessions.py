@@ -1,7 +1,7 @@
-"""Observed five-minute bars for the daily screen. No quote or volume interpolation."""
+"""Regular-session five-minute bars for the daily screen."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, timedelta
 from math import isfinite
 from statistics import fmean
 
@@ -21,20 +21,10 @@ FIELDS = {
     "S909": ("number", "Wilder RSI at the daily close, seeded at the session open. Requires every regular five-minute slot.",
              "RSI 14 · 5 min"),
 }
-for i, label in enumerate(("Change %", "Change", "High", "Low", "Open", "Price", "Volume",
-                           "Change %", "Change", "Change from open %", "Change from open", "Gap %",
-                           "High", "Low", "Open", "Price", "Volume"), 49):
-    session = "post-market" if i <= 55 else "pre-market"
-    basis = "the same day's regular close" if i <= 55 else "the previous regular close"
-    unit = "percent" if "%" in label else "shares" if label == "Volume" else "usd" if "Change" in label else "price"
-    hint = f"{label} across observed {session} five-minute bars on the selected date."
-    if "Change" in label:
-        hint += " Last price versus " + ("first observed open" if "from" in label else basis) + "."
-    if "Gap" in label:
-        hint += " First observed open versus the previous regular close."
-    if "Volume" in label:
-        hint += " Withheld for zero-only data, gaps or ambiguous closing auction volume."
-    FIELDS[f"S{i:03}"] = (unit, hint)
+# Reject both shared metric keys and their ETF aliases on cache reads.
+RETIRED_SESSION_FIELDS = frozenset(
+    {f"S{i:03}" for i in range(49, 66)} | {f"E{i:03}" for i in range(42, 59)}
+)
 
 
 def candle(opens, highs, lows, closes) -> str:
@@ -74,8 +64,7 @@ def regular_slots(day: date):
         t += STEP
 
 
-def session_metrics(result: dict, symbol: str, asset: str, day: date, prior: float | None,
-                    close: float, now: datetime) -> dict:
+def session_metrics(result: dict, symbol: str, asset: str, day: date, now: datetime) -> dict:
     meta = result["meta"]
     kind = "ETF" if asset == "etf" else "EQUITY"
     if (meta.get("symbol"), meta.get("currency"), meta.get("dataGranularity"), meta.get("instrumentType")) != (
@@ -83,10 +72,12 @@ def session_metrics(result: dict, symbol: str, asset: str, day: date, prior: flo
     ):
         raise ValueError("Wrong intraday instrument")
     values = {}
+    slots = list(regular_slots(day))
+    end = regular_close(day)
     stamp = meta.get("regularMarketTime")
     if type(stamp) in (float, int):
         at = datetime.fromtimestamp(stamp, EASTERN)
-        if at.date() == day and at <= now:
+        if slots[0] <= at <= end and at <= now:
             values["S032"] = at.hour * 3600 + at.minute * 60 + at.second
 
     ticks = result["timestamp"]
@@ -99,39 +90,16 @@ def session_metrics(result: dict, symbol: str, asset: str, day: date, prior: flo
     bars = {}
     for ts, o, h, low, c, v in zip(ticks, *columns):
         t = datetime.fromtimestamp(ts, EASTERN)
-        # Exclude Yahoo's appended last quote, partial or misaligned bars.
+        # Older sessions only contribute their matching relative-volume slot.
         if t.date() > day or t + STEP > now or t.minute % 5 or t.second or t.microsecond:
+            continue
+        if t.date() == day:
+            if not slots[0] <= t < end:
+                continue
+        elif t.time() != slots[-1].time() or t >= regular_close(t.date()) or not trading_day(t.date()):
             continue
         if valid_ohlc(o, h, low, c):
             bars[t] = (o, h, low, c, v if type(v) is int and v >= 0 else None)
-    slots = list(regular_slots(day))
-    start, end = slots[0], regular_close(day)
-    pre = [bars[t] for t in sorted(bars) if start.replace(hour=4, minute=0) <= t < start]
-    after = end.replace(hour=17 if end.hour == 13 else 20)
-    post = [bars[t] for t in sorted(bars) if end <= t < after]
-    for data, anchor, index in ((pre, prior, 61), (post, close, 51)):
-        if not data:
-            continue
-        opening = data[0][0]
-        last = data[-1][3]
-        if anchor and anchor > 0:
-            change = 56 if index == 61 else 49
-            values[f"S{change:03}"] = (last / anchor - 1) * 100
-            values[f"S{change+1:03}"] = last - anchor
-            if index == 61:
-                values["S060"] = (opening / anchor - 1) * 100
-        if index == 61:
-            values.update(S058=(last / opening - 1) * 100, S059=last - opening)
-        for i, v in enumerate((max(b[1] for b in data), min(b[2] for b in data), opening, last), index):
-            values[f"S{i:03}"] = v
-        # Yahoo often places the closing auction in the 16:00 bucket, followed
-        # by zero placeholders. Do not report that auction as post-market flow.
-        measured = data[1:] if index == 51 and end in bars else data
-        expected = (after - end) // STEP - 1 if index == 51 else (start - start.replace(hour=4, minute=0)) // STEP
-        if len(measured) == expected and all(b[4] is not None and b[4] > 0 for b in measured):
-            volume = sum(b[4] for b in measured)
-            if volume > 0:
-                values[f"S{index+4:03}"] = volume
 
     regular = [bars.get(t) for t in slots]
     if all(b and b[4] is not None for b in regular):
@@ -147,9 +115,7 @@ def session_metrics(result: dict, symbol: str, asset: str, day: date, prior: flo
     if slot in bars and bars[slot][4] is not None:
         baseline = []
         for t in sorted(bars, reverse=True):
-            if t.date() >= day or t.time() != slot.time() or t >= regular_close(t.date()) or not trading_day(t.date()):
-                continue
-            if bars[t][4] is not None:
+            if t.date() < day and bars[t][4] is not None:
                 baseline.append(bars[t][4])
             if len(baseline) == 10:
                 if sum(baseline):

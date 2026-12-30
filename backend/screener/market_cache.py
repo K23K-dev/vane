@@ -16,7 +16,7 @@ from fastapi import HTTPException, Response
 
 from backend.cache import DiskCache
 from backend.market.sessions import EASTERN, latest_close_check
-from .details import DETAILS, decorate, detail_key
+from .details import DETAILS, decorate, detail_key, strip_extended
 
 log = logging.getLogger(__name__)
 DATABASE = "screener-market-v1.sqlite3"
@@ -81,6 +81,13 @@ def save_patches(cache, asset, stamp, kind, directory, items, *, legacy=False):
         log.debug("Could not index screener pages", exc_info=True)
 
 
+def regular_detail_payload(payload: str) -> str:
+    """Strip obsolete session metrics from older local and remote cache entries."""
+    item = json.loads(payload)
+    clean = strip_extended(item)
+    return payload if clean is item else json.dumps(clean, separators=(",", ":"), allow_nan=False)
+
+
 def _read(cache, now, as_of, kind, asset, directory, symbols=None):
     stamp = as_of.isoformat()
     path = cache.root / DATABASE
@@ -97,7 +104,7 @@ def _read(cache, now, as_of, kind, asset, directory, symbols=None):
             with closing(sqlite3.connect(path, timeout=0.3)) as db:
                 for symbol, basis, payload in db.execute(query, args):
                     if symbol in directory and basis == _key(asset, stamp, kind, symbol, directory[symbol]):
-                        records[symbol] = payload
+                        records[symbol] = regular_detail_payload(payload) if kind == "details" else payload
     except (OSError, sqlite3.Error):
         log.debug("Could not read screener index", exc_info=True)
         return {}
@@ -123,22 +130,12 @@ def cached_market(cache: DiskCache, now: datetime, as_of: date, kind: str, asset
     return Response(content=body, media_type="application/json")
 
 
-def _bind_legacy_details(metrics, row):
-    """Old keys omitted the venue and prior close. Rebase premarket changes on the directory."""
-    venue, _, _, prior = row
+def _matches_legacy_venue(metrics, row):
+    """Old cache keys omitted the exchange. Verify it against the directory."""
     source = metrics.get("S005") or metrics.get("E007")
     venues = {"NYSEArca": "NYSE Arca", "Cboe US": "Cboe BZX",
               "NasdaqGM": "NASDAQ", "NasdaqGS": "NASDAQ", "NasdaqCM": "NASDAQ"}
-    if venues.get(source, source) != venue:
-        return False
-    for field in ("S056", "S057", "S060"):
-        metrics.pop(field, None)
-    if prior and prior > 0 and "S064" in metrics:
-        metrics["S056"] = (metrics["S064"] / prior - 1) * 100
-        metrics["S057"] = metrics["S064"] - prior
-        if "S063" in metrics:
-            metrics["S060"] = (metrics["S063"] / prior - 1) * 100
-    return True
+    return venues.get(source, source) == row[0]
 
 
 def seed(cache: DiskCache, now: datetime, asset: str, kind: str) -> None:
@@ -160,7 +157,7 @@ def seed(cache: DiskCache, now: datetime, asset: str, kind: str) -> None:
             if not isinstance(item, dict) or not isinstance(item.get("metrics"), dict):
                 continue
             if kind == "details":
-                if legacy and not _bind_legacy_details(item["metrics"], row):
+                if legacy and not _matches_legacy_venue(item["metrics"], row):
                     continue
                 item = decorate(asset, stamp, symbol, item)
             items[symbol] = item

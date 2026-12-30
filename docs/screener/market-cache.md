@@ -21,13 +21,13 @@ The `patches` table uses `(session, asset, kind, symbol)` as its primary key. It
 | History | Venue and close | 24 hours |
 | Details | Venue, close, sector and prior close | 15 minutes on the session date in Eastern time, otherwise 24 hours |
 
-These age limits apply to the local files. Neon can reuse a fixed session’s history beyond 24 hours when the listing and closing price still match. Remote details keep their source expiry so a reload cannot extend the life of an after-hours quote.
+These age limits apply to the local files. Neon can reuse a fixed session’s history beyond 24 hours when the listing and closing price still match. Remote details keep their source expiry. Before serving cached details from files, SQLite or Neon, the backend strips all pre-market and post-market fields, including the shared keys (S049–S065) and their ETF aliases (E042–E058).
 
 The index duplicates JSON from the file cache. A local seed used about 28 MB of SQLite storage. Returning 2,084 stock histories took about 21 MB of uncompressed JSON in one response. Both sizes vary with coverage. Writes delete older sessions. SQLite can retain the freed space for reuse.
 
 ## Seed and test
 
-From the repository root, run the optional offline seed after a current directory has been cached. It prints counts per asset and kind, preserves file ages, checks legacy venues and recalculates premarket changes against the current prior close. New pages populate the index automatically.
+From the repository root, run the optional offline seed after a current directory has been cached. It prints counts per asset and kind, preserves file ages, checks legacy venues and removes retired fields. New pages populate the index automatically.
 
 ```powershell
 .\.venv\Scripts\python.exe -m backend.screener.market_cache

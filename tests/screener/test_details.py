@@ -48,7 +48,7 @@ def feeds(monkeypatch):
         if section == "quoteSummary":
             return summary(symbol, "ETF" if "fundProfile" in params["modules"] else "EQUITY")
         if section == "chart":
-            assert params == {"range": "1mo", "interval": "5m", "includePrePost": "true"}
+            assert params == {"range": "1mo", "interval": "5m", "includePrePost": "false"}
             return {"symbol": symbol}
         raise AssertionError(section)
 
@@ -169,13 +169,27 @@ def test_stock_page_preserves_daily_snapshot_and_remaps_reporting_dates(cache, f
     assert [metrics[f"S{i}"] for i in range(900, 904)] == ["2026-09-30", "2025-12-31", "2026-12-31", "2026-06-30"]
     assert set(metrics).isdisjoint({"period", "annual", "forecast", "balance", "S9001", "S9002", "S9003"})
     assert metrics["S126"] == 12345 and metrics["S102"] == 100.55 and metrics["S009"] == "S&P 500 / Nasdaq-100"
-    feeds.intraday.assert_called_once_with({"symbol": "ABC"}, "ABC", "stock", date.fromisoformat(DAY),
-                                           98.125, 100.004, NOW)
+    feeds.intraday.assert_called_once_with({"symbol": "ABC"}, "ABC", "stock", date.fromisoformat(DAY), NOW)
     feeds.fund.assert_not_called()
     assert details.details_page(cache, snapshot, 0, False, NOW + timedelta(minutes=5)) == result
     feeds.report.assert_called_once()
     feeds.quotes.assert_called_once()
     assert feeds.members.call_count == 2
+
+
+@pytest.mark.parametrize("asset", ["stock", "etf"])
+def test_cached_details_drop_retired_metrics_without_refetching_regular_data(asset, cache, feeds, snapshot):
+    snapshot["asset"] = asset
+    retired = {f"S{i:03}": 123 for i in range(49, 66)}
+    if asset == "etf":
+        retired.update({f"E{i:03}": 123 for i in range(42, 59)})
+    original = {"metrics": {**retired, "S102": 105.50},
+                "missing": [], "retrieved": NOW.isoformat()}
+    key = details.detail_key(asset, DAY, "ABC", 100.0, "Technology")
+    cache.put_json(details.DETAILS, key, original)
+    found = details.details_page(cache, snapshot, 0, False, NOW)["items"]["ABC"]
+    assert found == {**original, "metrics": {"S102": 105.50}}
+    feeds.fetch.assert_not_called()
 
 
 def test_price_and_sector_changes_invalidate_only_the_detail_row(cache, feeds, snapshot):
@@ -270,11 +284,16 @@ def test_definition_builder_maps_session_ids_and_date_fields_without_upstream_ca
     ledger = list(DictReader(StringIO(tracking)))
     assert len(ledger) == 491
     assert len({r["audit_id"] for r in ledger}) == 491
-    for key in ("S032", "S044", "S049", "S065", "S075", "S102"):
+    for key in ("S032", "S044", "S075", "S102"):
         matching = [r for r in ledger if r["key"] == key]
         assert {r["asset"] for r in matching} == {"Stock", "ETF"}
         assert all(r["implementation"] == "Mapped" for r in matching)
         assert f'"{key}": ["both"' in browser
+    for key in (f"S{i:03}" for i in range(49, 66)):
+        matching = [r for r in ledger if r["key"] == key]
+        assert {r["asset"] for r in matching} == {"Stock", "ETF"}
+        assert all(r["implementation"] == "Retired" for r in matching)
+        assert f'"{key}":' not in browser
     for key in ("S900", "S901", "S902", "S903"):
         assert f'"{key}": ["stock"' in browser
         assert all(r["audit_id"] != key for r in ledger)

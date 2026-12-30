@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 from backend.screener.details import FIELDS as SECURITY
-from backend.screener.sessions import FIELDS as SESSION
+from backend.screener.sessions import FIELDS as SESSION, RETIRED_SESSION_FIELDS
 from backend.screener.credit import FIELDS as CREDIT
 from backend.screener.offering import FIELDS as OFFERS
 from backend.screener.indentures import FIELDS as TERMS
@@ -27,7 +27,7 @@ SHORT = {
     "S162": "Market cap", "S164": "P/B", "S168": "P/E TTM", "S169": "Forward P/E",
     "S174": "P/S", "S182": "Revenue growth", "S220": "Net margin", "S233": "ROE",
     "S259": "Div yield", "S214": "Gross margin", "S203": "EBITDA margin", "S224": "Operating margin",
-    "S900": "TTM through", "S049": "Post Δ %", "S054": "Post price", "S056": "Pre Δ %", "S064": "Pre price",
+    "S900": "TTM through",
     "E107": "Assets", "E109": "Expenses", "E113": "NAV", "E115": "Top 10 %", "E120": "Ann. income %",
     "E118": "Frequency", "E121": "Ann. income", "E112": "NAV return 1Y", "E909": "Cash yield 12M",
     "B009": "Type", "B015": "Maturity", "B082": "Coupon", "B069": "Outstanding", "B900": "Balance date",
@@ -149,6 +149,11 @@ def build():
         key = shared.get((r["category"], r["name"]), r["id"])
         if key != r["id"] and r["asset"] != "ETF":
             key = r["id"]
+        if key in RETIRED_SESSION_FIELDS:
+            # Preserve the original audit rows without exposing retired fields as CSV inputs.
+            writer.writerow([r["id"], r["asset"], r["category"], r["name"], "Retired", key, r["name"],
+                             "Screener uses regular-session data only.", "Removed", "filter-review.md"])
+            continue
         if key != r["id"]:
             aliases[key] = r["id"]
         matches = key in shared.values() and lookup[key]["status"] == "Ready"
@@ -172,7 +177,7 @@ def build():
         name = alias[0] if alias else origin["name"]
         group = origin.get("category") or {"S": "Financials", "E": "Analysis", "B": "Treasury events"}[key[0]]
         if key in SESSION:
-            group = "Technicals" if key in {"S075", "S102", "S909"} else "Extended hours"
+            group = "Technicals" if key in {"S075", "S102", "S909"} else "Market data"
         if key in CORPORATE:
             group = "Fund holdings"
         if key == "B907":

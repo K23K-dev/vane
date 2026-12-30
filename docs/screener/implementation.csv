@@ -47,23 +47,23 @@ S045,Stock,Market data,Volatility,Daily,S045,Volatility,"One day uses 100 × tru
 S046,Stock,Market data,Volume,Daily,S046,Volume,Read selected regular bar volume. Sum daily volumes for a longer completed period.,Yahoo daily chart,phase-1.md
 S047,Stock,Market data,Volume change %,Daily,S047,Volume change %,100 × (V/V1 − 1).,Yahoo daily chart,phase-1.md
 S048,Stock,Market data,Volume change,Daily,S048,Volume change,V − V1 shares.,Yahoo daily chart,phase-1.md
-S049,Stock,Market data,Post-market change %,Mapped,S049,Post-market change %,Change % across observed post-market five-minute bars on the selected date. Last price versus the same day's regular close.,Yahoo 5-minute chart + daily close,implementation.md
-S050,Stock,Market data,Post-market change,Mapped,S050,Post-market change,Change across observed post-market five-minute bars on the selected date. Last price versus the same day's regular close.,Yahoo 5-minute chart + daily close,implementation.md
-S051,Stock,Market data,Post-market high,Mapped,S051,Post-market high,High across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S052,Stock,Market data,Post-market low,Mapped,S052,Post-market low,Low across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S053,Stock,Market data,Post-market open,Mapped,S053,Post-market open,Open across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S054,Stock,Market data,Post-market price,Mapped,S054,Post-market price,Price across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S055,Stock,Market data,Post-market volume,Mapped,S055,Post-market volume,"Volume across observed post-market five-minute bars on the selected date. Withheld for zero-only data, gaps or ambiguous closing auction volume.",Yahoo 5-minute chart + daily close,implementation.md
-S056,Stock,Market data,Pre-market change %,Mapped,S056,Pre-market change %,Change % across observed pre-market five-minute bars on the selected date. Last price versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-S057,Stock,Market data,Pre-market change,Mapped,S057,Pre-market change,Change across observed pre-market five-minute bars on the selected date. Last price versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-S058,Stock,Market data,Pre-market change from open %,Mapped,S058,Pre-market change from open %,Change from open % across observed pre-market five-minute bars on the selected date. Last price versus first observed open.,Yahoo 5-minute chart + daily close,implementation.md
-S059,Stock,Market data,Pre-market change from open,Mapped,S059,Pre-market change from open,Change from open across observed pre-market five-minute bars on the selected date. Last price versus first observed open.,Yahoo 5-minute chart + daily close,implementation.md
-S060,Stock,Market data,Pre-market gap %,Mapped,S060,Pre-market gap %,Gap % across observed pre-market five-minute bars on the selected date. First observed open versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-S061,Stock,Market data,Pre-market high,Mapped,S061,Pre-market high,High across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S062,Stock,Market data,Pre-market low,Mapped,S062,Pre-market low,Low across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S063,Stock,Market data,Pre-market open,Mapped,S063,Pre-market open,Open across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S064,Stock,Market data,Pre-market price,Mapped,S064,Pre-market price,Price across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-S065,Stock,Market data,Pre-market volume,Mapped,S065,Pre-market volume,"Volume across observed pre-market five-minute bars on the selected date. Withheld for zero-only data, gaps or ambiguous closing auction volume.",Yahoo 5-minute chart + daily close,implementation.md
+S049,Stock,Market data,Post-market change %,Retired,S049,Post-market change %,Screener uses regular-session data only.,Removed,filter-review.md
+S050,Stock,Market data,Post-market change,Retired,S050,Post-market change,Screener uses regular-session data only.,Removed,filter-review.md
+S051,Stock,Market data,Post-market high,Retired,S051,Post-market high,Screener uses regular-session data only.,Removed,filter-review.md
+S052,Stock,Market data,Post-market low,Retired,S052,Post-market low,Screener uses regular-session data only.,Removed,filter-review.md
+S053,Stock,Market data,Post-market open,Retired,S053,Post-market open,Screener uses regular-session data only.,Removed,filter-review.md
+S054,Stock,Market data,Post-market price,Retired,S054,Post-market price,Screener uses regular-session data only.,Removed,filter-review.md
+S055,Stock,Market data,Post-market volume,Retired,S055,Post-market volume,Screener uses regular-session data only.,Removed,filter-review.md
+S056,Stock,Market data,Pre-market change %,Retired,S056,Pre-market change %,Screener uses regular-session data only.,Removed,filter-review.md
+S057,Stock,Market data,Pre-market change,Retired,S057,Pre-market change,Screener uses regular-session data only.,Removed,filter-review.md
+S058,Stock,Market data,Pre-market change from open %,Retired,S058,Pre-market change from open %,Screener uses regular-session data only.,Removed,filter-review.md
+S059,Stock,Market data,Pre-market change from open,Retired,S059,Pre-market change from open,Screener uses regular-session data only.,Removed,filter-review.md
+S060,Stock,Market data,Pre-market gap %,Retired,S060,Pre-market gap %,Screener uses regular-session data only.,Removed,filter-review.md
+S061,Stock,Market data,Pre-market high,Retired,S061,Pre-market high,Screener uses regular-session data only.,Removed,filter-review.md
+S062,Stock,Market data,Pre-market low,Retired,S062,Pre-market low,Screener uses regular-session data only.,Removed,filter-review.md
+S063,Stock,Market data,Pre-market open,Retired,S063,Pre-market open,Screener uses regular-session data only.,Removed,filter-review.md
+S064,Stock,Market data,Pre-market price,Retired,S064,Pre-market price,Screener uses regular-session data only.,Removed,filter-review.md
+S065,Stock,Market data,Pre-market volume,Retired,S065,Pre-market volume,Screener uses regular-session data only.,Removed,filter-review.md
 S066,Stock,Technicals,Aroon,Daily,S066,Aroon,For Up and Down use 100 × (n − bars since extreme)/n with highest H and lowest L over n+1 bars.,Yahoo daily chart,phase-1.md
 S067,Stock,Technicals,Average daily range,Daily,S067,Average daily range,SMA14(H−L) in dollars per share.,Yahoo daily chart,phase-1.md
 S068,Stock,Technicals,Average daily range %,Daily,S068,Average daily range %,100 × SMA14(H−L)/C.,Yahoo daily chart,phase-1.md
@@ -301,23 +301,23 @@ E038,ETF,Market data,Volatility,Daily,S045,Volatility,"One day uses 100 × true 
 E039,ETF,Market data,Volume,Daily,S046,Volume,Read selected regular bar volume. Sum daily volumes for a longer completed period.,Yahoo daily chart,phase-1.md
 E040,ETF,Market data,Volume change %,Daily,S047,Volume change %,100 × (V/V1 − 1).,Yahoo daily chart,phase-1.md
 E041,ETF,Market data,Volume change,Daily,S048,Volume change,V − V1 shares.,Yahoo daily chart,phase-1.md
-E042,ETF,Market data,Post-market change %,Mapped,S049,Post-market change %,Change % across observed post-market five-minute bars on the selected date. Last price versus the same day's regular close.,Yahoo 5-minute chart + daily close,implementation.md
-E043,ETF,Market data,Post-market change,Mapped,S050,Post-market change,Change across observed post-market five-minute bars on the selected date. Last price versus the same day's regular close.,Yahoo 5-minute chart + daily close,implementation.md
-E044,ETF,Market data,Post-market high,Mapped,S051,Post-market high,High across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E045,ETF,Market data,Post-market low,Mapped,S052,Post-market low,Low across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E046,ETF,Market data,Post-market open,Mapped,S053,Post-market open,Open across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E047,ETF,Market data,Post-market price,Mapped,S054,Post-market price,Price across observed post-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E048,ETF,Market data,Post-market volume,Mapped,S055,Post-market volume,"Volume across observed post-market five-minute bars on the selected date. Withheld for zero-only data, gaps or ambiguous closing auction volume.",Yahoo 5-minute chart + daily close,implementation.md
-E049,ETF,Market data,Pre-market change %,Mapped,S056,Pre-market change %,Change % across observed pre-market five-minute bars on the selected date. Last price versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-E050,ETF,Market data,Pre-market change,Mapped,S057,Pre-market change,Change across observed pre-market five-minute bars on the selected date. Last price versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-E051,ETF,Market data,Pre-market change from open %,Mapped,S058,Pre-market change from open %,Change from open % across observed pre-market five-minute bars on the selected date. Last price versus first observed open.,Yahoo 5-minute chart + daily close,implementation.md
-E052,ETF,Market data,Pre-market change from open,Mapped,S059,Pre-market change from open,Change from open across observed pre-market five-minute bars on the selected date. Last price versus first observed open.,Yahoo 5-minute chart + daily close,implementation.md
-E053,ETF,Market data,Pre-market gap %,Mapped,S060,Pre-market gap %,Gap % across observed pre-market five-minute bars on the selected date. First observed open versus the previous regular close.,Yahoo 5-minute chart + daily close,implementation.md
-E054,ETF,Market data,Pre-market high,Mapped,S061,Pre-market high,High across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E055,ETF,Market data,Pre-market low,Mapped,S062,Pre-market low,Low across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E056,ETF,Market data,Pre-market open,Mapped,S063,Pre-market open,Open across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E057,ETF,Market data,Pre-market price,Mapped,S064,Pre-market price,Price across observed pre-market five-minute bars on the selected date.,Yahoo 5-minute chart + daily close,implementation.md
-E058,ETF,Market data,Pre-market volume,Mapped,S065,Pre-market volume,"Volume across observed pre-market five-minute bars on the selected date. Withheld for zero-only data, gaps or ambiguous closing auction volume.",Yahoo 5-minute chart + daily close,implementation.md
+E042,ETF,Market data,Post-market change %,Retired,S049,Post-market change %,Screener uses regular-session data only.,Removed,filter-review.md
+E043,ETF,Market data,Post-market change,Retired,S050,Post-market change,Screener uses regular-session data only.,Removed,filter-review.md
+E044,ETF,Market data,Post-market high,Retired,S051,Post-market high,Screener uses regular-session data only.,Removed,filter-review.md
+E045,ETF,Market data,Post-market low,Retired,S052,Post-market low,Screener uses regular-session data only.,Removed,filter-review.md
+E046,ETF,Market data,Post-market open,Retired,S053,Post-market open,Screener uses regular-session data only.,Removed,filter-review.md
+E047,ETF,Market data,Post-market price,Retired,S054,Post-market price,Screener uses regular-session data only.,Removed,filter-review.md
+E048,ETF,Market data,Post-market volume,Retired,S055,Post-market volume,Screener uses regular-session data only.,Removed,filter-review.md
+E049,ETF,Market data,Pre-market change %,Retired,S056,Pre-market change %,Screener uses regular-session data only.,Removed,filter-review.md
+E050,ETF,Market data,Pre-market change,Retired,S057,Pre-market change,Screener uses regular-session data only.,Removed,filter-review.md
+E051,ETF,Market data,Pre-market change from open %,Retired,S058,Pre-market change from open %,Screener uses regular-session data only.,Removed,filter-review.md
+E052,ETF,Market data,Pre-market change from open,Retired,S059,Pre-market change from open,Screener uses regular-session data only.,Removed,filter-review.md
+E053,ETF,Market data,Pre-market gap %,Retired,S060,Pre-market gap %,Screener uses regular-session data only.,Removed,filter-review.md
+E054,ETF,Market data,Pre-market high,Retired,S061,Pre-market high,Screener uses regular-session data only.,Removed,filter-review.md
+E055,ETF,Market data,Pre-market low,Retired,S062,Pre-market low,Screener uses regular-session data only.,Removed,filter-review.md
+E056,ETF,Market data,Pre-market open,Retired,S063,Pre-market open,Screener uses regular-session data only.,Removed,filter-review.md
+E057,ETF,Market data,Pre-market price,Retired,S064,Pre-market price,Screener uses regular-session data only.,Removed,filter-review.md
+E058,ETF,Market data,Pre-market volume,Retired,S065,Pre-market volume,Screener uses regular-session data only.,Removed,filter-review.md
 E059,ETF,Technicals,Aroon,Daily,S066,Aroon,For Up and Down use 100 × (n − bars since extreme)/n with highest H and lowest L over n+1 bars.,Yahoo daily chart,phase-1.md
 E060,ETF,Technicals,Average daily range,Daily,S067,Average daily range,SMA14(H−L) in dollars per share.,Yahoo daily chart,phase-1.md
 E061,ETF,Technicals,Average daily range %,Daily,S068,Average daily range %,100 × SMA14(H−L)/C.,Yahoo daily chart,phase-1.md

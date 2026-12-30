@@ -35,7 +35,7 @@ The [ticker workflow](https://github.com/K23K-dev/vane/actions/workflows/refresh
 ## Read and write paths
 
 - `GET /api/screener` and `GET /api/screener?asset=etf` check the session in Neon. On a new publication they read the ranked listing rows and unpriced entries together. A matching publication timestamp permits reuse of the local copy. Check `directory.source` for `neon` or `local` and `directory.next_check` for the next deadline. The UI applies the positive-price rule after validating the full directory.
-- `GET /api/screener/market-cache` reads the SQLite index, then fills gaps with matching Neon patches. A history stays valid for its session and close. Detail data, including extended-hours values, expires after 15 minutes on the session date or 24 hours otherwise. Missing fields remain missing.
+- `GET /api/screener/market-cache` reads the SQLite index, then fills gaps with matching Neon patches. A history stays valid for its session and close. Legacy detail rows lose any pre-market and post-market fields on read. Detail data expires after 15 minutes on the session date or 24 hours otherwise. Missing fields remain missing.
 - `GET /api/screener/market-page` retrieves up to 15 symbols on demand. The original directory values accompany each background upload. A corrected price or venue blocks an older calculation from attaching to a different quote. Cached local results stay usable when an upload fails.
 - React ranks and filters loaded data locally. Opening a new advanced filter can still require free-provider requests for missing values. The SQL ranking example below measures stored values only. A database query time excludes loading the app, transferring data and calculating missing fields.
 

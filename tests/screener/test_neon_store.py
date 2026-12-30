@@ -123,6 +123,16 @@ def test_restore_only_matching_rows_and_preserve_local_results(local):
     assert records["ABC"] == payload
 
 
+def test_restored_neon_details_drop_legacy_extended_hours(local):
+    cache, db = local
+    basis = ["NYSE", 123.45, "Other", 122]
+    payload = json.dumps({"metrics": {"S064": 122, "S049": 1, "S044": 0.9}, "missing": []})
+    db.execute.return_value = [("ABC", *basis, payload)]
+    records = {}
+    store.restore_pages(cache, NOW, DAY, "details", "stock", {"ABC": basis}, records)
+    assert json.loads(records["ABC"]) == {"metrics": {"S044": 0.9}, "missing": []}
+
+
 def test_upload_uses_original_price_when_directory_changes(local):
     cache, db = local
     old = {"ABC": ["NYSE", 123, "Other", 122]}

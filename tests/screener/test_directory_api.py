@@ -237,7 +237,7 @@ def test_market_cache_returns_partial_details_and_accepts_retries(local, monkeyp
     client.get("/api/screener")
     cache = DiskCache(tmp_path)
     params = {"kind": "details", "as_of": DAY}
-    partial = {"metrics": {"S064": 151.75}, "missing": ["profile"], "retrieved": NOW.isoformat()}
+    partial = {"metrics": {"S102": 151.75}, "missing": ["profile"], "retrieved": NOW.isoformat()}
     full = {**partial, "metrics": {**partial["metrics"], "S168": 25}, "missing": []}
     fetch = Mock(side_effect=[{"items": {"ABC": item}} for item in (partial, full)])
     monkeypatch.setattr(details, "details_page", fetch)
@@ -256,13 +256,13 @@ def test_market_cache_returns_partial_details_and_accepts_retries(local, monkeyp
     assert client.get(CACHED, params=params).json()["items"] == {}
 
 
-def test_market_cache_offline_seed_checks_venue_rebases_prior_and_keeps_file_age(local, tmp_path):
+def test_market_cache_offline_seed_checks_venue_strips_extended_hours_and_keeps_file_age(local, tmp_path):
     client, _, _, history = local
     client.get("/api/screener")
     cache = DiskCache(tmp_path)
     key = f"stock:{DAY}:ABC:150:Technology"
     params = {"kind": "details", "as_of": DAY}
-    metrics = {"S005": "NYSE", "S057": 5, "S063": 148, "S064": 151, "S054": 152.1}
+    metrics = {"S005": "NYSE", "S057": 5, "S063": 148, "S064": 151, "S054": 152.1, "S102": 150}
     cache.put_json(details.DETAILS, key, {"metrics": metrics, "missing": []})
     market_cache.seed(cache, NOW, "stock", "details")
     assert client.get(CACHED, params=params).json()["items"] == {}
@@ -272,11 +272,24 @@ def test_market_cache_offline_seed_checks_venue_rebases_prior_and_keeps_file_age
     os.utime(cache._path(details.DETAILS, key), (expired_today, expired_today))
     market_cache.seed(cache, NOW, "stock", "details")
     item = client.get(CACHED, params=params).json()["items"]["ABC"]
-    assert item["missing"] == ["statements"] and item["metrics"]["S054"] == 152.1
-    assert item["metrics"]["S057"] == 2 and item["metrics"]["S056"] == pytest.approx(200 / 149)
+    assert item["missing"] == ["statements"] and item["metrics"]["S102"] == 150
+    assert not {f"S{i:03}" for i in range(49, 66)}.intersection(item["metrics"])
     api.datetime.now.return_value = datetime(2026, 12, 28, 19, tzinfo=EASTERN)
     assert client.get(CACHED, params=params).json()["items"] == {}
     history.assert_not_called()
+
+
+def test_old_sqlite_entries_return_only_regular_session_metrics(local, tmp_path):
+    client, *_ = local
+    client.get("/api/screener")
+    cache = DiskCache(tmp_path)
+    directory = market_cache.current_directory(cache, NOW, date.fromisoformat(DAY), "stock")
+    metrics = {**{f"S{i:03}": 1 for i in range(49, 66)}, "S102": 150}
+    market_cache.save_patches(cache, "stock", DAY, "details", directory,
+                              {"ABC": {"metrics": metrics, "missing": []}})
+    for route, extra in [(CACHED, {}), (PAGE, {"symbols": "ABC"})]:
+        data = client.get(route, params={"kind": "details", "as_of": DAY, **extra}).json()
+        assert data["items"]["ABC"]["metrics"] == {"S102": 150}
 
 
 def test_market_cache_expires_history_and_cleans_up_prior_sessions(local, tmp_path):

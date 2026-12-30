@@ -137,7 +137,7 @@ export function metricsFor(asset: Asset, scope?: string) {
 // Keep the full registry for coverage checks and legacy templates. All interactive
 // paths share this selection, including both aliases of each stock/ETF measure.
 const retiredMetrics = new Set([
-  "S012", "S055", "S065", // IPO date and extended-hours volumes
+  "S012", // IPO date
   "E013", "E014", "E098", // US venue flag, strategy and USD currency hedge
   "B059", "B089", "B090", // Guarantor, guarantee flag and guarantee type
 ]);

@@ -13,7 +13,7 @@ import httpx
 from backend.cache import DiskCache
 from backend.calendars.earnings import NASDAQ100, SP500, _constituents, _quotes, listing_exchange
 from backend.market.sessions import EASTERN
-from .sessions import session_metrics
+from .sessions import RETIRED_SESSION_FIELDS, session_metrics
 from .jurisdiction import COUNTRIES, SINGLE_VENUE, VENUES
 from .offering import offering_metrics
 from .supplement import supplement_metrics
@@ -148,7 +148,16 @@ def detail_key(asset, as_of, symbol, price, sector, venue=None, prior=None):
     return f"{key}:{venue}:{prior}" if venue else key
 
 
+def strip_extended(item):
+    """Keep valid cached detail data when retiring the old shared session fields."""
+    metrics = item["metrics"]
+    if RETIRED_SESSION_FIELDS.isdisjoint(metrics):
+        return item
+    return {**item, "metrics": {k: v for k, v in metrics.items() if k not in RETIRED_SESSION_FIELDS}}
+
+
 def decorate(asset, as_of, symbol, item):
+    item = strip_extended(item)
     if asset == "stock" and symbol in VENUES and item["metrics"].get("S005") == VENUES[symbol].upper():
         item = {**item, "metrics": {**item["metrics"], "S004": COUNTRIES[symbol],
                                       "S016": int(SINGLE_VENUE[symbol])}}
@@ -162,7 +171,7 @@ def details_page(cache: DiskCache, snapshot: dict, offset: int, refresh: bool, n
     asset, as_of = snapshot["asset"], snapshot["as_of"]
     day = date.fromisoformat(as_of)
     rows = {row["symbol"]: row for row in snapshot["rows"][offset:offset + PAGE]}
-    # Directory rows also bind the venue and the prior close used for pre-market changes.
+    # Preserve the directory cache key so existing regular-session data is reusable.
     keys = {s: detail_key(asset, as_of, s, r["price"], r["sector"], r.get("exchange"),
                           r.get("previous", {}).get("S038")) for s, r in rows.items()}
     expires = 900 if now.date() == day else 86400
@@ -197,10 +206,8 @@ def details_page(cache: DiskCache, snapshot: dict, offset: int, refresh: bool, n
             missing.append("profile")
         try:
             result = _fetch(f"v8/finance/chart/{symbol}", "chart", deadline,
-                            range="1mo", interval="5m", includePrePost="true")
-            prior = row.get("previous", {}).get("S038")
-            values.update(session_metrics(result, symbol, asset, day, prior,
-                                          row["metrics"].get("S038") or row["price"], now))
+                            range="1mo", interval="5m", includePrePost="false")
+            values.update(session_metrics(result, symbol, asset, day, now))
         except Exception as exc:
             log.debug("Screener bars %s failed (%s)", symbol, type(exc).__name__)
             missing.append("intraday")

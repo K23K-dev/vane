@@ -83,7 +83,7 @@ def main():
             for entry in entries:
                 if entry["asset"].lower() != asset:
                     continue
-                key = entry["key"] if entry["implementation"] != "Import only" else ""
+                key = entry["key"] if entry["implementation"] in {"Daily", "Mapped"} else ""
                 entry.update(checked=datetime.now(EASTERN).date().isoformat(),
                              as_of=snapshot["as_of"], returned=len(snapshot["rows"]),
                              populated=counts[key] if key else "")

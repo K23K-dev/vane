@@ -75,10 +75,10 @@ it("keeps prices aligned beside names when a wide table switches to fewer metric
 });
 
 const clickButton = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", {name}));
-function applyPrePrice() {
+function applyVwap() {
   clickButton("Add filter");
-  fireEvent.change(screen.getByRole("searchbox", {name: "Search filters"}), {target:{value:"Pre-market price"}});
-  clickButton(/^Pre-market price/);
+  fireEvent.change(screen.getByRole("searchbox", {name: "Search filters"}), {target:{value:"VWAP"}});
+  clickButton(/^VWAP/);
   fireEvent.change(screen.getByRole("spinbutton", {name:"Value"}), {target:{value:"1"}});
   clickButton("Apply");
 }
@@ -94,7 +94,7 @@ it.each(["stock", "etf"])("excludes unpriced %s listings before search and scans
       const symbols = params.get("symbols")!.split(",");
       requested.push(...symbols);
       return Response.json({asset:kind, as_of:directory.as_of,
-        items:Object.fromEntries(symbols.map(s => [s, {metrics:{S064: 21}}]))});
+        items:Object.fromEntries(symbols.map(s => [s, {metrics:{S102: 21}}]))});
     }
     const refresh = params.has("refresh");
     const rows = [0.01, refresh ? 12 : null, 0].map((price,i) => ({...directory.rows[i], price}));
@@ -115,7 +115,7 @@ it.each(["stock", "etf"])("excludes unpriced %s listings before search and scans
   fireEvent.change(search, {target:{value:"SYM1"}});
   expect(screen.queryByText("SYM1")).toBeNull();
   fireEvent.change(search, {target:{value:""}});
-  applyPrePrice();
+  applyVwap();
   await screen.findByText("SYM0");
   expect(requested).toEqual(["SYM0"]);
   expect(screen.queryByText(/missing data/i)).toBeNull();
@@ -137,13 +137,13 @@ it("only counts checked matches with missing values after the current search fin
     requested.push(symbol);
     await pending;
     return Response.json({asset:"stock",as_of:directory.as_of,
-      items:{[symbol]:{metrics:symbol === "F" ? {S064:19.7} : {}}}});
+      items:{[symbol]:{metrics:symbol === "F" ? {S102:19.7} : {}}}});
   });
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   const search = await screen.findByRole("searchbox", {name:"Search symbols"});
   fireEvent.change(search, {target:{value:"Ford"}});
-  applyPrePrice();
+  applyVwap();
   expect(screen.queryByText(/missing data/i)).toBeNull();
   await waitFor(() => expect(requested).toEqual(["F"]));
   expect(screen.queryByText(/missing data/i)).toBeNull();
@@ -165,12 +165,12 @@ it("retries only omitted symbols and flags a partial scan without claiming they 
     const symbols = new URL(url, "http://localhost").searchParams.get("symbols")!.split(",");
     requested.push(symbols);
     const symbol = symbols[0];
-    return Response.json({asset:"stock",as_of:directory.as_of,items:{[symbol]:{metrics:{S064:25}}}});
+    return Response.json({asset:"stock",as_of:directory.as_of,items:{[symbol]:{metrics:{S102:25}}}});
   });
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   await screen.findByText("SYM0");
-  applyPrePrice();
+  applyVwap();
   expect(await screen.findByRole("alert")).toHaveTextContent("Partial results");
   expect(requested).toEqual([["SYM0","SYM1","SYM2"],["SYM1","SYM2"]]);
   expect(screen.queryByText(/missing data/i)).toBeNull();
@@ -311,7 +311,7 @@ it("rejects wide wordmarks, keeps the monogram, and uses a sponsor mark for ETFs
   expect(test.container.querySelector("[data-loaded=true]")).toBeTruthy();
 })
 
-async function screenPreMarketPair(missing: "intraday" | "profile") {
+async function screenVwapPair(missing: "intraday" | "profile") {
   mockTableLayout();
   const requested: string[][] = [];
   vi.stubGlobal("fetch", async (url: string) => {
@@ -321,19 +321,19 @@ async function screenPreMarketPair(missing: "intraday" | "profile") {
     const symbols = new URL(url, "http://localhost").searchParams.get("symbols")!.split(",");
     requested.push(symbols);
     const items = Object.fromEntries(symbols.map(symbol => [symbol, symbol === "SYM0"
-      ? {metrics: {S064: 22.5}, missing: missing === "profile" ? ["profile"] : []}
+      ? {metrics: {S102: 22.5}, missing: missing === "profile" ? ["profile"] : []}
       : {metrics: {}, missing: [missing]}]));
     return Response.json({asset: "stock", as_of: directory.as_of, items});
   });
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   await screen.findByText("SYM0");
-  applyPrePrice();
+  applyVwap();
   return requested;
 }
 
-it("retries an intraday failure once and reports partial results without counting an unchecked price", async () => {
-  const requested = await screenPreMarketPair("intraday");
+it("retries an intraday failure once and reports partial results without counting an unchecked VWAP", async () => {
+  const requested = await screenVwapPair("intraday");
   expect(await screen.findByRole("alert")).toHaveTextContent(/partial results/i);
   expect(requested).toEqual([["SYM0", "SYM1"], ["SYM1"]]);
   expect(screen.getByText("$22.50")).toBeVisible();
@@ -341,14 +341,14 @@ it("retries an intraday failure once and reports partial results without countin
 });
 
 it("uses completed intraday checks even when the unrelated profile request failed", async () => {
-  const requested = await screenPreMarketPair("profile");
+  const requested = await screenVwapPair("profile");
   expect(await screen.findByText("1 missing data")).toBeVisible();
   expect(requested).toEqual([["SYM0", "SYM1"]]);
   expect(screen.getByText("$22.50")).toBeVisible();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("does not count an interrupted index detail request as a missing pre-market price", async () => {
+it("does not count an interrupted index detail request as a missing VWAP", async () => {
   mockTableLayout();
   vi.stubGlobal("fetch", async (url: string) => {
     if (url.includes("treasury")) return Response.json({rates: []});
@@ -365,13 +365,13 @@ it("does not count an interrupted index detail request as a missing pre-market p
   clickButton("Nasdaq-100");
   await screen.findByText("Ford");
   expect(await screen.findByText(/secondary data was unavailable|partial results/i)).toBeVisible();
-  applyPrePrice();
+  applyVwap();
   expect(screen.queryByText(/missing data/i)).toBeNull();
 });
 
-function prePricePage(symbols: string[], price = 20) {
+function vwapPage(symbols: string[], price = 20) {
   return Response.json({asset: "stock", as_of: directory.as_of,
-    items: Object.fromEntries(symbols.map(symbol => [symbol, {metrics: {S064: price}}]))});
+    items: Object.fromEntries(symbols.map(symbol => [symbol, {metrics: {S102: price}}]))});
 }
 
 function expectStockMatches(count: number) {
@@ -392,7 +392,7 @@ it("stops a cold scan after the first page of matches and only resumes near the 
       const symbols = params.get("symbols")!.split(",");
       requested.push(...symbols);
       await pending;
-      return prePricePage(symbols);
+      return vwapPage(symbols);
     }
     if (params.get("asset") === "etf") return Response.json({...directory, asset: "etf",
       directory: {...directory.directory, bulk: [...bulk, "E007", "E107", "E109", "E113"]}});
@@ -401,7 +401,7 @@ it("stops a cold scan after the first page of matches and only resumes near the 
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   await screen.findByText("SYM0");
-  applyPrePrice();
+  applyVwap();
   await waitFor(() => expect(requested.length).toBeGreaterThan(0));
   expect(screen.queryByText(/Screening ·/)).toBeNull();
   expect(screen.queryByRole("button", {name: "Pause"})).toBeNull();
@@ -424,7 +424,7 @@ it("stops a cold scan after the first page of matches and only resumes near the 
   expect(requested).toHaveLength(101);
 
   clickButton("Reset");
-  applyPrePrice();
+  applyVwap();
   expectStockMatches(101);
   clickButton("Stock Screener");
   clickButton("ETFs");
@@ -445,18 +445,18 @@ it("shows all matches from the same-date indexed cache without requesting market
       const params = new URL(url, "http://localhost").searchParams;
       const details = params.get("kind") === "details";
       if (details) cached.push(params.get("as_of")!);
-      return prePricePage(details ? directory.rows.map(row => row.symbol) : []);
+      return vwapPage(details ? directory.rows.map(row => row.symbol) : []);
     }
     if (url.includes("market-page")) {
       pages.push(url);
-      return prePricePage([]);
+      return vwapPage([]);
     }
     return Response.json({...directory, directory: {...directory.directory, indexed: true}});
   });
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   await screen.findByText("SYM0");
-  applyPrePrice();
+  applyVwap();
   await waitFor(() => expectStockMatches(101));
   expect(screen.getByText("SYM1").closest("tr")).toHaveTextContent("$20.00");
   expect(cached).toEqual([directory.as_of]);
@@ -474,12 +474,12 @@ it("stops after 120 nonmatches until Check all listings is chosen in the empty s
       directory: {...directory.directory, exchanges: {NYSE: rows.length}, priced: rows.length}});
     const symbols = new URL(url, "http://localhost").searchParams.get("symbols")!.split(",");
     requested.push(...symbols);
-    return prePricePage(symbols, 0.5);
+    return vwapPage(symbols, 0.5);
   });
   window.history.replaceState({}, "", "/?view=screener");
   render(<App/>);
   await screen.findByText("SYM0");
-  applyPrePrice();
+  applyVwap();
   const checkAll = await screen.findByRole("button", {name: "Check all listings"}, {timeout: 3000});
   expect(requested).toEqual(rows.slice(0, 120).map(row => row.symbol));
   expect(screen.getByText(/No matches in the loaded rows/)).toBeVisible();

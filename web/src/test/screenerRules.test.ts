@@ -60,6 +60,16 @@ it("keeps both menu presets, rule columns and references unique", () => {
   }
 });
 
+it("keeps Exchange and Analyst mean optional in stock Overview", () => {
+  const optional = ["S005", "S001"];
+  const rules = optional.map((key): Rule => ({key, op: "show", value: 0}));
+  for (const directory of [true, false]) {
+    const defaults = visibleColumns("stock", "Overview", [], "", directory);
+    for (const key of optional) expect(defaults).not.toContain(key);
+    expect(visibleColumns("stock", "Overview", rules, "", directory)).toEqual(expect.arrayContaining(optional));
+  }
+});
+
 it("displays dates and sources alongside reviewed or derived observations", () => {
   const show = (key: string): Rule => ({key, op:"show", value:0});
   const stock = visibleColumns("stock", "Overview", ["S014", "S019", "S170"].map(show));
@@ -102,9 +112,9 @@ it("combines inclusive ranges, negative limits and false breakout flags", () => 
 it("counts each eligible unknown once, excluding failed rules and unrelated search results", () => {
   const stocks = [
     row("SYM1", {S041: 2}), row("SYM2", {S041: -1}), row("OTHER", {S041: 1}),
-    row("SYM3", {S041: 2, S096: 50, S064: 100}), row("SYM4", {S041: 2}),
+    row("SYM3", {S041: 2, S096: 50, S102: 100}), row("SYM4", {S041: 2}),
   ];
-  const rules: Rule[] = [{key: "S096", op: "gte", value: 40}, {key: "S064", op: "gt", value: 1},
+  const rules: Rule[] = [{key: "S096", op: "gte", value: 40}, {key: "S102", op: "gt", value: 1},
     {key: "S041", op: "gt", value: 0}, {key: "S046", op: "show", value: 0}];
   const eligible = new Set(["SYM1", "SYM2", "SYM3", "OTHER"]);
   for (const order of [rules, [...rules].reverse()]) {

@@ -293,7 +293,7 @@ def restore_pages(cache, now, as_of, kind, asset, directory, records):
         return
     patch, checked = _columns(kind)
     # History is immutable for a fixed session and exchange close. Details
-    # include extended hours observations and retain the local freshness rules.
+    # retain the same freshness rules as the local cache.
     cutoff = now - timedelta(seconds=market_cache._ttl(kind, now, as_of)) if kind == "details" else None
     try:
         with _connect(cache) as db:
@@ -305,6 +305,6 @@ def restore_pages(cache, now, as_of, kind, asset, directory, records):
                   AND (%s::timestamptz IS NULL OR {checked} >= %s)
             """, (as_of, asset, list(records), cutoff, cutoff)):
                 if directory.get(symbol) == [venue, price, sector, prior]:
-                    records[symbol] = payload
+                    records[symbol] = market_cache.regular_detail_payload(payload) if kind == "details" else payload
     except Exception as exc:
         log.warning("Could not read shared screener pages (%s)", type(exc).__name__)

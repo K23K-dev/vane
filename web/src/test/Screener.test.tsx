@@ -10,7 +10,7 @@ const snapshot = {
   rows: [
     {symbol: "JPM", name: "JPMorgan Chase", sector: "Financials", price: 110, pe: 15, eps_growth: null,
       metrics: {S018: "Financials", S096: 47.23, "S097.200": 115, S043: null,
-        S064: 108.1, S056: 1.25, S054: 109.45, S049: -0.5}, history: dates.map((_, i) => i < 126 ? 100 : 110)},
+        S041: 1.25}, history: dates.map((_, i) => i < 126 ? 100 : 110)},
     {symbol: "AAPL", name: "Apple", sector: "Technology", price: 120, pe: 30, eps_growth: .12,
       metrics: {S018: "Technology", S096: 66.23, "S097.200": 111, S043: 1.25}, history: dates.map((_, i) => i < 100 ? 100 : 120)},
   ],
@@ -127,7 +127,7 @@ async function checkPickers(user: User, removed: string[], kept: string[]) {
   }
 }
 
-it.each(["stock", "etf"])("keeps %s extended-hours prices and changes while retiring unsupported filters", async asset => {
+it.each(["stock", "etf"])("shows regular %s prices and changes without extended-hours views or filters", async asset => {
   const {user, request} = await openScreener();
   const etf = asset === "etf";
   if (etf) {
@@ -137,16 +137,16 @@ it.each(["stock", "etf"])("keeps %s extended-hours prices and changes while reti
     await user.click(button("ETFs"));
     expect(await screen.findByText("SPY")).toBeVisible();
   }
-  await user.click(button("Extended hours"));
+  expect(screen.queryByRole("button", {name: "Extended hours"})).toBeNull();
   const row = within(screen.getByRole("row", {name: etf ? /^SPY / : /^JPM /}));
-  for (const name of ["$108.10", "1.25%", "$109.45", "-0.50%"]) {
+  for (const name of ["110.00 USD", "+1.25%"]) {
     expect(row.getByRole("cell", {name})).toBeVisible();
   }
   const removed = etf ? ["USD currency hedge", "Strategy (Vane)", "U.S. listing venue", "E048", "E058"]
     : ["IPO date", "Model Total debt"];
   const kept = etf ? [] : ["IPO offer price", "Revenue estimate", "Earnings per share estimate"];
-  await checkPickers(user, [...removed, "Pre-market volume", "Post-market volume"],
-    [...kept, "Exchange", "Pre-market price", "Post-market price"]);
+  await checkPickers(user, [...removed, "Pre-market", "Post-market", "Pre Δ", "Post Δ", "Extended hours"],
+    [...kept, "Exchange", "VWAP · 5 min bars"]);
 }, 15000);
 
 it("previews a range, edits it, combines a price comparison, and removes both without fetching", async () => {

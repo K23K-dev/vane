@@ -105,7 +105,7 @@ function Dashboard({ asset, onAsset }: {asset: Asset; onAsset: (asset: Asset) =>
   const pickScreen = (name: string) => setScreen(screens[name]);
   const isDirty = rules.length > 0 || !!filters.search || title !== titles[0];
   function reset() {pickScreen(titles[0]); setEditing(null);}
-  const tableViews = [tabs[0], "Performance", "Technicals", "Extended hours", ...(etf ? ["Fund","Distributions"] : ["Forecasts","Valuation","Dividends"])];
+  const tableViews = [tabs[0], "Performance", "Technicals", ...(etf ? ["Fund","Distributions"] : ["Forecasts","Valuation","Dividends"])];
   const mainTabs = bond ? tabs : tableViews.filter(name => tabs.includes(name));
   const rest = tabs.filter(name => !mainTabs.includes(name));
   const layout = "screener tv-screen" + (bond ? " bonds" : "") + (wide ? " tv-wide" : "");

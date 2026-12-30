@@ -9,7 +9,7 @@ DAY = date(2026, 12, 28)
 NOW = datetime(2026, 12, 29, 7, tzinfo=EASTERN)
 
 
-def chart(day=DAY, *, slot_gap=False, zero_after=False):
+def chart(day=DAY, *, slot_gap=False):
     regular = list(regular_slots(day))
     start = regular[0]
     end = regular[-1] + STEP
@@ -22,10 +22,9 @@ def chart(day=DAY, *, slot_gap=False, zero_after=False):
     for i, t in enumerate(regular):
         if not (slot_gap and i == 8):
             bars[t] = (100, 102, 99, 101, 500)
-    for i in range(66):
-        bars[start - (66 - i) * STEP] = (95, 96, 94, 96, 10)
-    for i in range(48):
-        bars[end + i * STEP] = (102, 104, 101, 103, 100000 if not i else (0 if zero_after else 20))
+    # Ignore any out-of-session bars the provider happens to return.
+    bars[start - STEP] = (95, 96, 94, 96, 100000)
+    bars[end] = (102, 104, 101, 103, 100000)
     # The unmatched last quote and an unfinished next-day slot must stay out.
     bars[end + timedelta(seconds=2)] = (103, 999, 10, 103, 12345)
     bars[end + timedelta(days=1)] = (104, 999, 90, 111, 123)
@@ -38,7 +37,7 @@ def chart(day=DAY, *, slot_gap=False, zero_after=False):
 
 
 def calculate(data, day=DAY):
-    return session_metrics(data, "TEST", "stock", day, 100, 101, NOW)
+    return session_metrics(data, "TEST", "stock", day, NOW)
 
 
 def test_session_and_slot_boundaries():
@@ -46,35 +45,40 @@ def test_session_and_slot_boundaries():
     assert metrics["S032"] == 16 * 3600
     assert metrics["S044"] == pytest.approx(2.5)
     assert metrics["S102"] == pytest.approx((102 + 99 + 101) / 3)
-    assert metrics["S049"] == pytest.approx(200 / 101)
-    assert [metrics[f"S{i:03}"] for i in range(50, 56)] == [2, 104, 101, 102, 103, 47 * 20]
-    assert metrics["S056"] == pytest.approx(-4)
-    assert metrics["S058"] == pytest.approx(100 / 95)
-    assert metrics["S060"] == pytest.approx(-5)
-    assert metrics["S065"] == 66 * 10
-    assert "S909" not in metrics  # Constant prices make Wilder RSI undefined.
+    assert set(metrics) == {"S032", "S044", "S102"}  # Constant prices make Wilder RSI undefined.
 
 
-def test_gap_preserves_price_windows_and_excludes_ambiguous_totals():
-    data = chart(slot_gap=True, zero_after=True)
-    data["indicators"]["quote"][0]["volume"][-51] = None
-    values = calculate(data)
-    assert "S102" not in values and "S909" not in values
-    assert "S055" not in values and "S065" not in values
-    assert values["S054"] == 103 and values["S057"] == -4
+def test_gap_preserves_only_the_regular_print_and_closing_volume():
+    assert calculate(chart(slot_gap=True)) == {"S032": 16 * 3600, "S044": 2.5}
+
+
+def test_regular_rsi_uses_only_regular_closes_even_if_a_provider_returns_extra_bars():
+    data = chart()
+    closes = data["indicators"]["quote"][0]["close"]
+    for i, slot in enumerate(regular_slots(DAY)):
+        closes[data["timestamp"].index(slot.timestamp())] = 100 + i / 100
+    assert calculate(data)["S909"] == 100
+
+
+@pytest.mark.parametrize("hour", [8, 17])
+def test_out_of_session_timestamp_is_not_a_regular_print(hour):
+    data = chart()
+    data["meta"]["regularMarketTime"] = datetime(2026, 12, 28, hour, tzinfo=EASTERN).timestamp()
+    assert "S032" not in calculate(data)
 
 
 def test_half_day_stops_regular_prices_at_one():
     early = date(2026, 12, 24)
     metrics = calculate(chart(early), early)
     assert metrics["S032"] == 13 * 3600
-    assert metrics["S055"] == 47 * 20
+    assert set(metrics) == {"S032", "S044", "S102"}
+    assert metrics["S102"] == pytest.approx((102 + 99 + 101) / 3)
     assert metrics["S044"] == 2.5
 
 
 def test_mismatch_is_rejected():
     with pytest.raises(ValueError):
-        session_metrics(chart(), "ABC", "stock", DAY, 100, 101, NOW)
+        session_metrics(chart(), "ABC", "stock", DAY, NOW)
 
 
 def test_daily_shapes_and_breakouts():

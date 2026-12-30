@@ -30,21 +30,18 @@ const groups: Record<string, LucideIcon> = {
   Valuation: ChartPie, Growth: TrendingUp, Margins: CirclePercent, Dividends: CircleDollarSign, Analysis: ChartPie,
   Coupon: Wallet, "Risk and spreads": ChartNoAxesCombined, "Fund holdings": ChartPie,
 };
-function category(m: Metric) {
-  return m.group === "Extended hours" ? "Market data" : m.group;
-}
 
 export default function RuleBuilder(props: Props) {
   const { asset, scope, original, rows, onClose, anchor, columnOnly } = props;
   const catalog = pickerMetricsFor(asset, scope);
   const onDemand = (key: string) => !!props.bulk && !props.bulk.includes(key);
-  const sections = [...new Set([...Object.keys(groups), ...catalog.map(category)])]
-    .filter(g => catalog.some(m => category(m) === g));
+  const sections = [...new Set([...Object.keys(groups), ...catalog.map(m => m.group)])]
+    .filter(g => catalog.some(m => m.group === g));
   const [group, setGroup] = useState("");
   const [search, setSearch] = useState("");
   const [metric, setMetric] = useState(original && fields.get(original.key)?.metric);
   const query = search.toLowerCase().trim().split(/\s+/);
-  const options = catalog.filter(m => (!group || category(m) === group)
+  const options = catalog.filter(m => (!group || m.group === group)
     && query.every(q => [m.name, m.short, m.alias, m.id, m.group, asset === "etf" ? etfIds[m.id] : ""].join(" ").toLowerCase().includes(q)));
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -74,7 +71,7 @@ export default function RuleBuilder(props: Props) {
           {!group && !search.trim() ? sections.map(g => {
             const Icon = groups[g] ?? ChartColumn;
             return <button key={g} onClick={() => setGroup(g)}>
-              <Icon size={18} strokeWidth={1.45}/>{g}<small>{catalog.filter(m => category(m) === g).length}</small>
+              <Icon size={18} strokeWidth={1.45}/>{g}<small>{catalog.filter(m => m.group === g).length}</small>
             </button>;
           }) : options.map(m => {
             const count = rows.filter(row => metricValue(row, m.id) != null).length;

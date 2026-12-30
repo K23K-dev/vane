@@ -56,10 +56,9 @@ const common = {
   "Market data": ["S041", "S046", "S043", "S027", "S045"],
   Technicals: ["S096", "S080.50", "S097.200", "S086", "S100"],
 };
-const extended = {"Extended hours": ["S064", "S056", "S054", "S049", "S102", "S909"]};
 export const presets: Record<Asset, Record<string, string[]>> = {
   stock: {
-    Overview: ["S041", "S046", "S043", "S162", "pe", "S108", "growth", "S259", "S018", "S001"], ...common, ...extended,
+    Overview: ["S041", "S046", "S043", "S162", "pe", "S108", "growth", "S259", "S018"], ...common,
     Forecasts: ["S902", "S109", "S124", "S022", "S023", "S001"],
     Valuation: ["S162", "S168", "S169", "S164", "S174"],
     Financials: ["S900", "S126", "S116", "S135", "S182", "S220"],
@@ -67,7 +66,7 @@ export const presets: Record<Asset, Record<string, string[]>> = {
     Dividends: ["S259", "S257", "S256", "S254", "S255"],
   },
   etf: {
-    Overview: ["S041", "S046", "S043", "E107", "E109", "E112", "E909", "E003"], ...common, ...extended,
+    Overview: ["S041", "S046", "S043", "E107", "E109", "E112", "E909", "E003"], ...common,
     Fund: ["E002", "E003", "E107", "E109", "E113", "E115"],
     Distributions: ["E118", "E907", "E908", "E909", "E120", "E112"],
   },
@@ -99,7 +98,7 @@ export function defaultSort(asset: Asset) {
 export function visibleColumns(asset: Asset, view: View, rules: Rule[], scope = "", directory = false) {
   const extra = rules.flatMap(r => r.reference ? [r.key, r.reference] : [r.key]).filter(key => pickerFields.has(key));
   const marketOverview = asset === "stock"
-    ? ["S041", "S046", "S043", "S162", "pe", "S108", "S259", "S018", "S005", "S001"]
+    ? ["S041", "S046", "S043", "S162", "pe", "S108", "S259", "S018"]
     : ["S041", "S046", "S043", "E107", "E109", "E113", "E007"];
   const defaults = directory && view === "Overview" ? marketOverview : viewsFor(asset, scope)[view] ?? [];
   const preset = defaults.filter(k => pickerFields.has(k) || k in columns);
@@ -190,7 +189,7 @@ export type StockRow = ReturnType<typeof measure>[number];
 export function detailUnavailable(key: string, failures?: string[]) {
   if (!failures?.length || dailyFields.has(key) || key === "S075") return false;
   if (failures.includes("details")) return true;
-  if (fields.get(key)?.metric.group === "Extended hours" || key === "S102" || key === "S909") {
+  if (["S032", "S044", "S102", "S909"].includes(key)) {
     return failures.includes("intraday");
   }
   const id = Number(key.slice(1));
