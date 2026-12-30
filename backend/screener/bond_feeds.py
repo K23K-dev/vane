@@ -7,7 +7,6 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import date, timedelta
 
 from backend.feed_http import market_client
-from backend.screener.bond_prices import load_survey
 
 _FISCAL = "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v1/"
 _DIRECT = "https://www.treasurydirect.gov/TA_WS/securities/search"
@@ -89,14 +88,25 @@ def _curves(today: date) -> dict[str, dict]:
 
 
 def load_feeds(today: date) -> dict:
-    events = f"operation_date:gte:{today-timedelta(days=365)},operation_date:lte:{today}"
-    jobs = {
+    from backend.screener.bond_prices import load_survey
+
+    feeds = load_treasury_tables(today, {
         "auctions": lambda: _fiscal(
             "accounting/od/auctions_query", f"maturity_date:gt:{today},issue_date:lte:{today}",
             "-auction_date,cusip", ",".join(_FIELDS),
         ),
         "recent auctions": lambda: _direct(today),
         "survey": lambda: load_survey(today),
+    })
+    feeds.setdefault("survey", {})
+    return feeds
+
+
+def load_treasury_tables(today: date, auction_sources: dict) -> dict:
+    """Fetch the selected issue sources alongside Fiscal Data and Fed reference tables."""
+    events = f"operation_date:gte:{today-timedelta(days=365)},operation_date:lte:{today}"
+    jobs = {
+        **auction_sources,
         "balances": lambda: _fiscal(
             "debt/mspd/mspd_table_3_market",
             f"record_date:gte:{today-timedelta(days=70)},record_date:lte:{today}",
@@ -113,7 +123,7 @@ def load_feeds(today: date) -> dict:
         "curves": lambda: _curves(today),
     }
     pool = ThreadPoolExecutor(max_workers=5)
-    feeds = {"survey": {}}
+    feeds = {}
     try:
         futures = {pool.submit(job): label for label, job in jobs.items()}
         done, _ = wait(futures, timeout=12)

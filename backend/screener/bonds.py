@@ -1,4 +1,4 @@
-"""Local Treasury screener. All prices refer to dated operations or survey observations."""
+"""Treasury terms and historical operations, with optional local survey observations."""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from backend.cache import DiskCache
 from backend.market.sessions import EASTERN
 from backend.screener.bond_feeds import load_feeds
 from backend.screener.bond_math import buyback_metrics, coupon_period, frn_metrics, last_day
-from backend.screener.bond_prices import survey_metrics
 
 # Labels for dated or substitute fields explicitly identify the source and basis.
 FIELDS = {
@@ -200,7 +199,7 @@ def _auctions(records: list[dict], today: date):
             if accepted and auction <= today and rate is not None and -10 < rate < 100 and 85 <= days <= 97:
                 # Treasury simple-interest money market basis, actual/360.
                 bills[auction] = rate / (1 - rate * days / 36000)
-            elif auction >= today and row.get("direct"):
+            elif auction >= today and (row.get("direct") or row.get("announced")):
                 bills.setdefault(auction, None)
         if row.get("floating_rate") == "Yes":
             frn_issues[cusip].add(issue)
@@ -326,17 +325,24 @@ def _extra_terms(row: dict, events: dict, survey: dict, today: date) -> None:
     values.update(B086="No call", B093=0)
     quote = survey.get(row["symbol"])
     if quote:
+        from backend.screener.bond_prices import survey_metrics
+
         regular = any(event.get("reopening") == "No" and event.get("first_int_period") == "Normal"
                       and event.get("int_payment_frequency") == "Semi-Annual" for event in events.values())
         values.update(survey_metrics(quote, values, regular, today))
 
 
-def _snapshot(feeds: dict, today: date) -> dict:
+def _snapshot(feeds: dict, today: date, *, fiscal_only: bool = False) -> dict:
     # Failure of the historical universe cannot turn a recent-auctions list into a complete snapshot.
     if not feeds.get("auctions"):
         raise ValueError("Missing Treasury auction history")
+    if fiscal_only and ("recent auctions" in feeds or "survey" in feeds):
+        raise ValueError("Local Treasury supplements cannot enter a hosted snapshot")
     warnings = []
-    missing = [key for key in ("recent auctions", "balances", "operations", "buybacks", "curves") if not feeds.get(key)]
+    expected = ("balances", "operations", "buybacks", "curves")
+    if not fiscal_only:
+        expected = ("recent auctions", *expected)
+    missing = [key for key in expected if not feeds.get(key)]
     if missing:
         warnings.append("Unavailable Treasury data · " + ", ".join(missing) + ".")
     events, bills, issues = _auctions(feeds["auctions"] + feeds.get("recent auctions", []), today)
@@ -347,8 +353,8 @@ def _snapshot(feeds: dict, today: date) -> dict:
         row = _terms(cusip, observations, today, balances.get(cusip), bills,
                      issues.get(cusip, set()), awards.get(cusip), feeds.get("curves", {}))
         if row:
-            if "survey" in feeds:
-                _extra_terms(row, observations, feeds["survey"], today)
+            if fiscal_only or "survey" in feeds:
+                _extra_terms(row, observations, feeds.get("survey", {}), today)
             rows.append(row)
     rows.sort(key=lambda r: (r["metrics"]["B015"], r["symbol"]))
     if not rows:

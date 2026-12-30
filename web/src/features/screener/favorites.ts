@@ -1,9 +1,11 @@
 import { clearFilters, defaultSort, type Asset, type ScreenState } from "./screen";
 import type { Rule } from "./catalog";
 
-export function favorites(asset: Asset, scope: string) {
+export function favorites(asset: Asset, scope: string, publishedFields?: ReadonlySet<string>) {
   const results: Record<string, ScreenState> = {};
   function add(title: string, by: string, rules: Rule[] = [], ascending = false, view = "Overview") {
+    if (publishedFields && title !== "All bonds" &&
+        (!publishedFields.has(by) || rules.some(rule => !publishedFields.has(rule.key)))) return;
     results[title] = {title, rules, period: 3, view, filters: clearFilters, sort: {by, ascending}};
   }
   const positive = (key: string, value = 0): Rule => ({key, op: "gt", value});
@@ -26,8 +28,13 @@ export function favorites(asset: Asset, scope: string) {
     add("Above 200-day average", "S041", [{...positive("S038"),reference:"S097.200"}]);
   } else if (scope) {
     add("All bonds", by, [], ascending, "Holdings");
-    add("Highest yield", "B922", [positive("B922")], false, "Holdings");
-    add("Short duration", "B924", [below("B924", 5)], true, "Risk");
+    if (publishedFields) {
+      add("Highest coupon", "B082", [positive("B082")], false, "Holdings");
+      add("Long maturity", "B907", [positive("B907", 10)], false, "Holdings");
+    } else {
+      add("Highest yield", "B922", [positive("B922")], false, "Holdings");
+      add("Short duration", "B924", [below("B924", 5)], true, "Risk");
+    }
     add("Largest positions", "B928", [], false, "Exposure");
     add("Below par", "B921", [below("B921",100)], true, "Holdings");
   } else {

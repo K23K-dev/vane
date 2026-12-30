@@ -1,6 +1,7 @@
 // A family is one entry in docs/screener/filters.csv. The stock ID is shared by
 // both menus. Variants are independently filterable API outputs, not new families.
 import { extended } from "./extended.ts";
+import { hostedScreener } from "./source.ts";
 import type { Asset } from "./screen";
 type Unit = "price" | "usd" | "shares" | "percent" | "number" | "ratio" | "flag" | "rating" | "text" | "date" | "time";
 type Variants = Record<string, string>;
@@ -116,9 +117,22 @@ for (const metric of catalog) {
 
 export const allFields = new Map(fields);
 type Definition = readonly [Asset | "both", string, string, string, Unit, string, string];
+// Corporate terms and valuations refer to the reporting date on the hosted screener.
+const publishedBondFields: Record<string, [string, string]> = {
+  B907: ["Years left", "Days from the snapshot date to contractual maturity divided by 365.25."],
+  B920: ["Holdings date", "Reporting date of the fund’s SEC Form N-PORT holdings."],
+  B921: ["Value / $100", "Reported position value divided by principal held, per $100 of par on the filing’s reporting date."],
+  B927: ["Issuer country", "Issuer country code reported on SEC Form N-PORT."],
+  B931: ["Source fund", "Ticker of the fund reporting the position."],
+  B932: ["Holding name", "Holding name in the fund’s SEC Form N-PORT filing."],
+};
 const additional = Object.entries<Definition>(extended).map(([id, [asset, group, name, short, unit, hint, alias]]) => {
   const entry: Metric = {asset, group, id, name, short, unit, hint, alias, variants: {"": ""}};
-  allFields.set(id, {key: id, label: short, metric: entry, variant: ""});
+  if (hostedScreener() && publishedBondFields[id]) {
+    [entry.name, entry.hint] = publishedBondFields[id];
+    entry.short = entry.name;
+  }
+  allFields.set(id, {key: id, label: entry.short, metric: entry, variant: ""});
   return entry;
 });
 const commonTerms = new Set(["B011", "B013", "B015", "B082", "B086", "B093", "B104", "B907"]);

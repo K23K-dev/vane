@@ -59,7 +59,7 @@ The checkout had an uncommitted local screener. This audit leaves its source, te
 
 - Start with Vane's 44 symbols, broad and bond ETFs, multiple share classes, one recent IPO and a bank. Report requested, matched, stale, missing and rejected counts by asset and field. An incomplete history for a 200-day mean should leave the 20-day mean usable.
 - Store dates and data lineage in a local snapshot. Validate the complete batch before swapping the current pointer. Keep the last valid dated values on outages. Show delayed, historical, partial or stale status explicitly. Do not let a zero, later restatement or silent venue switch fill a gap.
-- Compare formulas with independent fixtures for splits, dividends, half-days, missing bars, fiscal changes, fund classes and zero denominators. Verify that UI rule changes make no upstream requests. Test both the local router and the hosted build, which should continue to exclude this feature.
+- Compare formulas with independent fixtures for splits, dividends, half-days, missing bars, fiscal changes, fund classes and zero denominators. Verify that UI rule changes make no upstream requests. Test the local router and verify that the [hosted reader](neon.md#hosted-screener) allows anonymous reads and rejects writes.
 - Review usage rights before exposing any new source publicly. [Alpaca's redistribution notice](https://alpaca.markets/support/redistribute-alpaca-api) and issuer workbook restrictions matter even when personal access has no subscription cost.
 
 ## Audit record and reproducibility

@@ -19,11 +19,21 @@ def check_dashboard(client: TestClient) -> None:
         return response
 
     assert get("/api/health").json()["status"] == "ok"
+    with patch("backend.screener.hosted_store.directory", side_effect=lambda asset: {"asset": asset}):
+        for asset in ("stock", "etf"):
+            assert get("/api/screener?asset=" + asset).json()["asset"] == asset
+    assert client.get("/api/screener/session").status_code == 404
+    with patch("backend.hosted.bonds.read_bonds", side_effect=lambda fund: {"scope": fund}):
+        assert get("/api/screener?asset=bond").json()["scope"] is None
+        for fund in ("LQD", "HYG"):
+            assert get("/api/screener?asset=bond&fund=" + fund).json()["scope"] == fund
+    assert client.get("/api/cron/bonds").status_code in {401, 503}
+    assert client.get("/api/screener/market-page").status_code == 404
     page = BeautifulSoup(get("/?view=backtest").content, "html.parser")
     assert page.select_one("#root"), "Missing React root. Build web/dist first."
     entry = get(page.select_one('script[type="module"][src]')["src"])
     get(page.select_one('link[rel="stylesheet"]')["href"])
-    for view in ("MarketSignals", "Backtest", "Projection", "OptionsMonitor", "Calendar"):
+    for view in ("MarketSignals", "Screener", "Backtest", "Projection", "OptionsMonitor", "Calendar"):
         chunk = re.search(rf"{view}-[\w-]+\.js", entry.text)
         assert chunk, f"Missing {view} in the Vite build"
         module = get("/assets/" + chunk.group())

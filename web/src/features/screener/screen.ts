@@ -31,12 +31,14 @@ export type Snapshot = {
   omitted?: string[];
   details?: boolean;
   scope?: string;
+  source?: string;
+  source_url?: string;
   as_of: string;
   dates: string[];
   universe_size: number;
   directory?: {
     exchanges: Record<string,number>; priced: number; as_of: string; intraday: boolean; bulk: string[];
-    indexed?: boolean; source?: string; next_check?: string;
+    indexed?: boolean; source?: string; next_check?: string; version?: string;
   };
   stale: boolean;
   rows: Stock[];
@@ -85,8 +87,24 @@ const holdings = {
   Exposure: ["B060", "B927", "B928", "B929", "B930"],
   Risk: ["B015", "B907", "B925", "B924", "B922", "B923"],
 };
+const filingViews: Record<string, string[]> = {
+  Holdings: ["B015", "B082", "B907", "B921", "B928", "B929"],
+  Exposure: ["B927", "B013", "B930", "B929", "B928"],
+};
 export const bondFunds = ["LQD", "HYG"];
-export function viewsFor(asset: Asset, scope = ""): Record<string, string[]> {
+export function viewsFor(asset: Asset, scope = "", publishedFields?: ReadonlySet<string>): Record<string, string[]> {
+  if (asset === "bond" && publishedFields) {
+    const views: Record<string, string[]> = {};
+    for (const [view, keys] of Object.entries(scope ? filingViews : presets.bond)) {
+      if (view === "Survey") continue;
+      const present = keys.filter(key => publishedFields.has(key));
+      // A date alone does not make a usable buyback or auction view.
+      if (view === "Terms" || view === "Holdings" || present.some(key => !["B902", "B905"].includes(key))) {
+        views[view] = present;
+      }
+    }
+    return views;
+  }
   if (asset === "bond" && scope === "HYG") {
     return {Holdings: holdings.Holdings, Exposure: holdings.Exposure, Risk: holdings.Risk};
   }
@@ -95,12 +113,13 @@ export function viewsFor(asset: Asset, scope = ""): Record<string, string[]> {
 export function defaultSort(asset: Asset) {
   return asset === "bond" ? {by: "B015", ascending: true} : {by: asset === "stock" ? "S162" : "E107", ascending: false};
 }
-export function visibleColumns(asset: Asset, view: View, rules: Rule[], scope = "", directory = false) {
+export function visibleColumns(asset: Asset, view: View, rules: Rule[], scope = "", directory = false,
+                               publishedFields?: ReadonlySet<string>) {
   const extra = rules.flatMap(r => r.reference ? [r.key, r.reference] : [r.key]).filter(key => pickerFields.has(key));
   const marketOverview = asset === "stock"
     ? ["S041", "S046", "S043", "S162", "pe", "S108", "S259", "S018"]
     : ["S041", "S046", "S043", "E107", "E109", "E113", "E007"];
-  const defaults = directory && view === "Overview" ? marketOverview : viewsFor(asset, scope)[view] ?? [];
+  const defaults = directory && view === "Overview" ? marketOverview : viewsFor(asset, scope, publishedFields)[view] ?? [];
   const preset = defaults.filter(k => pickerFields.has(k) || k in columns);
   if (asset === "bond") {
     const dates = [];
@@ -110,7 +129,8 @@ export function visibleColumns(asset: Asset, view: View, rules: Rule[], scope = 
     if (extra.some(k => ["B069","B070"].includes(k))) dates.push("B900");
     if (scope && extra.some(k => /^B(08[68]|09[34589]|10[234689])$/.test(k))) dates.push("B936");
     if (extra.includes("B109")) dates.push("B937");
-    return [...new Set(["symbol", ...dates, ...extra, ...preset])];
+    return [...new Set(["symbol", ...dates, ...extra, ...preset])]
+      .filter(key => key === "symbol" || !publishedFields || publishedFields.has(key));
   }
   if (extra.includes("S019")) extra.push("S921");
   if (extra.includes("S170") || extra.includes("S922")) extra.push("S923", "S924");

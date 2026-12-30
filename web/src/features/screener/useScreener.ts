@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fetchJson } from "../../lib/api";
 import { recentlyLoaded } from "../../lib/refresh";
 import { useTabCache } from "../../lib/tabCache";
 import { loadRates } from "../../lib/treasury";
 import { clearFilters, defaultSort, type Asset, type ScreenState, type Snapshot } from "./screen";
+import { hostedScreener } from "./source";
 import type { Values } from "./catalog";
 
 function initialScreen(asset: Asset, scope = ""): ScreenState {
@@ -18,6 +19,7 @@ type Details = {
 
 // Retain a failed check's cooldown across tab switches without changing the server timestamp.
 const retryAfter = new WeakMap<Snapshot, number>();
+const indexes = new Map([["sp500", "S&P 500"], ["nasdaq100", "Nasdaq-100"]]);
 function nextCheck(snapshot?: Snapshot) {
   const directory = snapshot?.directory;
   if (!snapshot || snapshot.scope || snapshot.asset === "bond" || !directory || !["neon", "local"].includes(directory.source ?? "")
@@ -52,7 +54,11 @@ function validate(next: Snapshot, asset: Asset) {
 export function useScreener(asset: Asset) {
   const cache = useTabCache();
   const [screen, setScreen] = useState(cache.screens[asset] ?? initialScreen(asset));
-  const [scope, setScope] = useState(cache.universes[asset] ?? "");
+  const [selection, setSelection] = useState(cache.universes[asset] ?? "");
+  // Hosted index membership is part of the daily directory. Keep that single
+  // publication intact when switching between a subset and the entire market.
+  const publishedIndexes = hostedScreener() && asset === "stock";
+  const scope = publishedIndexes ? "" : selection;
   const [data, setData] = useState(cache.snapshots[asset]?.data);
   const [rates, setRates] = useState(cache.treasury?.rates);
   const [loading, setLoading] = useState(!data);
@@ -91,21 +97,28 @@ export function useScreener(asset: Asset) {
       setError("");
       setProgress("");
       try {
-        const chunks = asset === "bond" ? [""] : await lists(scope, signal);
+        const hosted = hostedScreener();
+        const chunks = hosted || asset === "bond" ? [""] : await lists(scope, signal);
         const pages: {query: URLSearchParams; snapshot: Snapshot}[] = [];
         const skipped: string[] = [];
         for (const [i, symbols] of chunks.entries()) {
           const query = new URLSearchParams();
-          if (asset !== "stock") query.set("asset", asset);
+          if (hosted || asset !== "stock") query.set("asset", asset);
           if (asset === "bond" && scope) query.set("fund", scope);
           if (symbols) query.set("symbols", symbols);
-          if (refresh) query.set("refresh", "true");
+          if (refresh && !hosted) query.set("refresh", "true");
           if (chunks.length > 1) setProgress("Daily prices · batch " + (i + 1) + " of " + chunks.length);
           try {
             const snapshot = await fetchJson<Snapshot>("/api/screener" + (query.size ? "?" + query : ""), signal);
             signal.throwIfAborted();
             validate(snapshot, asset);
             if (asset === "bond" && (snapshot.scope ?? "") !== scope) throw new Error("The bond list changed. Refresh to retry.");
+            if (hosted) {
+              const published = asset === "bond"
+                ? !snapshot.directory && snapshot.source === (scope ? "sec-nport" : "fiscal-data")
+                : snapshot.directory?.source === "neon" && snapshot.directory.version;
+              if (snapshot.details || !published) throw new Error("Published screener data unavailable. Refresh to retry.");
+            }
             if (pages.length && snapshot.as_of !== pages[0].snapshot.as_of) {
               throw new Error("A price batch used an older session.");
             }
@@ -140,7 +153,7 @@ export function useScreener(asset: Asset) {
         publish();
         let done = 0, missing = 0, reused = 0;
         for (const {snapshot, query} of pages) {
-          if (!snapshot.details || snapshot.stale) continue;
+          if (hosted || !snapshot.details || snapshot.stale) continue;
           query.set("as_of", snapshot.as_of);
           let offset = 0;
           while (offset < snapshot.rows.length) {
@@ -220,14 +233,26 @@ export function useScreener(asset: Asset) {
   }, [asset, cache, request, scope]);
 
   function chooseScope(next: string) {
-    if (scope === next) return;
+    if (selection === next) return;
     cache.universes[asset] = next;
-    delete cache.snapshots[asset];
-    setData(undefined);
-    setRequest(0);
+    if (!publishedIndexes) {
+      delete cache.snapshots[asset];
+      setData(undefined);
+      setRequest(0);
+    }
     setScreen(initialScreen(asset, next));
-    setScope(next);
+    setSelection(next);
   }
-  return {screen, setScreen, data, rates, loading, progress, error, scope, chooseScope,
+  const memberships = useMemo(() => {
+    if (!hostedScreener() || asset !== "stock") return;
+    return new Map([...indexes].map(([id, label]) =>
+      [id, data?.rows.filter(row => String(row.metrics?.S009 ?? "").split(" / ").includes(label)) ?? []]));
+  }, [asset, data]);
+  const subset = useMemo(() => {
+    const rows = memberships?.get(selection);
+    return data && rows ? {...data, rows, universe_size: rows.length} : data;
+  }, [data, memberships, selection]);
+  return {screen, setScreen, data: subset, rates, loading, progress, error, scope: selection, chooseScope,
+    memberships,
     refresh: () => setRequest(n => n + 1)};
 }

@@ -50,6 +50,9 @@ body:has(.tv-screen.tv-wide) { overflow: hidden; }
 .tv-filters { margin: 16px 0 12px; gap: 8px; flex-wrap: wrap; }
 .tv-filters > button { padding: 6px 9px; min-height: 34px; gap: 6px; }
 .tv-filters button.tv-market { font-weight: 600; }
+.tv-snapshot { font-size: 12px; color: var(--subtle); }
+.bonds .tv-snapshot { font-size: 13px; font-weight: 550; color: var(--ink); }
+.bonds .history-note a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .tv-filters button.tv-bordered svg { color: var(--subtle); }
 .tv-filters button.tv-bordered:is([aria-expanded=true],.chosen,:hover) svg, .tv-filters button.tv-add svg { color: var(--accent); }
 .tv-filters i, .tv-display i { height: 25px; width: 1px; background: var(--line); margin-inline: 4px; flex: none; }

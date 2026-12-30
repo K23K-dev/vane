@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { fetchJson } from "../../lib/api";
+import { hostedScreener } from "./source";
 import { fields, matchesRule, type Rule, type Values } from "./catalog";
 import { displayTicker } from "../../lib/ticker";
 import type { Price } from "../backtest/simulate";
@@ -8,8 +9,9 @@ import { defaultSort, detailUnavailable, exactTicker, listingOrder, matchesQuote
 
 type Kind = "history" | "details";
 type Patch = {metrics: Values; previous?: Values; history?: number[]; retrieved?: string; eps_growth?: number | null; missing?: string[]};
-type Projection = {fields: string[]; previous: boolean};
-type Page = {asset: string; as_of: string; items: Record<string, Patch>; throttled?: boolean} & Partial<Projection>;
+type Projection = {fields: string[]; previous: boolean; series?: boolean};
+type Page = {asset: string; as_of: string; items: Record<string, Patch>; throttled?: boolean;
+  version?: string; next?: string | null} & Partial<Projection>;
 type Update = {kind: Kind; items: Page["items"]; projection?: Projection};
 const beta = ["S027", "S027.63", "S027.126"];
 const performanceKeys = ["change", "drawdown", "sharpe"];
@@ -59,14 +61,19 @@ export function scanPlan(data: Snapshot, screen: ScreenState, columns: string[])
   const historyFields = [...(all.has("history") ? dailyRules : daily), ...prior]
     .map(key => performanceKeys.includes(key) ? "history" : key);
   if (beta.some(key => daily.has(key))) for (const key of beta) daily.add(key);
-  const projection = !performance && daily.size && daily.size <= 48 ? {fields: [...daily].sort(), previous: !!prior.size} : undefined;
+  const hosted = hostedScreener();
+  // Hosted performance needs only the adjusted closes and any explicit
+  // comparison fields. Don't transfer every technical for every listing.
+  if (hosted && performance) for (const key of performanceKeys) daily.delete(key);
+  const projection: Projection | undefined = daily.size <= 48 && (performance ? hosted : daily.size > 0)
+    ? {fields: [...daily].sort(), previous: !!prior.size, ...(performance && {series: true})} : undefined;
   if (f.growth) requireField("growth", all);
   const query = f.search.trim().toLowerCase();
   const order = source(screen.sort.by, bulk) ? defaultSort(data.asset ?? "stock") : screen.sort;
   // The directory order is fixed within a snapshot. Recheck only replaced rows
   // against fast filters, since details can fill missing cap, assets or P/E.
   const compare = listingOrder(order, query);
-  const orderByIndex = all.size ? data.rows.map((_, i) => i)
+  const orderByIndex = all.size && !hosted ? data.rows.map((_, i) => i)
     .sort((a,b) => compare(data.rows[a], data.rows[b])) : [];
   const known = new WeakMap<Stock, boolean>();
   const matches = (r: Stock) => {
@@ -148,13 +155,14 @@ class MarketCache {
   needsIndex({kind, projection}: Job) {
     const now = Date.now();
     const fresh = (key: string) => (this.restored.get(key) ?? 0) > now;
-    return !fresh(kind) && (!projection ||
+    return !fresh(kind) && (!projection || (projection.series && !fresh("series")) ||
       projection.fields.some(key => !fresh(projection.previous ? key + ":prior" : key)));
   }
 
   indexRead({kind, projection}: Job, failed: boolean) {
     // Pick up new batches published by the after-close job during a long scan.
     const until = Date.now() + (failed ? 30_000 : 90_000);
+    if (projection?.series) this.restored.set("series", until);
     if (!projection) this.restored.set(kind, until);
     else for (const key of projection.fields) {
       this.restored.set(key, until);
@@ -210,22 +218,40 @@ function complete(job: Job, patch: Patch) {
 async function fetchPage(data: Snapshot, job: Job, signal: AbortSignal, symbols?: string[]) {
   const {kind, projection} = job;
   const params = new URLSearchParams({asset: data.asset!, as_of: data.as_of, kind});
+  const hosted = hostedScreener();
+  const version = data.directory?.version;
+  if (hosted) {
+    if (!version || symbols) throw new Error("Published screener data unavailable. Refresh to retry.");
+    params.set("version", version);
+  }
   if (symbols) params.set("symbols", symbols.join(","));
   else if (projection) {
-    params.set("fields", projection.fields.join(","));
+    if (projection.fields.length) params.set("fields", projection.fields.join(","));
+    if (projection.series) params.set("series", "true");
     if (projection.previous) params.set("previous", "true");
   }
   const route = symbols ? "market-page" : "market-cache";
-  const page = await fetchJson<Page>("/api/screener/" + route + "?" + params, signal);
-  signal.throwIfAborted();
-  if (page.as_of !== data.as_of || page.asset !== data.asset || !page.items) {
-    throw new Error("Market snapshot changed. Refresh to retry.");
+  const cursors = new Set<string>();
+  const items: Page["items"] = Object.create(null);
+  for (;;) {
+    const page = await fetchJson<Page>("/api/screener/" + route + "?" + params, signal);
+    signal.throwIfAborted();
+    if (page.as_of !== data.as_of || page.asset !== data.asset || !page.items || (hosted && page.version !== version)) {
+      throw new Error("Market snapshot changed. Refresh to retry.");
+    }
+    const missingFields = hosted && projection?.fields.length && !page.fields;
+    const badSeries = hosted && !!page.series !== !!projection?.series;
+    if (missingFields || badSeries || (page.fields && (symbols || !projection || page.previous !== projection.previous ||
+        projection.fields.some(key => !page.fields!.includes(key))))) {
+      throw new Error("Screener fields changed. Refresh to retry.");
+    }
+    if (!hosted) return page;
+    Object.assign(items, page.items);
+    if (page.next == null) return {...page, items};
+    if (!page.next || cursors.has(page.next)) throw new Error("Invalid screener page. Refresh to retry.");
+    cursors.add(page.next);
+    params.set("after", page.next);
   }
-  if (page.fields && (symbols || !projection || page.previous !== projection.previous ||
-      projection.fields.some(key => !page.fields!.includes(key)))) {
-    throw new Error("Screener fields changed. Refresh to retry.");
-  }
-  return page;
 }
 
 // Look up the entire directory before requesting any missing histories.
@@ -236,8 +262,9 @@ async function restore(pool: MarketCache, jobs: Job[], signal: AbortSignal) {
     try {
       const page = await fetchPage(data, job, signal);
       return {job, items: page.items};
-    } catch {
+    } catch (error) {
       signal.throwIfAborted();
+      if (hostedScreener()) throw error;
       return {job, items: undefined};
     }
   }));
@@ -297,13 +324,16 @@ function useVisiblePages(pool: MarketCache, jobs: Job[], visibleKey: string, lim
 type Failure = {jobs: Job[]; message: string; symbols: Set<string>; stop: boolean};
 
 export function useMarketScan(data: Snapshot | undefined, screen: ScreenState, columns: string[], rates: Price[] | undefined) {
+  const hosted = hostedScreener();
   const pool = useMemo(() => cacheFor(data), [data]);
   const snapshot = useSyncExternalStore(pool.subscribe, pool.read);
   const columnKey = columns.join(",");
   const plan = useMemo(() => data?.directory ? scanPlan(data, screen, columnKey.split(",")) : undefined,
     [data, screen, columnKey]);
-  const full = useMemo(() => plan?.jobs.filter(job => !job.visibleOnly) ?? [], [plan]);
-  const visible = useMemo(() => plan?.jobs.filter(job => job.visibleOnly) ?? [], [plan]);
+  // A published snapshot is finite. Read its selected fields once, including
+  // display-only columns, and leave any unpublished values missing.
+  const full = useMemo(() => plan?.jobs.filter(job => hosted || !job.visibleOnly) ?? [], [plan, hosted]);
+  const visible = useMemo(() => hosted ? [] : plan?.jobs.filter(job => job.visibleOnly) ?? [], [plan, hosted]);
   const [visibleKey, setVisibleKey] = useState("");
   // Sort and rule edits rebuild jobs. Only a deliberate retry or new snapshot
   // should restart provider requests after a rate limit.
@@ -342,14 +372,14 @@ export function useMarketScan(data: Snapshot | undefined, screen: ScreenState, c
     // Never count these rows as missing, or rank them alongside checked rows.
     const eligible = full.length && ready.size < total
       ? stocks.filter(row => ready.has(row.symbol)) : stocks;
-    return screenResults(eligible, filters, sort, rules, full[0]?.filtersRows ? ready : undefined);
-  }, [stocks, filters, sort, rules, full, ready, total]);
+    return screenResults(eligible, filters, sort, rules, !hosted && full[0]?.filtersRows ? ready : undefined);
+  }, [stocks, filters, sort, rules, full, ready, total, hosted]);
 
   // Filtering and sorting run to completion regardless of the table's scroll position.
   const paused = pausedPool === pool;
   const more = !!pending.length && !paused && !failed?.stop;
-  const hydrate = !!data?.directory?.indexed && more && full.some(job => pool.needsIndex(job));
-  const busy = more && (hydrate || !limited);
+  const hydrate = (hosted ? !failed : !!data?.directory?.indexed && more) && full.some(job => pool.needsIndex(job));
+  const busy = hydrate || (!hosted && more && !limited);
   const query = filters.search.trim().toLowerCase();
   const exact = busy && query && pending[0] === symbols[0] &&
     data?.rows.some(row => row.symbol === pending[0] && exactTicker(row, query));

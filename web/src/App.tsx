@@ -28,7 +28,7 @@ const Projection = lazyView(loaders.projection);
 const local = ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const hostedResearch = import.meta.env.VITE_HOSTED_RESEARCH === "1";
 const backtestEnabled = hostedResearch || local;
-const screenerEnabled = local && !hostedResearch;
+const screenerEnabled = local || hostedResearch;
 const views = ([
   { id: "market", label: "Market", icon: LayoutDashboard },
   { id: "cycles", label: "Cycles", icon: Waves },

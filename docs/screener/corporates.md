@@ -1,5 +1,7 @@
 # Corporate bond holdings in the local screener
 
+The [hosted screener](../operations.md#refresh-the-hosted-bond-screener) uses SEC Form N-PORT reports for LQD and HYG. This page describes the additional fields available locally.
+
 Open [Screener](http://127.0.0.1:8765/?view=screener), open the asset selector and choose **Bonds**. Open the **Treasuries** dropdown and choose **LQD holdings** or **HYG holdings**. Search by issuer name or local holding ID.
 
 - **Holdings** compares maturity, coupon, valuation, yields and modified duration.

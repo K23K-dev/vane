@@ -81,7 +81,7 @@ def test_health_reader_cannot_run_either_cron(hosted, monkeypatch):
     reader = {"Authorization": "Bearer read-only"}
     assert hosted.get("/api/health/data", headers=reader).json() == {"status": "ok"}
     assert hosted.get("/api/health/data").status_code == 401
-    for job in ("refresh", "settle"):
+    for job in ("refresh", "settle", "bonds"):
         assert hosted.get("/api/cron/" + job, headers=reader).status_code == 401
     monkeypatch.delenv("CRON_SECRET")
     assert hosted.get("/api/health/data", headers=reader).status_code == 200

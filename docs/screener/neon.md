@@ -4,7 +4,17 @@
 
 ## What is running
 
-The local FastAPI backend uses the **vane** database on the **production** branch of the Neon **vane** project. The project is on the Free plan in AWS US East 1. [GitHub Actions](https://github.com/K23K-dev/vane/actions/workflows/refresh-screener.yml) runs the publisher on a hosted Linux runner. The local PC can be off. The web app never receives the connection string. Explicit index batches, bonds and the hosted build keep their existing data paths.
+The local FastAPI backend and the hosted screener use the **vane** database on the **production** branch of the Neon **vane** project. The project is on the Free plan in AWS US East 1. [GitHub Actions](https://github.com/K23K-dev/vane/actions/workflows/refresh-screener.yml) runs the publisher on a hosted Linux runner. The local PC can be off. The web app never receives the connection string.
+
+## Hosted screener
+
+Anyone can use the [Vercel screener](https://vane.k23k.dev/?view=screener) without signing in. Only the FastAPI backend authenticates to Neon. Keep the production secret `VANE_SCREENER_READONLY_URL` out of Vite, source control and browser requests.
+
+Use a pooled Neon URI for the dedicated `vane_screener_reader` login. Grant only database CONNECT, schema USAGE and SELECT on `vane.screener_sessions` and `vane.screener_daily`. Set `default_transaction_read_only` to `on`. The reader verifies the grants in each read-only transaction. Keep the publisher login in Actions and the local app.
+
+Neon serves daily directories and matching published indicator pages for stocks and ETFs. A changed publication requires a new directory read. Missing values remain blank as scheduled jobs populate them. On-demand enrichment and direct symbol batches stay local. The [hosted bond screener](../operations.md#refresh-the-hosted-bond-screener) reads separate reports from private Vercel Blob storage.
+
+## Initial publication
 
 The first publication paired the December 29, 2026 exchange files with the December 28 completed session. These counts are a record of that check. They will change after future updates.
 

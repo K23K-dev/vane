@@ -29,6 +29,15 @@ For hosted Options, set `OPC_API_KEY` as a server-side production secret. Calls,
 
 The [GitHub Actions publisher](screener/refresh.md) refreshes Neon from a GitHub runner. The computer running the dashboard can be off. Use the [Neon operations guide](screener/neon.md) for the database schema, SQL checks and local recovery. The separate Vane Daily Refresh task serves other features.
 
+## Refresh the hosted bond screener
+
+Vercel runs `/api/cron/bonds` with `CRON_SECRET` on weekdays. The publisher uses the existing private Blob store and the server's `SEC_USER_AGENT` contact for EDGAR. It publishes each list independently and keeps the last three validated reports per list. A partial refresh returns HTTP 503 and preserves the previous report for each failed source. Visitors can only read published reports. An instance can cache each list for five minutes.
+
+- `/api/screener?asset=bond` reads settled U.S. Treasury issues from [Treasury Fiscal Data](https://fiscaldata.treasury.gov/datasets/treasury-securities-auctions-data/treasury-securities-auctions-data-updated/). Individual auctions, balances and buybacks have separate dates. TreasuryDirect survey prices stay local.
+- Append `&fund=LQD` or `&fund=HYG` for the fund's long USD debt holdings from [SEC Form N-PORT](https://www.sec.gov/data-research/sec-markets-data/form-n-port-data-sets). The reporting date determines remaining term and valuation. The initial May 31, 2026 reports used the [archived SEC tables](https://huggingface.co/datasets/trader298/sec-nport/tree/a9ace4083d364415e6e558c3514d9e6aa3519519). Scheduled updates read EDGAR directly. The [local screener](screener/corporates.md) has additional workbook fields.
+
+Check `source`, `as_of`, `stale` and `warnings` on each response. The reader flags Treasury reports older than four days and corporate reports older than 155 days. To retry, run the bond cron from the production project on Vercel.
+
 ## Refresh ticker suggestions
 
 Options and the local versions of Backtest and Projection search a bundled list of U.S. listings. Typing runs entirely in the browser. The [weekly GitHub workflow](https://github.com/K23K-dev/vane/actions/workflows/refresh-tickers.yml) rebuilds suggestions on Wednesdays at 10:37 AM Eastern. It tests the candidate file and commits only actual changes to `web/src/lib/listings.tsv`. The Neon screener runs on its separate daily schedule. A local build uses the directory in its checkout. To refresh the list locally from [Nasdaq Trader’s symbol directory](https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs), run this from the repository root.
@@ -47,7 +56,7 @@ While Stocks is visible during trading, a single local server shares two ETF cha
 
 ## Hosted intraday prices
 
-Every visitor with access to the Vercel deployment automatically gets the five-minute feed. Protect the entire deployment, including API routes and alternate domains, before publishing. Vane itself has no login. [Yahoo Finance restricts redistribution](https://help.yahoo.com/kb/account/SLN2310.html).
+Every visitor with access to the Vercel deployment automatically gets the five-minute feed. Protect the entire deployment, including API routes and alternate domains, before publishing. The [hosted screener](screener/neon.md#hosted-screener) also serves public data. Only the backend authenticates to Neon. [Yahoo Finance restricts redistribution](https://help.yahoo.com/kb/account/SLN2310.html).
 
 While **Market overview** is visible, the browser checks the server's `refresh_at` deadlines every five minutes and on return to the tab. Quotes stream during trading and through the delayed volatility close. Once complete, they wait until the next open, including holidays and early closes. Late quotes retry, then back off to hourly checks. The summary has separate deadlines for late closes, overnight publications and monthly updates.
 
@@ -77,10 +86,11 @@ To rebuild the [historical price archive](research.md), run `uv run --locked pyt
 
 [The Vercel project](https://vercel.com/kevin-kous-projects/vane/deployments) deploys the [repository](https://github.com/K23K-dev/vane) with [vercel.json](../vercel.json). The build sets `VITE_HOSTED_RESEARCH=1` and serves the React bundle alongside `backend.main:app` with `VANE_SERVERLESS=1`.
 
-Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. Both [Hobby cron jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing) run once per scheduled day, within the specified UTC hour.
+Set `CRON_SECRET` in production and connect private Vercel Blob storage. Redeploy after changing environment variables. The [Hobby cron jobs](https://vercel.com/docs/cron-jobs/usage-and-pricing) run once per scheduled day, within the specified UTC hour.
 
 | Job | UTC hour | Coverage |
 | --- | --- | --- |
+| `/api/cron/bonds` | 22, Monday–Friday | Treasury issues and LQD and HYG reports |
 | `/api/cron/refresh` | 23, Monday–Friday | Market indicators, sectors, earnings, economic calendar |
 | `/api/cron/settle` | 04, daily | Completed Bitcoin candles and daily crypto sentiment. Tuesday–Saturday it also retries missed publications and saves late market readings. |
 

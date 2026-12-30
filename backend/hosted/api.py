@@ -19,6 +19,7 @@ from backend.calendars.earnings import EarningsCalendar, earnings_calendar
 from backend.calendars.economic import EconomicCalendar, economic_calendar
 from backend.hosted import crypto, snapshots
 from backend.hosted.quotes import QuoteCache
+from backend.hosted.screener import router as screener_router
 from backend.market.api import MarketSummary, market_service, market_snapshot, market_summary
 from backend.market.api import router as market_router
 from backend.market.indicators import PUT_CALL, MarketSnapshot, _indicator
@@ -123,6 +124,14 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
         from backend.hosted.health import data_health as inspect_data
         return inspect_data()
 
+    @app.get("/api/cron/bonds", include_in_schema=False)
+    def bond_refresh(request: Request) -> JSONResponse:
+        if denied := require_bearer(request):
+            return denied
+        from backend.hosted.bonds import refresh_bonds
+        result = refresh_bonds()
+        return JSONResponse(result, status_code=200 if result["status"] == "complete" else 503)
+
     @app.get("/api/cron/settle", include_in_schema=False)
     @app.get("/api/cron/refresh", include_in_schema=False)
     def cron_refresh(request: Request) -> JSONResponse:
@@ -160,6 +169,7 @@ def create_hosted_app(dashboard: FastAPI) -> FastAPI:
     app.state.crypto_fallback = crypto.fallback
     app.dependency_overrides[market_snapshot] = hosted_market
     app.include_router(market_router)
+    app.include_router(screener_router)
     app.include_router(public_backtest_router(DiskCache(Settings.from_env().cache_dir)))
 
     @app.get("/api/calendar", response_model=EconomicCalendar)

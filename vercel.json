@@ -13,6 +13,7 @@
     }
   },
   "crons": [
+    { "path": "/api/cron/bonds", "schedule": "0 22 * * 1-5" },
     { "path": "/api/cron/refresh", "schedule": "0 23 * * 1-5" },
     { "path": "/api/cron/settle", "schedule": "0 4 * * *" }
   ],

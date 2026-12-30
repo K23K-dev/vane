@@ -8,12 +8,14 @@ import { pickerFields as fields, fields as daily, formatValue, matchesRule, pick
 import { comparisonOptions } from "./comparisons";
 import type { Asset, StockRow } from "./screen";
 import { etfIds } from "./extended";
+import { hostedScreener } from "./source";
 import "./RuleBuilder.css";
 
 type Props = {
   anchor: HTMLElement;
   columnOnly?: boolean;
   bulk?: string[];
+  publishedFields?: ReadonlySet<string>;
   asset: Asset;
   scope: string;
   original?: Rule;
@@ -34,7 +36,7 @@ const groups: Record<string, LucideIcon> = {
 
 export default function RuleBuilder(props: Props) {
   const { asset, scope, original, rows, onClose, anchor, columnOnly } = props;
-  const catalog = pickerMetricsFor(asset, scope);
+  const catalog = pickerMetricsFor(asset, scope).filter(m => !props.publishedFields || props.publishedFields.has(m.id));
   const onDemand = (key: string) => !!props.bulk && !props.bulk.includes(key);
   const sections = [...new Set([...Object.keys(groups), ...catalog.map(m => m.group)])]
     .filter(g => catalog.some(m => m.group === g));
@@ -80,7 +82,7 @@ export default function RuleBuilder(props: Props) {
               aria-label={m.name === m.short ? m.name : m.name + " " + m.short}>
               <span>{m.name}</span>
               <small className={count ? "" : "rule-none"}>{onDemand(m.id)
-                ? count ? count.toLocaleString("en-US") + " loaded" : "On demand"
+                ? count ? count.toLocaleString("en-US") + " loaded" : hostedScreener() ? "Snapshot" : "On demand"
                 : count + "/" + rows.length}</small>
             </button>;
           })}
@@ -173,6 +175,7 @@ function Configure({ catalog, bulk, metric, original, rows, onApply, onClose, co
       {reversed ? "Minimum must be at or below maximum."
         : !ready && (value && !valid(value) || between && upper && !valid(upper)) ?
           "Use up to " + precision(key, numeric(!valid(value) ? value : upper)) + " decimal places."
+        : scan && hostedScreener() ? <strong>{show ? "Shows published values where available" : "Checks published values when applied"}</strong>
         : scan ? <strong>{show ? "Loads as you scroll" : "Checks all eligible listings when applied"}</strong>
         : <>{ready && !show ? <strong>{count} of {rows.length} match</strong> : <strong>{available} of {rows.length} available</strong>}
           {available < rows.length && " · " + (rows.length - available) + " missing"}

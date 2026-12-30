@@ -14,7 +14,13 @@ uv run --locked vane
 
 Open [localhost:8765](http://127.0.0.1:8765). FastAPI serves both the API and the React app.
 
-## Local stock, ETF and bond screener
+## Screener
+
+Open the [screener](https://vane.k23k.dev/?view=screener) without signing in. Stocks and ETFs use the latest completed session published to Neon. Technical and fundamental fields cover the values published so far. The [hosted reader](docs/screener/neon.md#hosted-screener) cannot trigger provider downloads or update the database.
+
+Choose **Stock Screener → Bonds** for Treasury issues. Use the **Treasuries** dropdown to switch to LQD or HYG corporate holdings. The [hosted bond lists](docs/operations.md#refresh-the-hosted-bond-screener) show dated Treasury data and SEC filings. Corporate values per $100 reflect each fund’s valuation on its reporting date.
+
+### Local stocks, ETFs and bonds
 
 Open the [Screener](http://127.0.0.1:8765/?view=screener) for NYSE and Nasdaq stocks. Choose **US** to switch to the S&P 500 or Nasdaq-100. Switch to U.S. ETFs or bonds from **Stock Screener**. Results start with up to 50 matches. Scroll near the end to see the next 50. The [Neon database](docs/screener/neon.md) stores daily stock and ETF listings and calculated fields. The [GitHub Actions workflow](https://github.com/K23K-dev/vane/actions/workflows/refresh-screener.yml) is scheduled 20 minutes after the market closes, even when your computer is off. After close, scheduled jobs calculate daily indicators for both markets. Filters and sorts check all eligible listings automatically, even while the first 50 matches are on screen. **Pause** and **Resume** control an unfinished scan.
 
@@ -26,7 +32,7 @@ Under **Bonds**, use **Treasuries** to switch between individual Treasury issues
 
 The [current picker](docs/screener/implementation.md) offers **198 stock filters and 96 ETF filters**, including Vane's own fields. Across stocks, ETFs and bonds, it covers 349 of the 491 entries in the [original audit](docs/screener/README.md). The [filter review](docs/screener/filter-review.md) explains which fields were removed. Missing inputs stay blank and exclude the row from conditions that require them.
 
-The 1M, 2M and 3M windows use 21, 42 and 63 trading sessions. Prices are completed closes from Yahoo Finance. Returns and drawdowns use adjusted prices, and Sharpe uses the same three-month Treasury series as [Backtest](docs/research.md). These are historical comparisons. The screener runs locally for personal use.
+The 1M, 2M and 3M windows use 21, 42 and 63 trading sessions. Prices are completed closes from Yahoo Finance. Returns and drawdowns use adjusted prices, and Sharpe uses the same three-month Treasury series as [Backtest](docs/research.md). These are historical comparisons. The screener is for personal use.
 
 ## Backtest data
 

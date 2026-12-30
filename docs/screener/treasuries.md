@@ -1,5 +1,7 @@
 # Individual U.S. Treasuries in the local screener
 
+The [hosted screener](../operations.md#refresh-the-hosted-bond-screener) uses Treasury Fiscal Data and Federal Reserve reference rates. The survey and supplementary TreasuryDirect feed described below are local features.
+
 The **Treasuries** list in **Bond Screener** shows settled, unmatured marketable U.S. Treasury issues, one row per CUSIP. Auction results, dealer surveys and historical buybacks cover different dates. The screen has no executable quotes.
 
 ## Verify the feature
