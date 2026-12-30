@@ -16,7 +16,8 @@ from fastapi import HTTPException, Response
 
 from backend.cache import DiskCache
 from backend.market.sessions import EASTERN, latest_close_check
-from .details import DETAILS, decorate, detail_key, strip_extended
+from .details import DETAILS, clean_details, decorate, detail_key
+from .history_projection import HistoryProjection
 
 log = logging.getLogger(__name__)
 DATABASE = "screener-market-v1.sqlite3"
@@ -30,13 +31,24 @@ def current_directory(cache: DiskCache, now: datetime, as_of: date, asset: str) 
     return directory
 
 
-def history_key(asset, stamp, symbol, row):
-    return f"{asset}:{stamp}:{symbol}:{row[0]}:{row[1]}"
+def benchmark_close(cache, stamp):
+    return cache.get_json(HISTORY, f"{stamp}:SPY:close", max_age_seconds=7 * 86400)
 
 
-def _key(asset, stamp, kind, symbol, row, legacy=False):
+def bind_benchmark(cache, stamp, price):
+    # Small shared basis for both assets. A corrected SPY close invalidates
+    # stock and ETF histories without deleting any unrelated details.
+    if price is not None and benchmark_close(cache, stamp) != price:
+        cache.put_json(HISTORY, f"{stamp}:SPY:close", float(price))
+
+
+def history_key(asset, stamp, symbol, row, benchmark):
+    return f"{asset}:{stamp}:{symbol}:{row[0]}:{row[1]}:SPY:{benchmark}"
+
+
+def _key(asset, stamp, kind, symbol, row, legacy=False, benchmark=None):
     if kind == "history":
-        return history_key(asset, stamp, symbol, row)
+        return history_key(asset, stamp, symbol, row, benchmark)
     venue, price, sector, prior = row
     return detail_key(asset, stamp, symbol, price, sector, None if legacy else venue, prior)
 
@@ -52,7 +64,9 @@ def save_patches(cache, asset, stamp, kind, directory, items, *, legacy=False):
     for symbol, item in items.items():
         if not item or symbol not in directory:
             continue
-        key = _key(asset, stamp, kind, symbol, directory[symbol], legacy)
+        if kind == "history" and item.get("missing"):
+            continue
+        key = _key(asset, stamp, kind, symbol, directory[symbol], legacy, item.get("benchmark"))
         try:
             saved = cache._path(namespace, key).stat().st_mtime
         except OSError:
@@ -81,30 +95,32 @@ def save_patches(cache, asset, stamp, kind, directory, items, *, legacy=False):
         log.debug("Could not index screener pages", exc_info=True)
 
 
-def regular_detail_payload(payload: str) -> str:
+def regular_detail_payload(payload: str, asset: str, symbol: str) -> str:
     """Strip obsolete session metrics from older local and remote cache entries."""
     item = json.loads(payload)
-    clean = strip_extended(item)
+    clean = clean_details(asset, symbol, item)
     return payload if clean is item else json.dumps(clean, separators=(",", ":"), allow_nan=False)
 
 
-def _read(cache, now, as_of, kind, asset, directory, symbols=None):
+def _read(cache, now, as_of, kind, asset, directory, symbols=None, *, projection: HistoryProjection | None = None):
     stamp = as_of.isoformat()
+    benchmark = benchmark_close(cache, stamp) if kind == "history" else None
     path = cache.root / DATABASE
     records = {}
     try:
         if path.is_file():
             cutoff = time.time() - _ttl(kind, now, as_of)
-            query = """SELECT symbol, basis, payload FROM patches
+            payload_sql, args = projection.sql(postgres=False) if projection else ("payload", [])
+            query = f"""SELECT symbol, basis, {payload_sql} FROM patches
                        WHERE session=? AND asset=? AND kind=? AND saved>=?"""
-            args = [stamp, asset, kind, cutoff]
+            args.extend([stamp, asset, kind, cutoff])
             if symbols:
                 query += " AND symbol IN (" + ",".join("?" for _ in symbols) + ")"
                 args.extend(symbols)
             with closing(sqlite3.connect(path, timeout=0.3)) as db:
                 for symbol, basis, payload in db.execute(query, args):
-                    if symbol in directory and basis == _key(asset, stamp, kind, symbol, directory[symbol]):
-                        records[symbol] = regular_detail_payload(payload) if kind == "details" else payload
+                    if symbol in directory and basis == _key(asset, stamp, kind, symbol, directory[symbol], benchmark=benchmark):
+                        records[symbol] = regular_detail_payload(payload, asset, symbol) if kind == "details" else payload
     except (OSError, sqlite3.Error):
         log.debug("Could not read screener index", exc_info=True)
         return {}
@@ -118,15 +134,19 @@ def complete_details(cache, now, as_of, asset, directory, symbols):
     return {symbol: item for symbol, item in items.items() if not item.get("missing")}
 
 
-def cached_market(cache: DiskCache, now: datetime, as_of: date, kind: str, asset: str) -> Response:
+def cached_market(cache: DiskCache, now: datetime, as_of: date, kind: str, asset: str,
+                  projection: HistoryProjection | None = None) -> Response:
     """One indexed read, without a provider request or per-symbol file lookups."""
     directory = current_directory(cache, now, as_of, asset)
-    records = _read(cache, now, as_of, kind, asset, directory)
+    records = _read(cache, now, as_of, kind, asset, directory, projection=projection)
     from .neon_store import restore_pages
-    restore_pages(cache, now, as_of, kind, asset, directory, records)
+    restore_pages(cache, now, as_of, kind, asset, directory, records, projection)
     # Only join pre-encoded, validated JSON. Re-encoding years of chart data is expensive.
     items = ",".join(json.dumps(symbol) + ":" + payload for symbol, payload in records.items())
-    body = '{"asset":' + json.dumps(asset) + ',"as_of":' + json.dumps(as_of.isoformat()) + ',"items":{' + items + '}}'
+    header = {"asset": asset, "as_of": as_of.isoformat()}
+    if projection:
+        header.update(fields=projection.fields, previous=projection.previous)
+    body = json.dumps(header, separators=(",", ":"))[:-1] + ',"items":{' + items + '}}'
     return Response(content=body, media_type="application/json")
 
 
@@ -145,12 +165,13 @@ def seed(cache: DiskCache, now: datetime, asset: str, kind: str) -> None:
     day = latest_close_check(now).date()
     stamp = day.isoformat()
     directory = current_directory(cache, now, day, asset)
+    benchmark = benchmark_close(cache, stamp) if kind == "history" else None
     namespace = HISTORY if kind == "history" else DETAILS
     files = {p.name for p in (cache.root / namespace).glob("*.cache")}
     for legacy in ([False, True] if kind == "details" else [False]):
         items = {}
         for symbol, row in directory.items():
-            key = _key(asset, stamp, kind, symbol, row, legacy)
+            key = _key(asset, stamp, kind, symbol, row, legacy, benchmark)
             if cache._path(namespace, key).name not in files:
                 continue
             item = cache.get_json(namespace, key, max_age_seconds=_ttl(kind, now, day))

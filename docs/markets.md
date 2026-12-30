@@ -33,7 +33,7 @@ Signals checks for updates automatically. If an update fails, Vane keeps the pre
 
 With [local Tiingo](operations.md#local-intraday-prices) or [the hosted feed](operations.md#hosted-intraday-prices), SPY, QQQ, VIX and VXN open on **1D** once bars are available. Times show the end of each completed five-minute interval during regular U.S. stock trading hours. The sector grid uses intraday returns only for **1D** and only when all 11 quotes are current.
 
-SPY, QQQ, VIX and VXN show the candle interval beside the date. Hover over a candle, tap it, or use the arrow keys on the chart to see its open, high, low and close.
+SPY, QQQ, VIX and VXN show the candle interval beside the date. Hover over a candle, tap it, or use the arrow keys on the chart to see its open, high, low and close. If the intraday feed starts late or skips intervals, Vane keeps the available five-minute bars and retries the gaps. The daily history can show the latest price alone until the session’s range is known.
 
 On **1M**, SPY and QQQ use hourly candles built from Yahoo Finance's regular-session prices. Bitcoin uses four-hour Kraken candles. Narrow charts combine adjacent candles within a day. The selected time marks the start of the candle in Eastern time for ETFs and UTC for Bitcoin. If these prices are unavailable or a session is missing, Vane keeps the daily chart. The final candle of each day uses the daily close or the current quote. Moving averages still count each day once, using the selected candle’s close for that day.
 
@@ -58,7 +58,7 @@ The score describes a hypothetical trend follower. It cannot tell you how much m
 3. Compare the 20-session and 120-session simple moving averages. The crossover contributes +1 when the shorter average is higher, −1 when lower and zero on a tie.
 4. Give each of the four signals 25% weight and multiply the result by 100. When annualized volatility exceeds 15%, scale the score by 15% divided by that volatility. Annualization assumes 252 sessions.
 
-CTA history starts in January 2000. Each score uses the 253 SPX closes ending on that day, including 1999 closes where needed. Changing the chart period only changes the visible dates.
+CTA history starts in January 2000. Each score uses the 253 SPX closes ending on that day, including 1999 closes where needed. Vane withholds the score if any gap exceeds a week or any of the three return windows averages fewer than 235 sessions per year. Changing the chart period only changes the visible dates.
 
 ## Market cycles
 
@@ -129,7 +129,7 @@ In [Market overview](http://127.0.0.1:8765/), select **BTC** in Market indicator
 
 [Kraken](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) supplies recent BTC/USD prices. [Yahoo Finance](https://finance.yahoo.com/quote/BTC-USD/history/) fills older daily prices back to September 17, 2014. Exchange prices can differ. The 24-hour comparison uses the nearest five-minute boundary one day earlier. Trading days begin at midnight UTC, and the current candle is provisional.
 
-- Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day.
+- Moving averages use 50 or 200 consecutive daily closes. Weekly and monthly candles show the reading on their last day. When a UTC day is missing within the visible range, its candle slot stays empty, including on charts that group several days together.
 - Bitcoin drawdown compares the selected close or latest price with the highest intraday price recorded from September 17, 2014 through that day. A gap in daily highs makes the drawdown unavailable. If the chart fails to load, select **Retry** in the chart. If the live quote is missing, the price chart labels the last completed close with its UTC date.
 - The cycle overlay starts each year on the anniversary of a [recorded halving](https://bitcoin.org/en/halving) until the next halving.
 - [Alternative.me](https://alternative.me/crypto/fear-and-greed-index/) supplies the daily Crypto Fear & Greed score. Readings expire after two days. The two crypto feeds refresh independently while Market overview is visible. Vane downloads full crypto histories only when you select them.

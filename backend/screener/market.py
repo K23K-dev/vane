@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
+from threading import Event
 from time import monotonic
 
 from fastapi import HTTPException
@@ -13,7 +14,8 @@ from backend.market.sessions import latest_close_check
 from .cfi import cfi_values
 from .details import members
 from .jurisdiction import COUNTRIES, SINGLE_VENUE, VENUES
-from .market_cache import HISTORY, complete_details, current_directory, history_key, save_patches
+from .market_cache import (HISTORY, benchmark_close, bind_benchmark, complete_details,
+                           current_directory, history_key, save_patches)
 from .offering import offering_metrics
 from .supplement import supplement_metrics
 
@@ -34,6 +36,8 @@ def bind_directory(cache, asset, as_of, rows):
         for r in rows
     }
     cache.put_json("screener-directory-v1", f"{asset}:{as_of}", directory)
+    if asset == "etf" and "SPY" in directory:
+        bind_benchmark(cache, as_of, directory["SPY"][1])
     return directory
 
 
@@ -129,12 +133,26 @@ def add_growth(cache, stamp, directory, items):
                 continue
 
 
+def _missing_history(chart, benchmark, history_days):
+    """Only flag missing inputs for windows the listing itself can cover."""
+    missing = []
+    if history_days[-1] not in chart.adjusted or any(
+        day not in chart.adjusted for day in chart.dates[-len(history_days):]
+    ):
+        missing.append("history")
+    for dates, suffix in ((chart.dates, ""), (chart.dates[:-1], ":prior")):
+        for n, key in ((252, "S027"), (126, "S027.126"), (63, "S027.63")):
+            if len(dates) > n and any(d not in benchmark or d not in chart.adjusted for d in dates[-n-1:]):
+                missing.append(key + suffix)
+    return missing
+
+
 def market_page(cache: DiskCache, now: datetime, as_of: date, symbols: str, kind: str, asset: str,
                 *, directory=None) -> dict:
     """Calculate a bounded set of advanced fields for previously listed securities."""
-    from .api import _BARS, _HISTORY, _batch, _fetch, _row, _sessions
+    from .api import _BARS, _HISTORY, _batch, _row, _sessions
     from .details import PAGE, details_page
-    from .feeds import parse_chart
+    from .rolling import daily_chart, throttled
 
     tickers = symbols.split(",")
     if len(set(tickers)) != len(tickers) or len(tickers) > PAGE or not all(tickers):
@@ -162,49 +180,74 @@ def market_page(cache: DiskCache, now: datetime, as_of: date, symbols: str, kind
         result["items"].update(cached)
         return result
 
+    listing = directory.get("SPY") if asset == "etf" else None
+    if listing:
+        bind_benchmark(cache, stamp, listing[1])
+    spy_close = benchmark_close(cache, stamp)
+
     def key(symbol):
-        return history_key(asset, stamp, symbol, directory[symbol])
+        return history_key(asset, stamp, symbol, directory[symbol], spy_close)
 
     items = {s: cache.get_json(HISTORY, key(s), max_age_seconds=86400) for s in tickers}
     pending = [s for s in tickers if not items[s]]
+    limited = Event()
     if pending:
         days = _sessions(as_of, _BARS)
         deadline = monotonic() + 16
-        def daily(symbol, benchmark=False):
-            result = _fetch(f"v8/finance/chart/{symbol}", "chart", deadline,
-                            range="2y", interval="1d", includeAdjustedClose="true")
-            if not benchmark:
-                venues = {"NYSE": {"NYQ"}, "NASDAQ": {"NMS", "NGM", "NCM"}}
-                venues.update({"NYSE Arca": {"PCX"}, "Cboe BZX": {"BTS", "BATS", "CBOE"}, "NYSE American": {"ASE"},
-                               "IEX": {"IEX"}, "NYSE Texas": {"CXI"}, "TXSE": {"TXS", "TEX"}})
-                if result["meta"].get("exchangeName") not in venues.get(directory[symbol][0], set()):
-                    raise ValueError("Unmatched chart venue")
-            return parse_chart(result, symbol, "ETF" if benchmark or asset == "etf" else "EQUITY", days, now)
 
-        raw = cache.get_json(HISTORY, stamp + ":SPY", max_age_seconds=86400)
-        if raw is None:
+        # Both the current and previous 252-session betas need aligned SPY
+        # prices. A short or gappy benchmark should be retried on the next page.
+        required = [day.isoformat() for day in days[-254:]]
+        spy = None
+        raw = cache.get_json(HISTORY, f"{stamp}:SPY:{spy_close}", max_age_seconds=86400)
+        if not raw or not all(day in raw for day in required):
             try:
-                raw = {d.isoformat(): p for d, p in daily("SPY", True).adjusted.items()}
-            except Exception:
+                venue = listing[0] if listing else "NYSE Arca"
+                spy = daily_chart(cache, "etf", "SPY", venue, spy_close, days, now, deadline)
+                if spy_close is None:
+                    spy_close = float(spy.closes[-1] if spy.closes else spy.price)
+                    bind_benchmark(cache, stamp, spy_close)
+                raw = {d.isoformat(): p for d, p in spy.adjusted.items()}
+            except Exception as exc:
+                if throttled(exc):
+                    limited.set()
                 raw = {}
-            if raw:
-                cache.put_json(HISTORY, stamp + ":SPY", raw)
+            if all(day in raw for day in required):
+                cache.put_json(HISTORY, f"{stamp}:SPY:{spy_close}", raw)
         benchmark = {date.fromisoformat(k): v for k, v in raw.items()}
 
         def load(symbol: str) -> dict:
-            _, price, sector, _ = directory[symbol]
-            chart = daily(symbol)
-            raw_close = chart.closes[-1] if chart.closes else chart.price
-            if price is not None and abs(raw_close - price) > max(0.0001 if chart.closes else 0.005, price * 0.00001):
-                raise ValueError("Chart close differs from snapshot")
-            row = _row(symbol, sector, chart, days[-_HISTORY:], benchmark, None)
+            if limited.is_set():
+                raise RuntimeError("Daily history rate limit")
+            venue, price, sector, _ = directory[symbol]
+            try:
+                chart = spy if symbol == "SPY" and asset == "etf" else None
+                if chart is None:
+                    chart = daily_chart(cache, asset, symbol, venue, price, days, now, deadline)
+            except Exception as exc:
+                if throttled(exc):
+                    limited.set()
+                raise
+            history_days = days[-_HISTORY:]
+            row = _row(symbol, sector, chart, history_days, benchmark, None)
             metrics = row["metrics"]
             if row.get("pattern"):
                 metrics["S075"] = row["pattern"]
-            entry = {"history": row["history"], "metrics": metrics, "previous": row.get("previous", {})}
-            cache.put_json(HISTORY, key(symbol), entry)
+            entry = {"history": row["history"], "metrics": metrics, "previous": row.get("previous", {}),
+                     "benchmark": spy_close}
+            missing = _missing_history(chart, benchmark, history_days)
+            if missing:
+                entry["missing"] = missing
+            elif spy_close is not None:
+                cache.put_json(HISTORY, key(symbol), entry)
             return entry
-        items.update(_batch(pending, load, deadline))
+
+        # A benchmark gap does not invalidate moving averages or returns.
+        if not limited.is_set():
+            items.update(_batch(pending, load, deadline))
     items = {s: v for s, v in items.items() if v}
     save_patches(cache, asset, stamp, kind, directory, items)
-    return {"asset": asset, "as_of": stamp, "items": items}
+    page = {"asset": asset, "as_of": stamp, "items": items}
+    if limited.is_set():
+        page["throttled"] = True
+    return page

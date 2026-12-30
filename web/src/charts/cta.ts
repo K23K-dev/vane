@@ -1,5 +1,6 @@
 import { validDate } from "../lib/format";
 import type { Indicator, Observation } from "../lib/market";
+import { hasSessionGap } from "./equitySessions";
 
 export type CtaPoint = Observation & {
   close: number;
@@ -43,12 +44,24 @@ export function ctaSeries(spx?: Indicator): CtaSeries | undefined {
 
   const squared: number[] = [];
   const history: CtaPoint[] = [];
+  const times = rows.map(row => Date.parse(row.date));
+  let start = 0;
   for (let i = 0; i < rows.length; i++) {
     const {date, value: close} = rows[i];
     if (!validDate(date) || (i && date <= rows[i - 1].date) || !Number.isFinite(close) || close <= 0) return;
-    if (i) squared[i] = Math.log(close / rows[i - 1].value) ** 2;
+    if (i && hasSessionGap(times[i - 1], times[i])) {
+      history.length = 0;
+      start = i;
+    }
+    if (i > start) squared[i] = Math.log(close / rows[i - 1].value) ** 2;
     // Earlier closes still contribute to the first visible score.
-    if (i < horizons[2] || date < "2000-01-01") continue;
+    if (i - start < horizons[2] || date < "2000-01-01") continue;
+    // Check each window against the same minimum of 235 closes/year as
+    // Signals. Repeated short gaps can otherwise turn weekly changes into daily returns.
+    if (horizons.some(n => times[i] - times[i - n] > 365.25 * 86_400_000 * n / 235)) {
+      history.length = 0;
+      continue;
+    }
 
     // Sum the same window in the same order for both the preview and full history.
     let sum = 0;

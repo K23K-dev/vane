@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import OptionsMonitor from "../../features/options/OptionsMonitor";
 import { TabCacheProvider } from "../../lib/tabCache";
-import { daysToExpiration, expirationPosition, selectStrike, twoSided, type CallChain, type PutChain, type OptionQuote } from "../../features/options/options";
+import { daysToExpiration, expirationPosition, selectStrike, strikePrice, twoSided, type CallChain, type PutChain, type OptionQuote } from "../../features/options/options";
+import { useOptionChain } from "../../features/options/useOptionChain";
 
 const putMode = { side: "put", onStrategy: vi.fn() } as const;
 const quote: OptionQuote = {
@@ -28,6 +29,10 @@ function chainFor(ticker: string) {
     ...row, symbol: row.symbol.replace("QQQ", ticker.replace("-", "")),
   })) };
 }
+
+it("distinguishes thousandth-dollar strikes without padding whole dollars", () => {
+  expect([100, 100.125, 100.13, 100.5].map(strikePrice)).toEqual(["$100", "$100.125", "$100.13", "$100.50"]);
+});
 
 describe("Option chain tab cache", () => {
   const options = <TabCacheProvider><OptionsMonitor {...putMode}/></TabCacheProvider>;
@@ -190,6 +195,24 @@ describe("Option chain tab cache", () => {
     expect(await screen.findByText("The option chain is unavailable.")).toBeVisible();
     expect(screen.queryByRole("slider")).toBeNull();
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("selects a contract in the new default chain after a retirement response", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2030-10-16T17:00:00Z"));
+    const next = {...quote, symbol: "QQQ301220P00475000"};
+    const expirations = ["2030-12-20"];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(payload))
+      .mockResolvedValueOnce(response({...payload, expiry: null, dte: null, puts: [], expirations}))
+      .mockResolvedValue(response({...payload, expiry: expirations[0], puts: [next], expirations})));
+    const {result} = renderHook(() => useOptionChain("QQQ", "put", null));
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(result.current.contract?.symbol).toBe(quote.symbol);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(result.current.symbol).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5 * 60_000); });
+    expect(result.current.displayedExpiry).toBe(expirations[0]);
+    expect(result.current.contract?.symbol).toBe(next.symbol);
   });
 
   it("discards a previously valid expiration once the provider stops listing it", async () => {

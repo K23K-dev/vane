@@ -16,7 +16,8 @@ const snapshot = {
   ],
 };
 
-async function openScreener() {
+const markets = ["stock", "etf"] as const;
+async function openScreener(asset: typeof markets[number] = "stock") {
   const user = userEvent.setup();
   const request = vi.fn(async (_url: string) => Response.json(snapshot));
   vi.stubGlobal("fetch", async (url: string) =>
@@ -25,6 +26,13 @@ async function openScreener() {
   render(<App/>);
   // The first render imports the lazy route while Vitest may be transforming other suites.
   await screen.findByText("AAPL", {}, {timeout: 4000});
+  if (asset === "etf") {
+    request.mockResolvedValueOnce(Response.json({...snapshot, asset, universe_size: 1,
+      rows: [{...snapshot.rows[0], symbol: "SPY", name: "SPDR"}]}));
+    await user.click(button("Stock Screener"));
+    await user.click(button("ETFs"));
+    expect(await screen.findByText("SPY")).toBeVisible();
+  }
   return {user, request};
 }
 
@@ -127,27 +135,60 @@ async function checkPickers(user: User, removed: string[], kept: string[]) {
   }
 }
 
-it.each(["stock", "etf"])("shows regular %s prices and changes without extended-hours views or filters", async asset => {
-  const {user, request} = await openScreener();
+it.each(markets)("keeps regular %s prices and excludes retired filters and columns", async asset => {
+  const {user} = await openScreener(asset);
   const etf = asset === "etf";
-  if (etf) {
-    request.mockResolvedValueOnce(Response.json({...snapshot, asset, universe_size: 1,
-      rows: [{...snapshot.rows[0], symbol: "SPY", name: "SPDR"}]}));
-    await user.click(button("Stock Screener"));
-    await user.click(button("ETFs"));
-    expect(await screen.findByText("SPY")).toBeVisible();
-  }
   expect(screen.queryByRole("button", {name: "Extended hours"})).toBeNull();
   const row = within(screen.getByRole("row", {name: etf ? /^SPY / : /^JPM /}));
   for (const name of ["110.00 USD", "+1.25%"]) {
     expect(row.getByRole("cell", {name})).toBeVisible();
   }
-  const removed = etf ? ["USD currency hedge", "Strategy (Vane)", "U.S. listing venue", "E048", "E058"]
-    : ["IPO date", "Model Total debt"];
-  const kept = etf ? [] : ["IPO offer price", "Revenue estimate", "Earnings per share estimate"];
-  await checkPickers(user, [...removed, "Pre-market", "Post-market", "Pre Δ", "Post Δ", "Extended hours"],
-    [...kept, "Exchange", "VWAP · 5 min bars"]);
+  const removed = etf ? ["USD currency hedge", "Strategy (Vane)", "U.S. listing venue", "E048", "E058", "E083"]
+    : ["IPO date", "IPO offer price", "Model Total debt", "Holder count date", "FY debt per current employee"];
+  const kept = etf ? [] : ["Revenue estimate", "Earnings per share estimate", "FY revenue per current employee"];
+  await checkPickers(user, [...removed, "Pre-market", "Post-market", "Pre Δ", "Post Δ", "Extended hours",
+    "Symbol currency", "Registration country", "CFI classification", "Awesome oscillator", "Last regular print"],
+    [...kept, "Exchange", "VWAP · 5 min bars", "Pivot points Classic", "Average daily range %"]);
 }, 15000);
+
+it.each(markets)("limits %s Beta comparisons to other periods and clears self-comparisons", async asset => {
+  const {user} = await openScreener(asset);
+  const modal = await pick(user, "beta", "Beta");
+  const period = modal.getByRole("combobox", {name: "Period or line"});
+  const compare = modal.getByRole("combobox", {name: "Compare with"});
+  const options = () => screen.getAllByRole("option").map(option => option.textContent);
+  expect(period).toHaveTextContent("252D");
+  await user.click(compare);
+  expect(options()).toEqual(["Value", "Beta 63D", "Beta 126D"]);
+  await user.keyboard("{ArrowDown}{Enter}");
+  expect(compare).toHaveTextContent("Beta 63D");
+  expect(button("Apply")).toBeEnabled();
+  await user.click(period);
+  await user.click(screen.getByRole("option", {name: "63D"}));
+  expect(compare).toHaveTextContent("Value");
+  expect(modal.getByLabelText("Value")).toHaveValue(null);
+  expect(button("Apply")).toBeDisabled();
+  await user.click(compare);
+  expect(options()).toEqual(["Value", "Beta 252D", "Beta 126D"]);
+});
+
+it("clears the MACD signal comparison when switching to the histogram", async () => {
+  const {user} = await openScreener();
+  const modal = await pick(user, "macd", /Moving average convergence divergence/);
+  const period = modal.getByRole("combobox", {name: "Period or line"});
+  await user.click(modal.getByRole("combobox", {name: "Compare with"}));
+  await user.click(screen.getByRole("option", {name: "MACD Signal"}));
+  expect(button("Apply")).toBeEnabled();
+  await user.click(period);
+  await user.click(screen.getByRole("option", {name: "Histogram"}));
+  expect(modal.queryByRole("combobox", {name: "Compare with"})).toBeNull();
+  expect(button("Apply")).toBeDisabled();
+  await user.type(modal.getByLabelText("Value"), "0");
+  expect(button("Apply")).toBeEnabled();
+  await user.click(period);
+  await user.click(screen.getByRole("option", {name: "Line"}));
+  expect(modal.getByRole("combobox", {name: "Compare with"})).toHaveTextContent("Value");
+});
 
 it("previews a range, edits it, combines a price comparison, and removes both without fetching", async () => {
   const {user, request} = await openScreener();
@@ -172,6 +213,9 @@ it("previews a range, edits it, combines a price comparison, and removes both wi
   await user.click(price.getByRole("combobox", {name: "Condition"}));
   await user.click(screen.getByRole("option", {name: "Above"}));
   await user.click(price.getByRole("combobox", {name: "Compare with"}));
+  expect(screen.queryByRole("option", {name: /Camarilla|DeMark|Fibonacci|Woodie/})).toBeNull();
+  expect(screen.queryAllByRole("option", {name: /Trailing EPS|Reported quarterly EPS/})).toHaveLength(0);
+  expect(screen.getByRole("option", {name: "Classic Pivot"})).toBeVisible();
   await user.click(screen.getByRole("option", {name: "SMA 200D"}));
   await user.click(button("Apply"));
   expect(screen.getByText("AAPL")).toBeVisible();

@@ -36,6 +36,17 @@ it("uses the last close on or before the cutoff and recalculates without refetch
   expect(request).toHaveBeenCalledExactlyOnceWith("/api/backtest/BRK-B", expect.anything());
 });
 
+it("withholds a one-year rate if the last close before the cutoff is years too early", async () => {
+  vi.stubGlobal("fetch", async () => Response.json({symbol: "VOO", prices: [
+    {date: "2023-12-29", value: 50}, {date: "2026-01-02", value: 100}, {date: "2026-12-31", value: 105},
+  ]}));
+  const {result, rerender} = renderHook(period => useReturns(["VOO"], period), {initialProps: 1});
+  await waitFor(() => expect(result.current.VOO).toMatchObject({cagr: null, error: /start of the selected period/}));
+  rerender(3);
+  expect(result.current.VOO.start).toBe("2023-12-29");
+  expect(result.current.VOO.cagr).toBeCloseTo(28);
+});
+
 it("keeps each holding independent when one history is short, invalid, or unavailable", async () => {
   vi.stubGlobal("fetch", async (url: string) => {
     const symbol = url.split("/").at(-1);

@@ -10,6 +10,8 @@ from threading import Lock
 from time import monotonic
 
 from backend.cache import DiskCache
+from backend.market.venues import US_EXCHANGES
+from .listings import common_stock_metrics
 from backend.market.sessions import (
     CLOSE_GRACE, EASTERN, OPEN, latest_close_check, previous_trading_day, regular_close, trading_day,
 )
@@ -33,9 +35,7 @@ _FIELDS = {
 _SYMBOL = re.compile(r"[A-Z]{1,5}(?:-(?:[A-Z]|P[A-Z]|WI|WD))?")
 _LOGO = re.compile(r"https://s\.yimg\.com/lb/brands/[A-Za-z0-9_-]{1,160}\.png")
 _TIERS = {"NMS": "Global Select", "NGM": "Global Market", "NCM": "Capital Market"}
-_STOCK_VENUES = {"NYQ": "NYSE", **dict.fromkeys(_TIERS, "NASDAQ")}
-_ETF_VENUES = {**_STOCK_VENUES, "PCX": "NYSE Arca", "BTS": "Cboe BZX", "ASE": "NYSE American",
-               "TEX": "TXSE", "IEX": "IEX"}
+_STOCK_VENUES = {k: v for k, v in US_EXCHANGES.items() if v in {"NYSE", "NASDAQ"}}
 _DAILY = frozenset("S028 S029 S030 S031 S033 S036 S038 S040 S041 S042 S043 S045 S046".split())
 BULK_KEYS = _DAILY | frozenset("""
     S001 S005 S006 S007 S008 S010 S017 S018 S020 S021 S024 S025 S108 S152 S162 S164 S168 S256 S257 S259
@@ -83,7 +83,7 @@ def _equity(q: dict, row: dict, day: date, regular: float | None) -> None:
             if field == "sector":
                 row[field] = label.strip()
     # A preferred quote can carry the common stock's earnings and share count.
-    if "-P" in q["symbol"] or q["symbol"].endswith(("-WI", "-WD")):
+    if not common_stock_metrics(q["symbol"]):
         return
     for field, key in (("earningsTimestamp", "S017"), ("earningsTimestampStart", "S025")):
         stamp = _stamp(q.get(field))
@@ -141,7 +141,7 @@ def _etf(q: dict, row: dict) -> None:
 def _quote(q: dict, day: date, now: datetime, asset: str = "stock") -> dict | None:
     code = q.get("exchange")
     etf = asset == "etf"
-    venues = _ETF_VENUES if etf else _STOCK_VENUES
+    venues = US_EXCHANGES if etf else _STOCK_VENUES
     if (q.get("quoteType") != ("ETF" if etf else "EQUITY") or q.get("market") != "us_market"
             or q.get("currency") != "USD" or not isinstance(code, str) or code not in venues):
         return None

@@ -121,6 +121,7 @@ def test_preferred_symbols_keep_prices_and_omit_common_fundamentals():
 
 @pytest.mark.parametrize(("code", "venue"), [
     ("PCX", "NYSE Arca"), ("BTS", "Cboe BZX"), ("TEX", "TXSE"), ("NMS", "NASDAQ"), ("NYQ", "NYSE"),
+    ("CXI", "NYSE Texas"), ("TXS", "TXSE"), ("BATS", "Cboe BZX"), ("CBOE", "Cboe BZX"), ("IEX", "IEX"),
 ])
 def test_etf_assets_fee_units_and_undated_nav(code, venue):
     raw = quote(quoteType="ETF", exchange=code, totalAssets=1000000, netExpenseRatio=0.0945, navPrice=108)

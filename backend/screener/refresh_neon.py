@@ -9,7 +9,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 
 from backend.cache import DiskCache
-from backend.market.sessions import EASTERN, latest_close_check, regular_close, session, trading_day
+from backend.market.sessions import EASTERN, OPEN, latest_close_check, regular_close, session, trading_day
 from backend.settings import Settings
 
 STATE = "screener-neon-refresh.sqlite3"
@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--force", action="store_true", help="Fetch fresh data for the latest completed session.")
-    mode.add_argument("--scheduled", action="store_true", help="Only run after today's US equity close has settled.")
+    mode.add_argument("--scheduled", action="store_true",
+                      help="Publish after settlement or resume the previous evening's histories before opening.")
     parser.add_argument("--warm-seconds", type=int, default=0,
                         help="Budget for optional technical history after a successful publication.")
     args = parser.parse_args(argv)
@@ -63,23 +64,29 @@ def main(argv: list[str] | None = None) -> int:
     logging.disable(logging.CRITICAL)
     try:
         now = datetime.now(EASTERN)
-        if args.scheduled and (not trading_day(now.date()) or now < regular_close(now.date()) + SETTLE):
+        # The overnight pass can finish Friday's work on Saturday. Never publish
+        # a new directory before the open or replay older weekends and holidays.
+        overnight = args.scheduled and now.time() < OPEN and trading_day(now.date() - timedelta(days=1))
+        if args.scheduled and not overnight and (
+            not trading_day(now.date()) or now < regular_close(now.date()) + SETTLE
+        ):
             if sys.stdout:
                 print("No settled US equity session today yet. Skipping.")
             return 0
         cache = DiskCache(Settings.from_env().cache_dir)
-        result = refresh(cache, now, force=args.force)
+        result = None if overnight else refresh(cache, now, force=args.force)
         if result and sys.stdout:
             action = "Updated" if result["updated"] else "Confirmed"
             print(f"{action} {result['as_of']} with {result['stocks']} stocks and {result['etfs']} ETFs.")
-        # Each hosted runner starts with an empty SQLite cache. Check the
-        # publication result, so an evening retry cannot repeat enrichment.
-        if result and result["updated"] and args.warm_seconds > 0:
+        # The warmer checks the published session and skips completed symbols,
+        # even when the application or an earlier runner published it first.
+        if (result or args.scheduled) and args.warm_seconds > 0:
             from .warm_history import warm_history
             try:
                 stats = warm_history(cache, datetime.now(EASTERN), seconds=args.warm_seconds)
                 if sys.stdout:
-                    print(f"Technical histories added for {stats['stock']} stocks and {stats['etf']} ETFs.")
+                    print(f"Technical histories added for {stats['stock']} stocks and {stats['etf']} ETFs "
+                          f"({stats['reason']}).")
             except Exception:
                 # The daily data has committed. On-demand pages can finish the work.
                 if sys.stderr:

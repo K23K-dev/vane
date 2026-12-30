@@ -192,6 +192,43 @@ def test_cached_details_drop_retired_metrics_without_refetching_regular_data(ass
     feeds.fetch.assert_not_called()
 
 
+@pytest.mark.parametrize("symbol", ["ABC-PA", "ABC-WI", "ABC-WD"])
+def test_noncommon_listing_keeps_session_values_without_common_fundamentals(cache, feeds, snapshot, symbol):
+    from backend.screener import market_cache
+    import json
+
+    snapshot["rows"] = [row(symbol)]
+    item = details.details_page(cache, snapshot, 0, False, NOW)["items"][symbol]
+    feeds.report.assert_not_called()
+    assert not item["missing"] and item["metrics"]["S102"] == 100.55
+    assert not {"S024", "S023", "S162", "S022"} & item["metrics"].keys()
+    assert api._fundamentals(summary(symbol), symbol, 25) == (None, None)
+    old = {"metrics": {"S162": 1e9, "S024": 10000, "S102": 100.55}, "eps_growth": 5, "missing": ["statements"]}
+    clean = json.loads(market_cache.regular_detail_payload(json.dumps(old), "stock", symbol))
+    assert clean == {"metrics": {"S102": 100.55}, "missing": []}
+
+
+def test_etf_distribution_timeout_is_retried_without_losing_profile(cache, monkeypatch):
+    from backend.screener import market
+
+    data = summary("FND", "ETF")
+    data["summaryDetail"] = {"totalAssets": 1000000}
+    monkeypatch.setattr(details, "profile", Mock(return_value=data))
+    monkeypatch.setattr(api, "_fetch", Mock(return_value={}))
+    monkeypatch.setattr(details, "session_metrics", Mock(return_value={}))
+    distributions = Mock(side_effect=[TimeoutError(), ({"E909": 3.0}, 4)])
+    monkeypatch.setattr(funds, "_distributions", distributions)
+
+    def read():
+        return market.market_page(cache, NOW, date.fromisoformat(DAY), "FND", "details", "etf",
+                                  directory={"FND": ["NASDAQ", 100, "Other", None]})["items"]["FND"]
+
+    first = read()
+    assert first["missing"] == ["distributions"] and first["metrics"]["E107"] == 1000000
+    assert read()["metrics"]["E909"] == 3.0
+    assert read()["missing"] == [] and distributions.call_count == 2
+
+
 def test_price_and_sector_changes_invalidate_only_the_detail_row(cache, feeds, snapshot):
     details.details_page(cache, snapshot, 0, False, NOW)
     snapshot["rows"][0]["price"] = 125

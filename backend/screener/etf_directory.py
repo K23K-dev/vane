@@ -4,6 +4,8 @@ from __future__ import annotations
 from datetime import date
 from math import isfinite
 
+from backend.market.venues import VENUES
+
 from .cfi import cfi_values
 from .fund_mandates import _FAMILIES, mandate
 from .offering import _US_FUNDS, offering_metrics
@@ -12,7 +14,6 @@ KEYS = frozenset("""
     E001 E002 E004 E006 E007 E008 E010 E011 E012 E013 E014 E015 E016 E017
     E098 E100 E101 E102 E103 E105 E106
 """.split())
-_US_VENUES = frozenset({"NASDAQ", "NYSE", "NYSE Arca", "Cboe BZX", "NYSE American", "IEX", "NYSE Texas", "TXSE"})
 
 # The reviewed family cannot be rechecked from a quote alone. Pin these specific
 # share classes to venues and fund names checked in Nasdaq Trader on 2026-12-29.
@@ -36,7 +37,7 @@ _CFI_VENUE = {"NYSE Arca": "NYSEArca", "NASDAQ": "NasdaqGM"}
 
 def etf_reference(symbol: str, exchange: str, price: float | None, as_of: str | date) -> dict:
     """Return fresh scalar fields without requesting profiles, histories or filings."""
-    if not symbol or exchange not in _US_VENUES:
+    if not symbol or exchange not in VENUES:
         return {}
     result = {"E007": exchange, "E013": 1}
     # The bulk quote adapter validates USD and venue. A bare exchange listing

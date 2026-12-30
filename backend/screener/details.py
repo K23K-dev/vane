@@ -13,7 +13,8 @@ import httpx
 from backend.cache import DiskCache
 from backend.calendars.earnings import NASDAQ100, SP500, _constituents, _quotes, listing_exchange
 from backend.market.sessions import EASTERN
-from .sessions import RETIRED_SESSION_FIELDS, session_metrics
+from .sessions import FIELDS as SESSION_FIELDS, RETIRED_SESSION_FIELDS, session_metrics
+from .listings import common_stock_metrics
 from .jurisdiction import COUNTRIES, SINGLE_VENUE, VENUES
 from .offering import offering_metrics
 from .supplement import supplement_metrics
@@ -119,6 +120,8 @@ def identity(row: dict, summary: dict, quote: dict, as_of: str, indexes: dict) -
     }
     if not all(indexes.values()):
         values.pop("S009")
+    if not common_stock_metrics(row["symbol"]):
+        return values
     dates = ((summary.get("calendarEvents") or {}).get("earnings") or {}).get("earningsDate") or []
     actual = _day(quote.get("earningsTimestamp"))
     if actual and actual < as_of:
@@ -148,16 +151,22 @@ def detail_key(asset, as_of, symbol, price, sector, venue=None, prior=None):
     return f"{key}:{venue}:{prior}" if venue else key
 
 
-def strip_extended(item):
-    """Keep valid cached detail data when retiring the old shared session fields."""
+def clean_details(asset, symbol, item):
+    """Apply listing eligibility to old detail records from disk and shared storage."""
     metrics = item["metrics"]
+    if asset == "stock" and not common_stock_metrics(symbol):
+        allowed = {"S005", "S006", "S009", "S010", "S018", "S020", "S021", *SESSION_FIELDS}
+        clean = {**item, "metrics": {k: v for k, v in metrics.items() if k in allowed},
+                 "missing": [key for key in item.get("missing", []) if key != "statements"]}
+        clean.pop("eps_growth", None)
+        return clean
     if RETIRED_SESSION_FIELDS.isdisjoint(metrics):
         return item
     return {**item, "metrics": {k: v for k, v in metrics.items() if k not in RETIRED_SESSION_FIELDS}}
 
 
 def decorate(asset, as_of, symbol, item):
-    item = strip_extended(item)
+    item = clean_details(asset, symbol, item)
     if asset == "stock" and symbol in VENUES and item["metrics"].get("S005") == VENUES[symbol].upper():
         item = {**item, "metrics": {**item["metrics"], "S004": COUNTRIES[symbol],
                                       "S016": int(SINGLE_VENUE[symbol])}}
@@ -191,16 +200,17 @@ def details_page(cache: DiskCache, snapshot: dict, offset: int, refresh: bool, n
             if asset == "stock":
                 from .issuers import issuer_metrics
                 values.update(identity(row, summary, quotes.get(symbol, {}), as_of, indexes))
-                report = issuer_metrics(symbol, row["price"], summary, as_of)
-                if (summary.get("financialData") or {}).get("financialCurrency") == "USD" and "period" not in report:
-                    missing.append("statements")
-                for k, field in (("period", "S900"), ("annual", "S901"), ("forecast", "S902"), ("balance", "S903")):
-                    if k in report:
-                        report[field] = report.pop(k)
-                values.update(report)
+                if common_stock_metrics(symbol):
+                    report = issuer_metrics(symbol, row["price"], summary, as_of)
+                    if (summary.get("financialData") or {}).get("financialCurrency") == "USD" and "period" not in report:
+                        missing.append("statements")
+                    for k, field in (("period", "S900"), ("annual", "S901"), ("forecast", "S902"), ("balance", "S903")):
+                        if k in report:
+                            report[field] = report.pop(k)
+                    values.update(report)
             else:
                 from .funds import fund_metrics
-                values.update(fund_metrics(symbol, row["price"], summary, as_of))
+                values.update(fund_metrics(symbol, row["price"], summary, as_of, missing=missing))
         except Exception as exc:
             log.debug("Screener profile %s failed (%s)", symbol, type(exc).__name__)
             missing.append("profile")

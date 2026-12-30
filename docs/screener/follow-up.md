@@ -2,7 +2,7 @@
 
 **Reviewed December 29, 2026** · [82-row measurement](follow-up.csv) · [All 491 entries](coverage.csv) · [Developer guide](implementation.md)
 
-The [current picker](implementation.md) covers **401 of 491 audited entries** across stocks (222), ETFs (100) and bonds (79). The original audit mapped 473 entries without user files. The [filter review](filter-review.md) removed 72 of those entries from the picker and columns, including modeled scenarios, stock IPO dates, ETF venue flags, strategy and USD currency hedge, bond ratings and guarantees, and all extended-hours fields. Stock and ETF screens use regular-session prices and changes.
+The [current picker](implementation.md) covers **349 of 491 audited entries** across stocks (189), ETFs (81) and bonds (79). The original audit mapped 473 entries without user files. The [filter review](filter-review.md) explains why 124 of those entries were removed from filters and columns.
 
 ## Original measurements
 

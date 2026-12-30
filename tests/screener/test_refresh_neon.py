@@ -107,16 +107,43 @@ def test_cli_sanitizes_failures_and_uses_application_cache(sync, tmp_path, monke
     ("2026-12-29T16:19", False), ("2026-12-29T16:20", True),
     ("2026-11-27T13:20", True), ("2026-07-13T22:47", True),
 ])
-def test_hosted_schedule_uses_todays_session_and_skips_repeated_warming(
+def test_hosted_schedule_resumes_histories_for_already_published_session(
         sync, tmp_path, monkeypatch, timestamp, due):
     from backend.screener import warm_history
 
     now = datetime.fromisoformat(timestamp).replace(tzinfo=EASTERN)
     monkeypatch.setenv("VANE_CACHE_DIR", str(tmp_path))
     monkeypatch.setattr(job, "datetime", Mock(now=Mock(return_value=now)))
-    warm = Mock()
+    warm = Mock(return_value={"stock": 6, "etf": 3, "reason": "complete"})
     monkeypatch.setattr(warm_history, "warm_history", warm)
     sync.return_value = result(str(now.date()), updated=False)
     assert job.main(["--scheduled", "--warm-seconds", "600"]) == 0
     assert sync.call_count == int(due)
-    warm.assert_not_called()
+    assert warm.call_count == int(due)
+    if due:
+        # A local successful refresh is also a valid starting point for resuming.
+        assert job.main(["--scheduled", "--warm-seconds", "600"]) == 0
+        assert warm.call_count == 2 and sync.call_count == 1
+
+
+@pytest.mark.parametrize(("timestamp", "due"), [
+    ("2026-12-30T02:47", True),    # Wednesday after Tuesday
+    ("2026-11-28T02:47", True),    # Saturday after an early close
+    ("2026-12-26T02:47", False),   # Saturday after a market holiday
+    ("2026-12-28T02:47", False),   # Monday morning
+    ("2026-12-30T09:30", False),   # Market already open
+])
+def test_overnight_schedule_only_resumes_yesterdays_session(sync, tmp_path, monkeypatch, timestamp, due):
+    from backend.screener import warm_history
+
+    now = datetime.fromisoformat(timestamp).replace(tzinfo=EASTERN)
+    monkeypatch.setenv("VANE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(job, "datetime", Mock(now=Mock(return_value=now)))
+    warm = Mock(return_value={"stock": 0, "etf": 0, "reason": "complete"})
+    monkeypatch.setattr(warm_history, "warm_history", warm)
+    assert job.main(["--scheduled", "--warm-seconds", "2700"]) == 0
+    sync.assert_not_called()
+    assert warm.call_count == int(due)
+    if due:
+        assert warm.call_args.args[1] == now
+        assert warm.call_args.kwargs == {"seconds": 2700}

@@ -44,6 +44,21 @@ it("never labels a multi-day move as today's return if the daily snapshot missed
     bars: {spy: [{...bar, date: "2026-12-14T14:30:00Z"}]}}, friday)?.previous).toBe(96);
 });
 
+it("keeps only the daily price if opening or intervening intervals are missing", () => {
+  const daily = series([{date: "2025-09-12", value: 95}]);
+  const final = {date: "2025-09-15T19:55:00Z", open: 100, high: 101, low: 99, value: 100};
+  const first = {...final, date: "2025-09-15T13:30:00Z", open: 90, low: 88};
+  for (const bars of [[final], [first, final]]) {
+    const session = intradaySeries({session: "2025-09-15", configured: true, bars: {spy: bars},
+      sectors: {}, sector_as_of: null, warning: null}, daily)!;
+    expect(withSession(daily, session).history.at(-1)).toEqual({date: "2025-09-15", value: 100});
+    expect(session.bars).toHaveLength(bars.length);
+  }
+  const continuous = intradaySeries({session: "2025-09-15", configured: true,
+    bars: {spy: [first, {...final, date: "2025-09-15T13:35:00Z"}]}, sectors: {}, sector_as_of: null, warning: null}, daily)!;
+  expect(continuous.candle).toEqual({date: "2025-09-15", open: 90, high: 101, low: 88, value: 100});
+});
+
 it("uses the same previous close for settled ETF rows and 1D charts when daily history skips a session", async () => {
   const day = "2026-12-23";
   const spy = {...series([{date: "2026-12-21", value: 731.48}, {date: day, value: 734.44}]),

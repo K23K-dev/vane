@@ -78,7 +78,8 @@ function Dashboard({ asset, onAsset }: {asset: Asset; onAsset: (asset: Asset) =>
   }, [editing]);
   const checking = loading || scan.pending;
   const partial = !checking && incomplete;
-  const showMissing = !checking && !scan.more && !scan.partial && !incomplete && missing > 0;
+  const unfinished = scan.checked < scan.total;
+  const showMissing = !checking && !unfinished && !scan.partial && !incomplete && missing > 0;
 
   function filter(patch: Partial<Filters>) {
     if (Object.entries(patch).every(([key,value]) => filters[key as keyof Filters] === value)) return;
@@ -153,8 +154,6 @@ function Dashboard({ asset, onAsset }: {asset: Asset; onAsset: (asset: Asset) =>
           {close => <>
             <button onClick={e => {const anchor = e.currentTarget.closest("main")!.querySelector<HTMLElement>(".tv-table-menu")!;
               close();setEditing({index:rules.length,anchor,column:true});}}> <Plus size={16}/>Add column</button>
-            {scan.more && <button onClick={() => {scan.loadMore(scan.exhaustive ? rows.length : Infinity); close();}}>
-              {scan.exhaustive ? "Stop loading" : "Check all listings"}</button>}
             {tabs.map(name => <button key={name} aria-pressed={view===name} onClick={() => {configure(rules,name);close();}}>{name}</button>)}
           </>}
         </Menu>
@@ -175,8 +174,15 @@ function Dashboard({ asset, onAsset }: {asset: Asset; onAsset: (asset: Asset) =>
             {wide ? <Shrink size={16}/> : <Expand size={16}/>}</button>
         </div>
       </div>
-      {(progress || scan.warning || partial || showMissing) && <div className="tv-status">
+      {(progress || unfinished || scan.warning || partial || showMissing) && <div className="tv-status">
         {progress && <span role="status">{progress}</span>}
+        {unfinished && !loading && <>
+          <span>{scan.checked.toLocaleString("en-US")} of {scan.total.toLocaleString("en-US")} {noun} checked</span>
+          {scan.pending || scan.paused
+            ? <button onClick={scan.togglePause}>{scan.paused ? "Resume" : "Pause"}</button>
+            : <button onClick={scan.retry}>Retry unchecked</button>}
+        </>}
+        {scan.throttled && !unfinished && <button onClick={scan.retry}>Retry unchecked</button>}
         {scan.warning && <span role="alert">{scan.warning}</span>}
         {partial && <span role="alert">Partial results. Some listings could not be checked. Refresh to retry.</span>}
         {showMissing && <span>{missing.toLocaleString("en-US")} missing data</span>}
@@ -213,14 +219,13 @@ function Dashboard({ asset, onAsset }: {asset: Asset; onAsset: (asset: Asset) =>
           onClick={() => sortBy(sort.by)}>{sort.ascending ? <ArrowUp size={16}/> : <ArrowDown size={16}/>}</button>
       </div>
       <Results rows={rows} resetKey={screen} onVisible={scan.needsVisible ? scan.setVisibleKey : undefined}
-        partial={scan.more || scan.partial} busy={scan.pending} onMore={scan.more && !scan.exhaustive ? scan.loadMore : undefined}
+        partial={unfinished || scan.partial} busy={scan.pending}
         sort={sort} onSort={sortBy} period={period}
         columns={columns} asset={asset} holdings={fund} search={filters.search} onSearch={search => filter({search})}
         addColumn={anchor => setEditing({index:rules.length, anchor, column:true})}/>
       {!rows.length && <div className="panel stock-empty">
-        {checking ? "Loading matches…" : scan.more ? <>No matches in the loaded rows.{" "}
-          <button className="stock-control" onClick={() => scan.loadMore(Infinity)}>Check all listings</button></>
-          : scan.partial || partial ? "No matches in the checked results." : "No " + noun + " match these filters."}
+        {checking ? "Loading matches…" : unfinished || scan.partial || partial
+          ? "No matches in the checked results." : "No " + noun + " match these filters."}
       </div>}
     </>}
   </main>;

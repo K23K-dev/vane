@@ -88,6 +88,23 @@ it("scales the whole blend once and uses only the trailing 253 closes", () => {
   expect(series.history.slice(0, 18)).toEqual(prefix.history);
 });
 
+it("withholds CTA after a long gap until there are 253 new closes", () => {
+  const input = spx(Array(600).fill(100));
+  const history = input.history;
+  expect(ctaSeries({...input, history: [...history.slice(0, 280), ...history.slice(-252)]})).toBeUndefined();
+  const recovered = ctaSeries({...input, history: [...history.slice(0, 280), ...history.slice(-253)]});
+  expect(recovered?.history).toHaveLength(1);
+  expect(recovered?.change).toBeNull();
+  // A single holiday week between valid sessions is within the gap allowance.
+  expect(ctaSeries({...input, history: [...history.slice(0, 530), ...history.slice(536)]})).toBeDefined();
+});
+
+it("rejects sparse observations even when none of the gaps exceeds a week", () => {
+  const input = spx(Array(600).fill(100));
+  const history = input.history.filter((_, i) => i % 2 === 1);
+  expect(ctaSeries({...input, history})).toBeUndefined();
+});
+
 it("withholds invalid, incomplete and inconsistent SPX inputs", () => {
   const prices = Array(253).fill(100);
   const valid = spx(prices);

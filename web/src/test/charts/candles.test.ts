@@ -42,6 +42,21 @@ it.each([0, 1, 2])("drops a whole week with a missing price at offset %i, preser
   expect(bars.map(bar => bar.slot)).toEqual([0, 2]);
 });
 
+it.each([[[6], [1, 2]], [[7], [0, 2]], [[10], [0, 2]], [[6, 7], [2]]])(
+  "omits Bitcoin weeks missing UTC days at offsets %j", (missing, expected) => {
+    const input = Array.from({length: 21}, (_, i) => session(new Date(Date.UTC(2025, 0, 6 + i)).toISOString().slice(0, 10)));
+    const history = input.filter((_, i) => !missing.includes(i));
+    const result = groupCandles(history, 3, "bitcoin");
+    expect(result.interval).toBe("Weekly");
+    expect(result.bars.map(b => b.slot)).toEqual(expected);
+  },
+);
+
+it("leaves a daily slot for an absent Bitcoin date", () => {
+  const history = [session("2025-01-04"), session("2025-01-06")];
+  expect(groupCandles(history, 5, "bitcoin").bars.map(b => b.slot)).toEqual([0, 2]);
+});
+
 it("rejects invalid OHLC values and impossible ranges", () => {
   const bad = [{ high: Infinity }, { low: NaN }, { open: 0 }, { value: NaN }, { low: -1 },
     { open: 103 }, { open: 98 }, { value: 98 }, { value: 103 }, { low: 103 }];

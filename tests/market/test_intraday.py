@@ -28,6 +28,20 @@ def candle(stamp):
     return {"date": stamp, "open": 100, "low": 99, "high": 103, "close": 101}
 
 
+def session_prices(chart, last, *, include_previous=False):
+    # Supply every completed interval, plus the final quote and optionally
+    # an observation outside this session for a wider provider response.
+    opening, _ = intraday.session(datetime.fromtimestamp(last, UTC))
+    stamps = list(range(int(opening.timestamp()), last + 1, 300))
+    if include_previous:
+        stamps.insert(0, stamps[0] - 86400)
+    chart["timestamp"] = stamps
+    chart["indicators"]["quote"][0] = {
+        "open": [99] * len(stamps), "high": [102] * len(stamps),
+        "low": [98] * len(stamps), "close": [101] * len(stamps),
+    }
+
+
 @pytest.fixture
 def api(monkeypatch):
     for name in ("VANE_HOSTED", "VERCEL", "VANE_SERVERLESS", "TIINGO_API_KEY"):
@@ -192,12 +206,14 @@ def test_shows_safe_setup_errors_instead_of_provider_bodies_or_outdated_candles(
 def test_after_hours_fetches_last_session_once_without_live_sectors(now, final_bar, upstream):
     calls, rows, _ = upstream
     now = datetime.fromisoformat(now)
-    rows[:] = [candle(final_bar), candle((datetime.fromisoformat(final_bar) + timedelta(minutes=5)).isoformat())]
+    opening, closing = intraday.session(now)
+    count = (closing - opening) // intraday.INTERVAL
+    rows[:] = [candle((opening + i * intraday.INTERVAL).isoformat()) for i in range(count + 1)]
     feed = intraday.TiingoFeed()
     result = feed.read("private-test-key", now)
     assert result.session.isoformat() == final_bar[:10]
     assert not result.sectors and result.sector_as_of is None and result.warning is None
-    assert len(result.bars["spy"]) == 1
+    assert len(result.bars["spy"]) == count and result.bars["spy"][-1].date == datetime.fromisoformat(final_bar)
     # Yahoo is unavailable in this fixture. Retry the missing indices only.
     again = feed.read("private-test-key", now + timedelta(minutes=15))
     assert again.bars == result.bars and again.refresh_at > now + timedelta(minutes=15)
@@ -376,7 +392,7 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
     for symbol, chart in charts.items():
         last = final - 900 if symbol.startswith("^") else final
         chart["meta"]["regularMarketTime"] = last
-        chart["timestamp"] = list(range(last - 1200, last + 1, 300))
+        session_prices(chart, last)
     feed = intraday.YahooFeed()
     first = feed.read(close)
     assert first.refresh_at == close + timedelta(minutes=5)
@@ -387,7 +403,7 @@ def test_after_close_only_delayed_indices_retry_until_their_final_bar(yahoo):
     assert first.sector_at_close
     for symbol in ("^VIX", "^VXN"):
         charts[symbol]["meta"]["regularMarketTime"] = final + 900
-        charts[symbol]["timestamp"] = list(range(final - 300, final + 901, 300))
+        session_prices(charts[symbol], final + 900)
     second = feed.read(close + timedelta(minutes=15))
     assert second.refresh_at == datetime(2026, 12, 17, 14, 30, tzinfo=UTC)
     assert second.sectors == first.sectors
@@ -545,6 +561,39 @@ def test_runtime_cache_shared_between_workers_only_for_a_single_interval(api, ya
     assert shared.set.call_count == 1
 
 
+@pytest.mark.parametrize("gap", ["opening", "middle"])
+def test_incomplete_session_retries_only_the_missing_chart_and_keeps_verified_intervals(yahoo, shared, gap):
+    calls, charts, sectors = yahoo
+    close = NOW.replace(hour=21, minute=0)
+    bell = int(close.timestamp())
+    for row in sectors:
+        row["response"][0]["meta"]["regularMarketTime"] = bell
+    for symbol, chart in charts.items():
+        end = bell + 900 if symbol.startswith("^") else bell
+        chart["meta"]["regularMarketTime"] = end
+        session_prices(chart, end)
+    prices = charts["SPY"]["indicators"]["quote"][0]["close"]
+    if gap == "opening":
+        prices[:-2] = [None] * (len(prices) - 2)
+    else:
+        prices[1] = None
+    feed = intraday.YahooFeed(QuoteCache())
+    now = close + timedelta(minutes=30)
+    first = feed.read(now)
+    assert first.warning and not shared.set.called
+    assert first.refresh_at == now + intraday.INTERVAL
+    assert not intraday._finished(first, close)
+    assert len(first.bars["spy"]) == (1 if gap == "opening" else 77)
+    # The retry recovers the missing prices, but no longer reports the
+    # last interval. Both responses belong to this same trading session.
+    prices[:] = [101] * len(prices)
+    prices[-2] = None
+    recovered = feed.read(first.refresh_at)
+    assert len(calls) == 6 and shared.set.call_count == 1
+    assert len(recovered.bars["spy"]) == 78 and not recovered.warning
+    assert intraday._finished(recovered, close)
+
+
 def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, shared):
     calls, charts, sectors = yahoo
     close = NOW.replace(hour=21, minute=0)
@@ -554,10 +603,10 @@ def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, share
     for symbol, chart in charts.items():
         end = bell + 900 if symbol.startswith("^") else bell
         chart["meta"].update(regularMarketTime=end + 1, regularMarketPrice=104)
-        chart["timestamp"] = list(range(end - 1200, end + 1, 300))
+        session_prices(chart, end)
     # Yahoo sometimes supplies a VXN close without the last 15 minutes of bars.
     charts["^VXN"]["meta"]["currentTradingPeriod"] = {"regular": {"end": bell}}
-    charts["^VXN"]["timestamp"] = charts["SPY"]["timestamp"]
+    session_prices(charts["^VXN"], bell)
     first = intraday.YahooFeed(QuoteCache()).read(close + timedelta(minutes=30))
     assert all(bars[-1].value == bars[-1].high == 104 for bars in first.bars.values())
     assert first.bars["spy"][-1].date == close - intraday.INTERVAL
@@ -578,7 +627,7 @@ def test_complete_close_is_reused_overnight_but_not_across_sessions(yahoo, share
     assert not tomorrow.sectors
 
 
-def test_holiday_chart_recovers_missing_index_and_keeps_etf_close_separate_in_cache(yahoo, shared):
+def test_holiday_chart_recovers_missing_index_and_retries_gaps_before_sharing(yahoo, shared):
     calls, charts, sectors = yahoo
     close = datetime(2026, 12, 24, 18, tzinfo=UTC)
     bell = int(close.timestamp())
@@ -587,29 +636,34 @@ def test_holiday_chart_recovers_missing_index_and_keeps_etf_close_separate_in_ca
     for symbol, chart in charts.items():
         end = bell + 900 if symbol.startswith("^") else bell
         chart["meta"].update(regularMarketTime=end, regularMarketPrice=104)
-        chart["timestamp"] = list(range(end - 1200, end + 1, 300))
+        session_prices(chart, end, include_previous=symbol == "^VIX")
     # The SPY feed has two empty intervals and an unrelated trade at the bell.
-    charts["SPY"]["indicators"]["quote"][0]["close"] = [99, 100, None, None, 101]
+    spy_prices = charts["SPY"]["indicators"]["quote"][0]["close"]
+    spy_prices[-5:] = [99, 100, None, None, 101]
     # Neither the metadata-only 1D response nor the start of the 5D chart
     # supplies a usable previous-session close.
     wider = charts["^VIX-5d"] = charts["^VIX"]
     charts["^VIX"] = {"meta": {**wider["meta"], "chartPreviousClose": 104}}
-    wider["timestamp"][0] -= 86400
     now = close + timedelta(days=1)
-    first = intraday.YahooFeed(QuoteCache()).read(now)
-    assert not first.warning and first.refresh_at == datetime(2026, 12, 28, 14, 30, tzinfo=UTC)
-    assert [(b.date, b.value, b.closing_print) for b in first.bars["spy"]] == [
+    feed = intraday.YahooFeed(QuoteCache())
+    first = feed.read(now)
+    assert first.warning and first.refresh_at == now + timedelta(hours=1) and not shared.set.called
+    assert [(b.date, b.value, b.closing_print) for b in first.bars["spy"][-3:]] == [
         (close - timedelta(minutes=20), 99, False),
         (close - timedelta(minutes=15), 100, False),
         (close, 104, True),
     ]
-    assert [b.value for b in first.bars["vix"]] == [100, 101, 104]
+    assert len(first.bars["vix"]) == 45 and first.bars["vix"][-1].value == 104
     assert first.bars["vix"][-1].date == close + timedelta(minutes=10)
     assert first.previous_session.isoformat() == "2026-12-23"
     assert first.equity_close == close
     assert "vix" not in first.previous_closes
+    spy_prices[-3:-1] = [101, 102]
+    recovered = feed.read(first.refresh_at)
+    assert not recovered.warning and recovered.refresh_at == datetime(2026, 12, 28, 14, 30, tzinfo=UTC)
+    assert len(recovered.bars["spy"]) == 42 and recovered.bars["spy"][-1].value == 104
     shared.get.return_value = shared.set.call_args.args[1]
-    assert intraday.YahooFeed(QuoteCache()).read(now) == first and len(calls) == 6
+    assert intraday.YahooFeed(QuoteCache()).read(first.refresh_at) == recovered and len(calls) == 7
 
 
 @pytest.mark.parametrize("offset", [-86400, -300, 300])
@@ -620,7 +674,7 @@ def test_early_close_retries_only_missing_sector_quotes_then_reuses_them_all_wee
     for symbol, chart in charts.items():
         end = bell + 900 if symbol.startswith("^") else bell
         chart["meta"].update(regularMarketTime=end + 300, regularMarketPrice=999)
-        chart["timestamp"] = list(range(end - 900, end + 301, 300))
+        session_prices(chart, end + 300)
     for row in sectors:
         row["response"][0]["meta"]["regularMarketTime"] = bell
     bad = sectors[0]["response"][0]["meta"]

@@ -132,6 +132,17 @@ it("omits interest only on uncovered holding intervals and never uses a later ra
   expect(invested.warnings).toEqual([]);
 });
 
+it("rejects sub-cent contributions and spends every cent of a two-month DCA", () => {
+  const plan = {mode: "dca" as const, months: 2};
+  for (const input of [{initial: 1.045}, {monthly: .005}]) {
+    expect(() => backtest(config(plan, input), flat, zero)).toThrow(/two decimal places/);
+  }
+  const run = backtest(config(plan, {initial: 1.05}), flat, zero).series[0];
+  expect(run.entrySummary.fills.map(f => f.amount)).toEqual([.53, .52]);
+  expect(run.entrySummary.pending).toBe(0);
+  expect(run.cashBalances.at(-1)).toBe(0);
+});
+
 it("validates the rounded investable budget and preserves cent-level tier allocations", () => {
   expect(entryBudget(100.01,33.33)).toBe(66.68);
   const input = config({reservePct:33.33, tiers: [tier(5,10.23), tier(25,56.45)]}, {initial:100.01});

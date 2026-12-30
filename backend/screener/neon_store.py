@@ -14,6 +14,7 @@ from backend.cache import DiskCache
 from backend.market.sessions import DAY, latest_close_check, regular_close, trading_day
 from backend.settings import Settings, screener_database_url
 from . import market_cache
+from .history_projection import HistoryProjection
 from .market import bind_directory, market_snapshot
 
 log = logging.getLogger(__name__)
@@ -108,6 +109,17 @@ def _publish(db, day):
         WHERE d.as_of=%s AND d.asset=s.asset AND d.symbol=s.symbol
           AND d.exchange=s.listing->>'exchange' AND d.price=(s.listing->>'price')::numeric
     """, (day,))
+    # A correction to SPY changes every Beta, including stocks whose own
+    # quotes are unchanged. Discard legacy unversioned patches as well.
+    db.execute("""
+        UPDATE staged SET history_patch=NULL
+        WHERE history_patch IS NOT NULL AND (
+            history_patch #>> '{benchmark}' IS NULL OR
+            (history_patch #>> '{benchmark}')::numeric IS DISTINCT FROM (
+                SELECT (listing->>'price')::numeric FROM staged WHERE asset='etf' AND symbol='SPY'
+            )
+        )
+    """)
     db.execute("DELETE FROM vane.screener_daily WHERE as_of=%s AND listing <> '{}'::jsonb", (day,))
     db.execute("""
         INSERT INTO vane.screener_daily (as_of, asset, symbol, name, exchange, sector, price, listing,
@@ -182,7 +194,10 @@ def load_market(cache: DiskCache, now: datetime, asset: str) -> dict | None:
     with _connect(cache) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         record = db.execute("""
-            SELECT published_at, metadata FROM vane.screener_sessions WHERE as_of=%s AND asset=%s
+            SELECT published_at, metadata || jsonb_build_object('spy_close', (
+                SELECT price FROM vane.screener_daily WHERE as_of=s.as_of AND asset='etf' AND symbol='SPY'
+            ))
+            FROM vane.screener_sessions s WHERE as_of=%s AND asset=%s
         """, (day, asset)).fetchone()
         if not record:
             return None
@@ -205,6 +220,7 @@ def load_market(cache: DiskCache, now: datetime, asset: str) -> dict | None:
             cache.put_json(_SNAPSHOT, key, {"published": published.isoformat(), "report": report})
     report["rows"] = rows
     _validate(report, day, asset)
+    market_cache.bind_benchmark(cache, str(day), report.pop("spy_close", None))
     bind_directory(cache, asset, day.isoformat(), rows)
     report["directory"].update(source="neon", next_check=_next_check(day))
     return report
@@ -228,6 +244,7 @@ def directory_snapshot(cache, now, refresh, asset):
     try:
         report = saved["report"]
         _validate(report, day, asset)
+        market_cache.bind_benchmark(cache, str(day), report.pop("spy_close", None))
         bind_directory(cache, asset, day.isoformat(), report["rows"])
     except (TypeError, ValueError, KeyError):
         report = market_snapshot(cache, now, refresh, asset)
@@ -241,23 +258,40 @@ def _columns(kind):
     return kind + "_patch", kind + "_checked_at"
 
 
+def _benchmark_guard(kind):
+    # Keep the comparison inside the same statement as the read. Old
+    # unversioned patches cannot satisfy a compact query or skip warming.
+    if kind != "history":
+        return ""
+    return """AND (history_patch #>> '{benchmark}')::numeric = (
+        SELECT price FROM vane.screener_daily WHERE as_of=d.as_of AND asset='etf' AND symbol='SPY'
+    )"""
+
+
 def stored_symbols(cache, as_of, asset, kind):
     patch, _ = _columns(kind)
     with _connect(cache) as db:
         return {s for (s,) in db.execute(f"""
-            SELECT symbol FROM vane.screener_daily
+            SELECT symbol FROM vane.screener_daily d
             WHERE as_of=%s AND asset=%s AND {patch} IS NOT NULL
+              {_benchmark_guard(kind)}
         """, (as_of, asset))}
 
 
 def store_page(cache, as_of, asset, kind, items, directory):
     """Persist one validated page, including its exact basis and source freshness."""
+    if kind == "history":
+        items = {symbol: item for symbol, item in items.items() if not item.get("missing")}
     if not items:
         return
     patch, checked = _columns(kind)
     payload = {s: {"basis": directory[s], "item": item} for s, item in items.items()}
     history = "i.value->'item'" if kind == "history" else "d.history_patch"
     details = "i.value->'item'" if kind == "details" else "d.details_patch"
+    # A background upload may finish after a same-session republish.
+    guard = """AND (i.value #>> '{item,benchmark}')::numeric = (
+        SELECT price FROM vane.screener_daily WHERE as_of=d.as_of AND asset='etf' AND symbol='SPY'
+    )""" if kind == "history" else ""
     with _connect(cache) as db:
         db.execute("SET LOCAL statement_timeout='10s'")
         db.execute("SELECT pg_advisory_xact_lock_shared(%s)", (_LOCK,))
@@ -270,6 +304,7 @@ def store_page(cache, as_of, asset, kind, items, directory):
                         jsonb_strip_nulls(d.listing->'metrics')
             FROM jsonb_each(%s) AS i
             WHERE d.as_of=%s AND d.asset=%s AND d.symbol=i.key
+              {guard}
               AND d.exchange=i.value #>> '{{basis,0}}' AND d.price=(i.value #>> '{{basis,1}}')::numeric
               AND d.sector=i.value #>> '{{basis,2}}'
               AND (d.listing #> '{{previous,S038}}') IS NOT DISTINCT FROM nullif(i.value #> '{{basis,3}}','null')
@@ -287,24 +322,26 @@ def publish_page(cache, as_of, asset, kind, items, directory):
         log.warning("Could not persist screener page (%s)", type(exc).__name__)
 
 
-def restore_pages(cache, now, as_of, kind, asset, directory, records):
+def restore_pages(cache, now, as_of, kind, asset, directory, records, projection: HistoryProjection | None = None):
     """Restore only remote results missing from this computer's valid SQLite index."""
     if not configured(cache):
         return
     patch, checked = _columns(kind)
-    # History is immutable for a fixed session and exchange close. Details
+    payload_sql, params = projection.sql(postgres=True) if projection else (f"{patch}::text", [])
+    # History is immutable for a fixed session, listing and benchmark close. Details
     # retain the same freshness rules as the local cache.
     cutoff = now - timedelta(seconds=market_cache._ttl(kind, now, as_of)) if kind == "details" else None
     try:
         with _connect(cache) as db:
             for symbol, venue, price, sector, prior, payload in db.execute(f"""
-                SELECT symbol, exchange, price::float8, sector, listing #> '{{previous,S038}}', {patch}::text
-                FROM vane.screener_daily
+                SELECT symbol, exchange, price::float8, sector, listing #> '{{previous,S038}}', {payload_sql}
+                FROM vane.screener_daily d
                 WHERE as_of=%s AND asset=%s AND {patch} IS NOT NULL
+                  {_benchmark_guard(kind)}
                   AND NOT (symbol = ANY(%s::text[]))
                   AND (%s::timestamptz IS NULL OR {checked} >= %s)
-            """, (as_of, asset, list(records), cutoff, cutoff)):
+            """, (*params, as_of, asset, list(records), cutoff, cutoff)):
                 if directory.get(symbol) == [venue, price, sector, prior]:
-                    records[symbol] = market_cache.regular_detail_payload(payload) if kind == "details" else payload
+                    records[symbol] = market_cache.regular_detail_payload(payload, asset, symbol) if kind == "details" else payload
     except Exception as exc:
         log.warning("Could not read shared screener pages (%s)", type(exc).__name__)

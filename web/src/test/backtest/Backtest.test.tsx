@@ -4,6 +4,7 @@ import App from "../../App";
 import { equalWeights, example } from "../../features/backtest/useBacktest";
 import { yearsBefore } from "../../lib/returns";
 import { storageKeys } from "../../lib/storage";
+import { TabCacheProvider } from "../../lib/tabCache";
 import Backtest from "../../features/backtest/Backtest";
 
 beforeEach(() => {
@@ -227,6 +228,50 @@ it("restores a saved portfolio without fetching or displaying its old benchmark"
   expect(screen.queryByLabelText("Benchmark")).toBeNull();
   expect(within(table()).getAllByRole("row")).toHaveLength(2);
   expect(localStorage.getItem("vane.backtest.v1")).not.toContain("benchmark");
+});
+
+it("rechecks a latest run after the Eastern date changes without applying unsaved changes", async () => {
+  const request = install();
+  const {rerender} = render(<TabCacheProvider><Backtest/></TabCacheProvider>);
+  await screen.findByRole("slider");
+  edit("Monthly deposit", "777");
+  rerender(<TabCacheProvider>{null}</TabCacheProvider>);
+  request.mockClear();
+  vi.setSystemTime(new Date("2026-12-13T03:00:00Z")); // Still Dec 12 in New York.
+  rerender(<TabCacheProvider><Backtest/></TabCacheProvider>);
+  expect(screen.getByLabelText("End date")).toHaveValue("12/12/2026");
+  expect(request.mock.calls.some(([url]) => url.endsWith("BRK-B"))).toBe(false);
+  rerender(<TabCacheProvider>{null}</TabCacheProvider>);
+  vi.setSystemTime(new Date("2026-12-14T22:00:00Z"));
+  rerender(<TabCacheProvider><Backtest/></TabCacheProvider>);
+  await waitFor(() => expect(screen.getByRole("button", {name: "Run backtest"})).toBeEnabled());
+  expect(request.mock.calls.filter(([url]) => url.endsWith("BRK-B"))).toHaveLength(1);
+  expect(screen.getByLabelText("End date")).toHaveValue("12/14/2026");
+  expect(screen.getByLabelText("Monthly deposit")).toHaveValue(777);
+  expect(JSON.parse(localStorage.getItem(storageKeys.localBacktest)!)).toMatchObject({
+    latest: true, draft: {end: "2026-12-14", monthly: "0"},
+  });
+});
+
+it("keeps a manually selected end date fixed on return and reload", async () => {
+  const request = install();
+  const {rerender, unmount} = render(<TabCacheProvider><Backtest/></TabCacheProvider>);
+  await screen.findByRole("slider");
+  edit("End date", "2026-12-11");
+  fireEvent.blur(screen.getByLabelText("End date"));
+  click("Run backtest");
+  await waitFor(() => expect(screen.getByRole("button", {name: "Run backtest"})).toBeEnabled());
+  rerender(<TabCacheProvider>{null}</TabCacheProvider>);
+  request.mockClear();
+  vi.setSystemTime(new Date("2026-12-14T22:00:00Z"));
+  rerender(<TabCacheProvider><Backtest/></TabCacheProvider>);
+  expect(screen.getByLabelText("End date")).toHaveValue("12/11/2026");
+  expect(screen.getByRole("button", {name: "Run backtest"})).toBeEnabled();
+  expect(request.mock.calls.some(([url]) => url.endsWith("BRK-B"))).toBe(false);
+  unmount();
+  render(<Backtest/>);
+  await screen.findByRole("slider");
+  expect(screen.getByLabelText("End date")).toHaveValue("12/11/2026");
 });
 
 it("keeps typed dates and calendar selections in sync without submitting the setup", async () => {

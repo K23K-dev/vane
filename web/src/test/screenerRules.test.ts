@@ -73,7 +73,9 @@ it("keeps Exchange and Analyst mean optional in stock Overview", () => {
 it("displays dates and sources alongside reviewed or derived observations", () => {
   const show = (key: string): Rule => ({key, op:"show", value:0});
   const stock = visibleColumns("stock", "Overview", ["S014", "S019", "S170"].map(show));
-  expect(stock).toEqual(expect.arrayContaining(["S920", "S921", "S923", "S924"]));
+  expect(stock).toEqual(expect.arrayContaining(["S921", "S923", "S924"]));
+  expect(stock).not.toContain("S014");
+  expect(stock).not.toContain("S920");
   expect(formatValue("S014", 21458)).toBe("21,458");
   const terms = visibleColumns("bond", "Holdings", ["B109", "B095"].map(show), "LQD");
   expect(terms).toEqual(expect.arrayContaining(["B936", "B937"]));

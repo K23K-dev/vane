@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, computed_field
 from backend.feed_http import market_client
 from backend.hosted.quotes import QuoteCache
 from backend.market.indicators import SECTORS, valid_ohlc, valid_price
-from backend.market.sessions import EASTERN, next_open, regular_close, session
+from backend.market.sessions import EASTERN, OPEN, next_open, regular_close, session
 
 INTERVAL = timedelta(minutes=5)
 INDEX_EXTENSION = timedelta(minutes=15)
@@ -157,10 +157,33 @@ def _closing(ticker: str, equity_close: datetime) -> datetime:
     return equity_close + INDEX_EXTENSION if ticker in VOLATILITY else equity_close
 
 
+def _continuous(bars: list[Bar], opening: datetime) -> bool:
+    return all(not bar.closing_print and bar.date == opening + i * INTERVAL for i, bar in enumerate(bars))
+
+
 def _complete(bars: list[Bar] | None, closing: datetime) -> bool:
     if not bars:
         return False
-    return bars[-1].date == (closing if bars[-1].closing_print else closing - INTERVAL)
+    opening = datetime.combine(closing.date(), OPEN, EASTERN)
+    if bars[-1].closing_print:
+        # VXN may report only an official index print after the regular ETF
+        # session. A print cannot substitute for any of the regular intervals.
+        bell = regular_close(closing.date())
+        return (closing > bell and bars[-1].date == closing and len(bars) > 1
+                and bell - INTERVAL <= bars[-2].date < closing - INTERVAL and _continuous(bars[:-1], opening))
+    return bars[-1].date == closing - INTERVAL and _continuous(bars, opening)
+
+
+def _combine_bars(saved: list[Bar], fresh: list[Bar]) -> list[Bar]:
+    """Retain observed intervals across same-session gaps, preferring updated prices."""
+    points = {bar.date: bar for bar in saved}
+    points.update((bar.date, bar) for bar in fresh)
+    bars = [points[stamp] for stamp in sorted(points)]
+    if bars[-1].closing_print and len(bars) > 1 and bars[-2].date == bars[-1].date - INTERVAL:
+        price = bars.pop().value
+        bar = bars[-1]
+        bars[-1] = bar.model_copy(update={"high": max(bar.high, price), "low": min(bar.low, price), "value": price})
+    return bars
 
 
 def _finished(data: Intraday, closing: datetime) -> bool:
@@ -282,6 +305,8 @@ def _shareable(data: Intraday, opening: datetime, closing: datetime, now: dateti
         return False
     for ticker, bars in data.bars.items():
         until = min(now, _closing(ticker, closing))
+        if live and not _continuous(bars, opening):
+            return False
         if live and ticker in FUNDS and (not bars or bars[-1].date <= until - 2 * INTERVAL):
             return False
         last = opening - INTERVAL
@@ -391,9 +416,14 @@ class _Feed:
                     continue
                 # A lagging provider must not roll the chart back a bar.
                 saved = previous.bars.get(ticker) if previous.session == data.session else None
-                if saved and (not bars or bars[-1].date < saved[-1].date):
-                    bars = saved
-                    prior = previous.previous_closes.get(ticker)
+                if saved:
+                    if not bars or bars[-1].date < saved[-1].date:
+                        # A lagging batch can still repair an earlier gap.
+                        bars = _combine_bars(bars, saved) if bars else saved
+                        prior = previous.previous_closes.get(ticker, prior)
+                    else:
+                        bars = _combine_bars(saved, bars)
+                        prior = prior or previous.previous_closes.get(ticker)
                 if prior is not None:
                     data.previous_closes[ticker] = prior
                 data.bars[ticker] = bars
@@ -401,7 +431,8 @@ class _Feed:
                     publish(data, ticker)
 
         if not data.warning and until >= opening + INTERVAL and any(
-            not data.bars[t] or data.bars[t][-1].date <= until - 2 * INTERVAL for t in FUNDS
+            not bars or bars[-1].date <= until - 2 * INTERVAL or not _continuous(bars, opening)
+            for bars in (data.bars[t] for t in FUNDS)
         ):
             data.warning = f"{source} candles may be delayed or unavailable."
         elif not data.warning and needs_sectors and not data.sectors:

@@ -18,7 +18,13 @@ export interface ChainAnalytics {
   strikes: StrikeMetrics[];
 }
 
-export const strikePrice = (strike: number) => money(strike, Number.isInteger(strike) ? 0 : 2);
+const fractionalStrike = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", maximumFractionDigits: 3,
+});
+
+// OCC strikes have thousandth-dollar precision, including adjusted contracts.
+export const strikePrice = (strike: number) => Number.isInteger(strike) ? money(strike, 0)
+  : Number.isFinite(strike) ? fractionalStrike.format(strike) : "—";
 
 export interface OptionQuote {
   symbol: string;

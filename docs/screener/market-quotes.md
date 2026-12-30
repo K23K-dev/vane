@@ -16,9 +16,9 @@ Call `get_quotes(cache, now, refresh=False, symbols=names, asset="stock")` with 
 
 Use Yahoo `regularMarketTime` in Eastern time against Vane’s `latest_close_check`. Exclude stale symbols and extended-hours quotes from the regular price. If the feed rolls into today's session before its close settles, prefer the matching completed cached bar. On a cold load, use the provider's `regularMarketPreviousClose` with a warning. That field has no separate timestamp, so it can lag on an illiquid security. Omit the partial session's changes, range, volume and relative volume. Market cap scales to the selected close when needed.
 
-The directory API retains rows without quotes. Only a positive regular-session price qualifies a stock or ETF for the screener. For those rows, [session_metrics](../../backend/screener/sessions.py) uses only regular-session observations. The detail request disables extended hours. The last regular trade time, closing relative volume, VWAP and intraday RSI remain available.
+The directory API retains rows without quotes. Only a positive regular-session price qualifies a stock or ETF for the screener. For those rows, [session_metrics](../../backend/screener/sessions.py) uses only regular-session observations. The detail request disables extended hours. The picker keeps closing relative volume, VWAP and intraday RSI. The API also returns the last regular trade time when available.
 
-| Columns | Basis |
+| API fields | Basis |
 | --- | --- |
 | S038, S041, S042 | Regular price, change in percentage points and change in dollars versus the previous close |
 | S028–031, S033, S036 | Percentage and dollar change from open, opening gap, high, low and open |

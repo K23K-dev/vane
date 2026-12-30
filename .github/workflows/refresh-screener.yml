@@ -2,10 +2,12 @@ name: Refresh screener in Neon
 
 on:
   schedule:
-    # Early close, regular close, then two chances to recover a missed publication.
-    - cron: "20 13,16,18 * * 1-5"
+    # Resume after publication and once more the morning after each weekday.
+    - cron: "20 13,16,18,20 * * 1-5"
       timezone: America/New_York
     - cron: "47 22 * * 1-5"
+      timezone: America/New_York
+    - cron: "47 2 * * 2-6"
       timezone: America/New_York
   workflow_dispatch:
     inputs:
@@ -26,7 +28,7 @@ jobs:
   refresh:
     if: github.repository == 'K23K-dev/vane' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,7 +39,21 @@ jobs:
           enable-cache: false
       - name: Install locked dependencies
         run: uv sync --locked --no-dev
+      # Only public price bars and per-session misses move between runners.
+      # Never cache the entire data directory, provider cookies or credentials.
+      - name: Restore rolling prices and unfinished work
+        if: github.event_name == 'schedule' || inputs.republish
+        id: history
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/screener/screener-bars-v1.sqlite3
+            ${{ runner.temp }}/screener/screener-warm-history.sqlite3
+          key: screener-bars-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: screener-bars-v1-
       - name: Publish the completed stock and ETF session
+        id: refresh
         env:
           VANE_SCREENER_DATABASE_URL: ${{ secrets.VANE_SCREENER_DATABASE_URL }}
           VANE_CACHE_DIR: ${{ runner.temp }}/screener
@@ -46,8 +62,22 @@ jobs:
           test -n "$VANE_SCREENER_DATABASE_URL" || { echo "::error::Missing screener database secret"; exit 1; }
           args=()
           if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            args+=(--scheduled --warm-seconds 600)
+            args+=(--scheduled --warm-seconds 2700)
           elif [[ "$REPUBLISH" == true ]]; then
             args+=(--force --warm-seconds 45)
           fi
+          touch "$RUNNER_TEMP/screener-start"
           .venv/bin/python -u -m backend.screener.refresh_neon "${args[@]}"
+          if [[ "$VANE_CACHE_DIR/screener-bars-v1.sqlite3" -nt "$RUNNER_TEMP/screener-start" ||
+                "$VANE_CACHE_DIR/screener-warm-history.sqlite3" -nt "$RUNNER_TEMP/screener-start" ]]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Carry forward new prices and per-session retry counts
+        if: steps.refresh.outputs.changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        with:
+          path: |
+            ${{ runner.temp }}/screener/screener-bars-v1.sqlite3
+            ${{ runner.temp }}/screener/screener-warm-history.sqlite3
+          key: ${{ steps.history.outputs.cache-primary-key }}

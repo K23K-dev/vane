@@ -1,6 +1,6 @@
 import { sharpeRatios, type Price } from "../backtest/simulate";
 import { displayTicker } from "../../lib/ticker";
-import { allFields as fields, fields as dailyFields, matchesRule, metricValue, observable, pickerFields, type Rule, type Values } from "./catalog";
+import { allFields as fields, fields as dailyFields, displayedNumber, matchesRule, metricValue, observable, pickerFields, type Rule, type Values } from "./catalog";
 
 export type Asset = "stock" | "etf" | "bond";
 export const batchSize = 50;
@@ -112,10 +112,10 @@ export function visibleColumns(asset: Asset, view: View, rules: Rule[], scope = 
     if (extra.includes("B109")) dates.push("B937");
     return [...new Set(["symbol", ...dates, ...extra, ...preset])];
   }
-  if (extra.includes("S014")) extra.push("S920");
   if (extra.includes("S019")) extra.push("S921");
   if (extra.includes("S170") || extra.includes("S922")) extra.push("S923", "S924");
-  return [...new Set(["symbol", "price", ...extra.filter(key => key !== "S038"), ...preset])];
+  return [...new Set(["symbol", "price", ...extra.filter(key => key !== "S038"),
+    ...preset.filter(key => key !== "pe" || !extra.includes("S168"))])];
 }
 
 export function columnLabel(key: Column, asset: Asset) {
@@ -160,7 +160,11 @@ export type ScreenState = {
 
 // One more closing price than daily returns. Keep raw closing prices for display
 // and use adjusted history throughout the performance calculations.
-export function measure(snapshot: Snapshot, period: Period, rates: Price[]) {
+export function measure(snapshot: Snapshot, period: Period, rates: Price[], performance = true) {
+  if (!performance) return snapshot.rows.map(stock => ({
+    ...stock, dailyReturns: [] as number[], change: null, drawdown: null, sharpe: null,
+    growth: stock.eps_growth == null ? null : 100 * stock.eps_growth,
+  }));
   const count = period * 21 + 1;
   const dates = snapshot.dates.slice(-count);
   const series = snapshot.rows.map(stock => {
@@ -189,6 +193,7 @@ export type StockRow = ReturnType<typeof measure>[number];
 export function detailUnavailable(key: string, failures?: string[]) {
   if (!failures?.length || dailyFields.has(key) || key === "S075") return false;
   if (failures.includes("details")) return true;
+  if (failures.includes("distributions") && ["E118", "E119", "E120", "E121", "E907", "E908", "E909"].includes(key)) return true;
   if (["S032", "S044", "S102", "S909"].includes(key)) {
     return failures.includes("intraday");
   }
@@ -206,15 +211,20 @@ function maximum(value: number | null, limit: string, digits = 2) {
   return !limit || (value != null && Number(value.toFixed(digits)) <= Number(limit));
 }
 
+export function matchesQuote(row: Stock, filters: Filters) {
+  return (!filters.price || (row.price != null && displayedNumber("S038", row.price) <= Number(filters.price)))
+    && maximum(row.pe, filters.pe, 1);
+}
+
 export function screenResults(stocks: StockRow[], filters: Filters, sort: Sort, rules: Rule[], candidates?: ReadonlySet<string>) {
   const query = filters.search.trim().toLowerCase();
   let missing = 0, incomplete = false;
   const rows = stocks.filter(row => {
     const name = !query ? "" : [row.symbol, row.listed_symbol, displayTicker(row.symbol), row.name].join(" ").toLowerCase();
     if (!name.includes(query) || (filters.sector && filters.sector !== row.sector)
-        || !maximum(row.price, filters.price) || !minimum(row.change, filters.change)
+        || !matchesQuote(row, filters) || !minimum(row.change, filters.change)
         || !minimum(row.sharpe, filters.sharpe) || !maximum(row.drawdown == null ? null : -row.drawdown, filters.drawdown)
-        || !maximum(row.pe, filters.pe, 1) || !minimum(row.growth, filters.growth)) return false;
+        || !minimum(row.growth, filters.growth)) return false;
     // A known failure rules the row out even if a different condition lacks data.
     let unknown = false, unchecked = false;
     for (const rule of rules) {

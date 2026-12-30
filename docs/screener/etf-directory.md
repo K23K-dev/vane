@@ -8,7 +8,7 @@ The [directory adapter](../../backend/screener/listings.py) selects ETF-flagged 
 
 `etf_reference(symbol, exchange, price, as_of)` expects a validated U.S. directory row and the market session date. A supplied price must come from the venue-matched USD quote adapter. The function returns a fresh dictionary of available metrics. The `KEYS` frozenset lists the possible field IDs. The lookup makes no network requests. All records for the same screen use the same session, even when quotes are missing.
 
-The table describes API fields. The screener keeps Exchange (E007) and omits the U.S. venue flag (E013), strategy (E014) and USD currency hedge (E098) from filters and columns.
+The table describes API fields. The screener keeps Exchange (E007). The [filter review](filter-review.md) explains why CFI classification (E004), registration country (E006), the U.S. venue flag (E013), strategy (E014), symbol currency (E015) and USD currency hedge (E098) are absent from filters and columns.
 
 | Fields | Coverage and method |
 | --- | --- |

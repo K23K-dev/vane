@@ -43,6 +43,11 @@ _UNIT_INTEREST = re.compile(
 )
 
 
+def common_stock_metrics(symbol: str) -> bool:
+    """Preferred and temporary issues may receive the common stock's profile."""
+    return "-P" not in symbol and not symbol.endswith(("-WI", "-WD"))
+
+
 def _equity(name: str, cqs: str) -> bool:
     # Prefer the Nasdaq security description to the issuer's own name. A bond
     # fund can issue common stock and an ADR can represent units or rights.

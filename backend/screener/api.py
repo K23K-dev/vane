@@ -16,6 +16,8 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from backend.cache import DiskCache
 from backend.market.indicators import SECTORS, valid_price
 from backend.market.sessions import EASTERN, latest_close_check, previous_trading_day
+from backend.market.venues import US_EXCHANGES
+from .listings import common_stock_metrics
 from backend.screener.feeds import DailyPrices, parse_chart
 from backend.screener.metrics import calculate_metrics
 from .details import TICKER, details_page, members, profile
@@ -24,7 +26,7 @@ from .sessions import candle
 Asset = Literal["stock", "etf"]
 T = TypeVar("T")
 log = logging.getLogger(__name__)
-_NAMESPACE = "screener-v3"
+_NAMESPACE = "screener-v4"  # Previous index batches rounded sub-dollar closes to cents.
 _BARS = 512  # Two years of daily bars for rolling windows and EMA warmup.
 _HISTORY = 127  # 126 daily returns, including a starting close.
 
@@ -76,6 +78,8 @@ def _fetch(path: str, section: str, deadline: float, **params: str) -> dict:
 
 
 def _fundamentals(summary: dict, symbol: str, price: float) -> tuple[float | None, float | None]:
+    if not common_stock_metrics(symbol):
+        return None, None
     quote = summary["price"]
     financials = summary.get("financialData", {})
     if quote["symbol"] != symbol or quote["currency"] != "USD" or financials.get("financialCurrency") != "USD":
@@ -182,9 +186,7 @@ def snapshot(cache: DiskCache, now: datetime, refresh: bool, asset: Asset = "sto
             range="2y", interval="1d", includeAdjustedClose="true",
         )
         instrument = "ETF" if asset == "etf" or symbol == "SPY" else "EQUITY"
-        if symbols and result["meta"].get("exchangeName") not in {
-            "NMS", "NGM", "NCM", "NYQ", "PCX", "ASE", "BTS", "BATS", "CBOE", "CXI",
-        }:
+        if symbols and result["meta"].get("exchangeName") not in US_EXCHANGES:
             raise ValueError("Unconfirmed listing venue")
         return parse_chart(result, symbol, instrument, days, now)
 
@@ -292,9 +294,12 @@ def screener_router(cache: DiskCache) -> APIRouter:
             return page
 
     @router.get("/api/screener/market-cache")
-    def market_cache(as_of: date, kind: Literal["history", "details"], asset: Asset = "stock"):
+    def market_cache(as_of: date, kind: Literal["history", "details"], asset: Asset = "stock",
+                     fields: str | None = Query(None, min_length=1, max_length=1024), previous: bool = False):
+        from .history_projection import HistoryProjection
         from .market_cache import cached_market
-        return cached_market(cache, datetime.now(EASTERN), as_of, kind, asset)
+        projection = HistoryProjection.parse(kind, fields, previous)
+        return cached_market(cache, datetime.now(EASTERN), as_of, kind, asset, projection)
 
     @router.get("/api/screener/universe")
     def universe(index: Literal["sp500", "nasdaq100"]):

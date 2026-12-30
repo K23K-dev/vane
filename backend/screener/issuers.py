@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from math import fsum, isfinite, nan, sqrt
 
 from backend.market.sessions import regular_close
+from .listings import common_stock_metrics
 from . import issuer_scenarios
 
 log = logging.getLogger(__name__)
@@ -623,7 +624,7 @@ def issuer_metrics(symbol: str, price: float, summary: dict, as_of: str) -> dict
     """Current personal-use snapshot. Isolate optional feed failures by data family."""
     cutoff = _day(as_of)
     quote = summary.get("price") or {}
-    if (not cutoff or not _number(price) > 0 or quote.get("symbol") != symbol
+    if (not common_stock_metrics(symbol) or not cutoff or not _number(price) > 0 or quote.get("symbol") != symbol
             or quote.get("currency") != "USD" or quote.get("quoteType") != "EQUITY"
             or (summary.get("financialData") or {}).get("financialCurrency") != "USD"):
         return {}

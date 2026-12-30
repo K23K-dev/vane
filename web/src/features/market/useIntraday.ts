@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchStream } from "../../lib/api";
 import { formatDate, timeEastern, todayEastern, validDate } from "../../lib/format";
-import type { Indicator } from "../../lib/market";
+import type { Indicator, Observation } from "../../lib/market";
 import { pollVisible } from "../../lib/refresh";
 import { hasPrices, intradayIntervalMs, type Prices } from "../../charts/candles";
 
@@ -34,7 +34,7 @@ export type Intraday = {
   source: NonNullable<Feed["source"]>;
   bars: Bar[];
   previous?: number;
-  candle?: Bar;
+  candle?: Observation;
 };
 
 export function isVolatility(id: string): id is "vix" | "vxn" {
@@ -110,9 +110,17 @@ export function intradaySeries(feed: Feed | undefined, daily: Indicator): Intrad
   if (!volatility && daily.as_of === day && daily.value != null && Number.isFinite(daily.value) && daily.value > 0) {
     settleFund(bars, daily.value, feed.equity_close);
   }
+  // A late or discontinuous feed still establishes the last price, but cannot
+  // establish a daily open, high or low. Keep the individual bars on the 1D chart.
+  const first = Date.parse(rows[0].date);
+  const last = bars.at(-1)!;
+  const close = feed.equity_close ? Date.parse(feed.equity_close) + (volatility ? 15 * 60_000 : 0) : undefined;
+  const continuous = timeEastern(new Date(first)) === "09:30" && first % intradayIntervalMs === 0 &&
+    rows.every((row, i) => !row.closing_print && Date.parse(row.date) === first + i * intradayIntervalMs) &&
+    (!close || Date.now() < close || Date.parse(last.date) === close);
   const candle = daily.as_of === day ? undefined : {
-    date: day, open: bars[0].open, high: Math.max(...bars.map(b => b.high)),
-    low: Math.min(...bars.map(b => b.low)), value: bars.at(-1)!.value,
+    date: day, value: last.value,
+    ...(continuous && {open: bars[0].open, high: Math.max(...bars.map(b => b.high)), low: Math.min(...bars.map(b => b.low))}),
   };
   return {
     day, bars, candle, source: volatility ? "Yahoo Finance" : feed.source ?? "Tiingo",
@@ -231,15 +239,22 @@ function merge(prior: Feed | undefined, next: Feed, completed = false): Feed {
       continue;
     }
     const incoming = fresh.at(-1)!;
+    // A second worker may have only the latest intervals. Union observed
+    // bars from the same session, letting fresh corrections win on overlap.
+    const intervals = new Map<number, Bar>();
+    for (const row of [...old, ...fresh]) {
+      if (!row.closing_print) intervals.set(Date.parse(row.date), row);
+    }
+    const rows = [...intervals.values()].sort((a, b) => barEnd(a) - barEnd(b));
     // The remaining stream frames can repeat a candle without its auction.
     // Keep the official price and expand the candle if the print is outside it.
     const print = incoming.closing_print ? incoming : last.closing_print ? last : auctions[id];
-    if (!print) continue;
-    const rows = incoming.closing_print ? old : fresh;
-    const bar = rows.at(-1)!;
-    if (bar.closing_print || barEnd(bar) !== barEnd(print)) continue;
-    auctions[id] = print;
-    bars[id] = [...rows.slice(0, -1), withClosingPrice(bar, print.value)];
+    const bar = rows.at(-1);
+    if (print && bar && barEnd(bar) === barEnd(print)) {
+      auctions[id] = print;
+      rows[rows.length - 1] = withClosingPrice(bar, print.value);
+    } else if (incoming.closing_print) rows.push(incoming);
+    bars[id] = rows;
   }
   const keepSectors = prior.sector_as_of && (!next.sector_as_of ||
     Date.parse(prior.sector_as_of) > Date.parse(next.sector_as_of));

@@ -117,6 +117,21 @@ it("clears quotes quietly when a local feed becomes unconfigured", async () => {
   expect(load).toHaveBeenCalledTimes(2);
 });
 
+it("keeps verified earlier intervals when another worker returns only the tail", async () => {
+  const base = {configured: true, session: "2026-12-16", source: "Yahoo Finance"};
+  const next = {...bar, date: "2026-12-16T14:35:00Z"};
+  const correction = {...next, value: 106};
+  const latest = {...bar, date: "2026-12-16T14:40:00Z"};
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({...base, bars: {spy: [bar, next]}}))
+    .mockResolvedValueOnce(Response.json({...base, bars: {spy: [correction, latest]}})));
+  const {result, rerender} = renderHook(n => useIntraday(true, n), {initialProps: 1});
+  await act(async () => {});
+  rerender(2);
+  await act(async () => {});
+  expect(result.current.feed?.bars.spy).toEqual([bar, correction, latest]);
+});
+
 it("keeps the final candle when a later response has only the official auction price", async () => {
   const base = {configured: true, session: "2026-12-16", source: "Yahoo Finance"};
   const last = {...bar, date: "2026-12-16T20:55:00Z"};

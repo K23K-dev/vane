@@ -4,9 +4,11 @@
 
 ## Schedule
 
-All triggers use `America/New_York`. On weekdays the workflow checks at 1:20 PM for an early close and at 4:20 PM for a regular close. The calendar skips holidays, open markets and the first 20 minutes after close. The 6:20 PM and 10:47 PM checks cover missed runs or delayed data. GitHub can delay scheduled runs. [GitHub's scheduling rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) also cover automatic suspension after 60 days of inactivity in a public repository.
+All triggers use `America/New_York`. On weekdays the workflow checks at 1:20 PM for an early close and at 4:20 PM for a regular close. The calendar skips holidays, open markets and the first 20 minutes after close. Checks at 6:20 PM, 8:20 PM and 10:47 PM catch missed publications and resume technical history. A 2:47 AM Tuesday through Saturday run resumes outstanding work from the previous evening without republishing. GitHub can delay scheduled runs. [GitHub's scheduling rules](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule) also cover automatic suspension after 60 days of inactivity in a public repository.
 
-The backend validates both directories and the latest settled prices, then publishes both assets in one transaction. An already complete session skips downloads and enrichment. A new publication allows up to ten minutes for optional technical history. The screener can fill remaining gaps on demand. This workflow does not publish data files, database URLs or cache artifacts to the repository.
+The backend validates and publishes both directories in one transaction. Each scheduled pass can spend up to 45 minutes calculating indicators even if an earlier run already published the directory. Jobs alternate stocks and ETFs, skip histories already in Neon and stop early when the queue is empty. Unseen listings precede retries. A provider rate limit or repeated widespread failures can end a pass early.
+
+The Actions cache carries forward only `screener-bars-v1.sqlite3` and `screener-warm-history.sqlite3`. These hold public price bars and retry counts for missing listings. A missing archive requires a full download when a new session needs those histories.
 
 ## Recovery
 
@@ -18,6 +20,12 @@ The backend validates both directories and the latest settled prices, then publi
 ```sql
 SELECT as_of, asset, count(*) AS listed, count(price) AS priced
 FROM vane.screener_listings
+WHERE as_of = (SELECT max(as_of) FROM vane.screener_sessions)
+GROUP BY as_of, asset ORDER BY asset;
+
+SELECT as_of, asset, count(*) AS priced, count(history_patch) AS checked,
+       count(beta_252) AS beta_available, count(*) - count(history_patch) AS unchecked
+FROM vane.screener_daily
 WHERE as_of = (SELECT max(as_of) FROM vane.screener_sessions)
 GROUP BY as_of, asset ORDER BY asset;
 ```

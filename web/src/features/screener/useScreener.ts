@@ -161,6 +161,7 @@ export function useScreener(asset: Asset) {
                 if (item.cached) reused++;
                 const sector = row.sector === "Other" ? item.metrics.S018 ?? item.metrics.E003 : row.sector;
                 return {...row, sector: String(sector ?? row.sector), retrieved: item.retrieved, cached: item.cached, unavailable: item.missing,
+                  pe: row.pe ?? (typeof item.metrics.S168 === "number" ? item.metrics.S168 : null),
                   metrics: {...row.metrics, ...item.metrics}};
               });
               done += end - offset;

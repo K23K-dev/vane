@@ -6,6 +6,7 @@ export type Candle = Prices & { startDate: string; startTime?: string; slot: num
 export type CandleChart = { bars: Candle[]; slots: number };
 type Grouping = { interval: string; slots: number; slot: (date: Date, index: number) => number };
 
+const dayMs = 86_400_000;
 const monday = Date.UTC(1970, 0, 5);
 export const week = (date: Date) => Math.floor((date.getTime() - monday) / (7 * 86_400_000));
 const month = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth();
@@ -26,6 +27,7 @@ const marketPeriods: Period[] = [
 ];
 // Bitcoin trades every UTC day, so short calendar buckets never introduce weekend gaps.
 const bitcoinPeriods: Period[] = [
+  ["Daily", date => date.getTime() / dayMs],
   ["2 days", date => Math.floor(date.getTime() / (2 * 86_400_000))],
   ["3 days", date => Math.floor(date.getTime() / (3 * 86_400_000))],
   ...marketPeriods,
@@ -36,7 +38,7 @@ export function marketCandleLimit(width: number) {
   return Math.max(64, Math.min(360, Math.floor(width / 3)));
 }
 
-function grouping(dates: Date[], limit: number, choices: Period[]): Grouping {
+function grouping(dates: Date[], limit: number, market?: "stocks" | "bitcoin"): Grouping {
   const first = dates[0];
   const last = dates[dates.length - 1];
   function bucket(interval: string, period: (date: Date) => number): Grouping {
@@ -44,7 +46,10 @@ function grouping(dates: Date[], limit: number, choices: Period[]): Grouping {
     const slots = period(last) - start + 1;
     return { interval, slots, slot: date => period(date) - start };
   }
-  if (dates.length <= limit) return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
+  if (market !== "bitcoin" && dates.length <= limit) {
+    return { interval: "Daily", slots: dates.length, slot: (_, index) => index };
+  }
+  const choices = market === "bitcoin" ? bitcoinPeriods : market === "stocks" ? marketPeriods : periods;
   for (const [interval, period] of choices) {
     const group = bucket(interval, period);
     if (group.slots <= limit) return group;
@@ -74,8 +79,7 @@ export function groupCandles(history: Observation[], maxBars: number, market?: "
     || date.toISOString().slice(0, 10) !== history[i].date || (i > 0 && date <= dates[i - 1]))) {
     return { bars, interval: "Daily", slotDates: [] };
   }
-  const choices = market === "bitcoin" ? bitcoinPeriods : market === "stocks" ? marketPeriods : periods;
-  const { interval, slots, slot } = grouping(dates, limit, choices);
+  const { interval, slots, slot } = grouping(dates, limit, market);
   // Label the time axis even when a close has no matching open, high or low.
   const slotDates = new Array<string | undefined>(slots);
   let previous = -1;
@@ -83,8 +87,12 @@ export function groupCandles(history: Observation[], maxBars: number, market?: "
   for (const [i, point] of history.entries()) {
     const index = slot(dates[i], i);
     slotDates[index] = point.date;
+    // A missing UTC day can truncate either side of a period boundary.
+    // The leading and trailing partial periods of the requested range are valid.
+    const gap = market === "bitcoin" && i > 0 && dates[i].getTime() - dates[i - 1].getTime() > dayMs;
+    if (gap && slot(new Date(dates[i - 1].getTime() + dayMs), i) === previous) current = undefined;
     if (index !== previous && current) bars.push(current);
-    if (!hasPrices(point)) {
+    if (!hasPrices(point) || (gap && slot(new Date(dates[i].getTime() - dayMs), i) === index)) {
       // No later session in this same bucket can restore its missing prices.
       current = undefined;
     } else if (index !== previous) {

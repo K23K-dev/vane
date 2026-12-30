@@ -5,6 +5,7 @@ import Dropdown from "../../components/Dropdown";
 import { Flyout } from "./Flyout";
 import { pickerFields as fields, fields as daily, formatValue, matchesRule, pickerMetricsFor, metricValue, observable,
   operators, precision, type Metric, type Operator, type Rule } from "./catalog";
+import { comparisonOptions } from "./comparisons";
 import type { Asset, StockRow } from "./screen";
 import { etfIds } from "./extended";
 import "./RuleBuilder.css";
@@ -107,15 +108,21 @@ function Configure({ catalog, bulk, metric, original, rows, onApply, onClose, co
   const [reference, setReference] = useState(current?.reference ?? "");
   const alternatives = [...fields.values()].filter(f => f.metric === metric);
   const cross = op === "up" || op === "down";
-  const availableKeys = new Set(catalog.map(m => m.id));
-  const others = [...fields.values()].filter(f => f.key !== key && f.metric.unit === metric.unit
-    && availableKeys.has(f.metric.id) && (!cross || daily.has(f.key)));
+  const others = comparisonOptions(catalog, key, op);
   const between = op === "between";
   const show = op === "show";
-  const compare = !text && !flag && !time && !date && !show && !between && others.length > 0;
-  const target = compare && others.some(f => f.key === reference) ? reference : "";
-  const digits = precision(key);
-  const valid = (v: string) => v.trim() !== "" && Number.isFinite(numeric(v)) && Number(numeric(v).toFixed(digits)) === numeric(v);
+  const target = others.some(f => f.key === reference) ? reference : "";
+  function changeField(nextKey: string, nextOp: Operator) {
+    setKey(nextKey);
+    setOp(nextOp);
+    if (reference && !comparisonOptions(catalog, nextKey, nextOp).some(f => f.key === reference)) {
+      setReference("");
+    }
+  }
+  const valid = (v: string) => {
+    const number = numeric(v);
+    return v.trim() !== "" && Number.isFinite(number) && Number(number.toFixed(precision(key, number))) === number;
+  };
   const reversed = between && valid(value) && valid(upper) && numeric(value) > numeric(upper);
   const [custom, setCustom] = useState("");
   const selected = text && !show && custom.trim() ? [...new Set([...choices, custom.trim()])] : choices;
@@ -131,7 +138,7 @@ function Configure({ catalog, bulk, metric, original, rows, onApply, onClose, co
   const unit = units[metric.unit];
   function input(label: string, text: string, change: (s: string) => void) {
     return <label>{label}{unit && " (" + unit + ")"}
-      <input type={date ? "date" : time ? "time" : "number"} step={1 / 10 ** digits}
+      <input type={date ? "date" : time ? "time" : "number"} step={1 / 10 ** precision(key, numeric(text))}
         aria-label={label} placeholder={label === "Value" ? "Enter value" : label} required value={text} onChange={e => change(e.target.value)}/>
     </label>;
   }
@@ -141,13 +148,13 @@ function Configure({ catalog, bulk, metric, original, rows, onApply, onClose, co
     {cross && <p>Compares the two most recent completed daily sessions.</p>}
     <div className="rule-settings">
       {alternatives.length > 1 && <Dropdown label="Period or line" value={key}
-        onChange={next => {setKey(next); if (reference === next) setReference("");}}
+        onChange={next => changeField(next, op)}
         options={alternatives.map(f => ({value: f.key, label: f.variant}))}/>}
-      <Dropdown label="Condition" value={op} onChange={setOp}
+      <Dropdown label="Condition" value={op} onChange={next => changeField(key, next)}
         options={operatorKeys.filter(id => (flag || text) ? id === "eq" || id === "show"
           : !["up", "down"].includes(id) || daily.has(key))
           .map(id => ({value: id, label: text && id === "eq" ? "Is one of" : operators[id]}))}/>
-      {compare && <Dropdown label="Compare with" value={target} onChange={setReference}
+      {others.length > 0 && <Dropdown label="Compare with" value={target} onChange={setReference}
         options={[{value: "", label: "Value"}, ...others.map(f => ({value: f.key, label: f.label}))]}/>}
       {flag && !show && <Dropdown label="Value" value={value} onChange={setValue}
         options={[{value: "1", label: "Yes"}, {value: "0", label: "No"}]}/>}
@@ -164,8 +171,9 @@ function Configure({ catalog, bulk, metric, original, rows, onApply, onClose, co
     </div>}
     <p className="rule-preview" role="status">
       {reversed ? "Minimum must be at or below maximum."
-        : !ready && (value && !valid(value) || between && upper && !valid(upper)) ? "Use up to " + digits + " decimal places."
-        : scan ? <strong>{show ? "Loads as you scroll" : "Uses saved results and loads more as you scroll"}</strong>
+        : !ready && (value && !valid(value) || between && upper && !valid(upper)) ?
+          "Use up to " + precision(key, numeric(!valid(value) ? value : upper)) + " decimal places."
+        : scan ? <strong>{show ? "Loads as you scroll" : "Checks all eligible listings when applied"}</strong>
         : <>{ready && !show ? <strong>{count} of {rows.length} match</strong> : <strong>{available} of {rows.length} available</strong>}
           {available < rows.length && " · " + (rows.length - available) + " missing"}
           {show && " · Keeps all rows"}</>}

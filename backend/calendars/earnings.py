@@ -152,6 +152,11 @@ def _yahoo_results(path: str, section: str, *, timeout: float, **params: str) ->
     return rows if isinstance(rows, list) else []
 
 
+def _yahoo_symbol(symbol: str) -> str:
+    # Keep the source's spelling for display and EarningsNxt links.
+    return symbol.replace(".", "-")
+
+
 def _quotes(symbols: list[str]) -> dict[str, dict]:
     rows = _yahoo_results("v7/finance/quote", "quoteResponse", symbols=",".join(symbols), timeout=3)
     requested = set(symbols)
@@ -174,12 +179,11 @@ def _eastern_stamp(value: object) -> datetime | None:
 def _fetch_quotes(symbols: list[str]) -> tuple[dict[str, dict], bool]:
     if len(symbols) <= QUOTE_BATCH_SIZE:
         quotes = _quotes(symbols)
-        return quotes, not quotes
-    batches = [symbols[i:i + QUOTE_BATCH_SIZE] for i in range(0, len(symbols), QUOTE_BATCH_SIZE)]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(_quotes, batches))
-    quotes = {sym: q for batch in results for sym, q in batch.items()}
-    return quotes, any(not batch for batch in results)
+    else:
+        batches = [symbols[i:i + QUOTE_BATCH_SIZE] for i in range(0, len(symbols), QUOTE_BATCH_SIZE)]
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            quotes = {sym: q for batch in pool.map(_quotes, batches) for sym, q in batch.items()}
+    return quotes, any(symbol not in quotes for symbol in symbols)
 
 
 def listing_exchange(quote: dict) -> str | None:
@@ -192,10 +196,11 @@ def listing_exchange(quote: dict) -> str | None:
 def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[EarningsEvent], bool]:
     if not events:
         return [], False
-    quotes, incomplete = _fetch_quotes(sorted({event.symbol for event in events}))
+    quotes, incomplete = _fetch_quotes(sorted({_yahoo_symbol(event.symbol) for event in events}))
     checked = []
     for event in events:
-        quote = quotes.get(event.symbol, {})
+        symbol = _yahoo_symbol(event.symbol)
+        quote = quotes.get(symbol, {})
         if quote and (quote.get("market") != "us_market" or quote.get("quoteType") != "EQUITY"):
             continue
         cap = _number(quote.get("marketCap")) if quote.get("currency") == "USD" else None
@@ -232,7 +237,7 @@ def _verify(events: list[EarningsEvent], start: date, end: date) -> tuple[list[E
                 event.session = "After close"
         else:
             event.status = "Estimated"
-        event.source_url = f"https://finance.yahoo.com/quote/{event.symbol}/"
+        event.source_url = f"https://finance.yahoo.com/quote/{symbol}/"
         checked.append(event)
     return checked, incomplete
 
@@ -272,7 +277,7 @@ def _expected_eps(event: EarningsEvent, deadline: float) -> float | None:
     if remaining < 0.2:
         return None
     rows = _yahoo_results(
-        f"v10/finance/quoteSummary/{event.symbol}", "quoteSummary",
+        f"v10/finance/quoteSummary/{_yahoo_symbol(event.symbol)}", "quoteSummary",
         modules="calendarEvents", timeout=min(2, remaining),
     )
     try:
@@ -302,7 +307,7 @@ def _enrich(client: httpx.Client, events: list[EarningsEvent]) -> None:
         pending = [(e, pool.submit(_expected_eps, e, deadline)) for e in missing[:MAX_EPS_LOOKUPS]]
         sp_symbols, ndx_symbols = sp.result(), ndx.result()
         for event in events:
-            symbol = event.symbol.replace(".", "-")
+            symbol = _yahoo_symbol(event.symbol)
             event.is_sp500 = symbol in sp_symbols if sp_symbols is not None else None
             event.is_nasdaq100 = symbol in ndx_symbols if ndx_symbols is not None else None
         for event, future in pending:

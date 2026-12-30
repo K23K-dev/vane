@@ -1,3 +1,4 @@
+import { hasSessionCoverage, hasSessionGap } from "../../charts/equitySessions";
 import { monthIndex, validDate } from "../../lib/format";
 import { cagrPct } from "../../lib/returns";
 import { isPriceTicker } from "../../lib/ticker";
@@ -53,6 +54,9 @@ export function validateConfig(config: Config) {
   if (start >= end) throw new Error("Start date must be before the end date.");
   if (!Number.isFinite(initial) || initial < 1 || initial > 1e9) throw new Error("Start with $1 to $1 billion.");
   if (!Number.isFinite(monthly) || monthly < 0 || monthly > 1e9) throw new Error("Monthly deposits must be $0 to $1 billion.");
+  if ([initial, monthly].some(amount => amount !== Math.round(amount * 100) / 100)) {
+    throw new Error("Enter the initial investment and monthly deposit with up to two decimal places.");
+  }
   if (!Object.hasOwn(frequency, rebalance)) throw new Error("Choose a rebalancing schedule.");
   if (!Array.isArray(portfolios) || portfolios.length < 1 || portfolios.length > 3) {
     throw new Error("Compare one to three portfolios.");
@@ -167,7 +171,29 @@ function treasuryReturns(dates: string[], rates: Price[]) {
 
 type ReturnSeries = Pick<Series, "dailyReturns">;
 
+// The union of several tickers cannot reveal days missing from every feed.
+// Check each year's returns separately, including its first close-to-close move.
+function sparseYears(dates: string[]) {
+  const sparse = new Set<number>();
+  let first = 0, from = Date.parse(dates[0]), previous = from;
+  for (let i = 1; i < dates.length; i++) {
+    const current = Date.parse(dates[i]);
+    const year = dates[i].slice(0, 4);
+    if (hasSessionGap(previous, current)) sparse.add(Number(year));
+    if (i === dates.length - 1 || !dates[i + 1].startsWith(year)) {
+      // Allow two extra closures for short periods containing holiday weekends.
+      const minimum = Math.floor(240 * (current - from) / (365 * day)) - 2;
+      if (!hasSessionCoverage(i - first, minimum, from, current)) sparse.add(Number(year));
+      first = i;
+      from = current;
+    }
+    previous = current;
+  }
+  return sparse;
+}
+
 export function sharpeRatios({dates, series}: { dates: string[]; series: ReturnSeries[] }, rates: Price[]) {
+  if (sparseYears(dates).size) return series.map(() => null);
   return excessReturnRatios(series, treasuryReturns(dates, rates));
 }
 
@@ -191,18 +217,20 @@ function excessReturnRatios(series: ReturnSeries[], cash: (number | null)[]) {
 
 type Inputs = {
   dates: string[];
+  sparse: ReadonlySet<number>;
   months: number[];
   assets: Map<string, {prices: Map<string, number>; closes: number[]}>;
   cashReturns: (number | null)[];
 };
 
-function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, cashReturns}: Inputs): Series {
+function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, cashReturns, sparse}: Inputs): Series {
   const total = portfolio.holdings.reduce((sum, h) => sum + h.weight, 0);
   const basket = portfolio.holdings.map(({symbol, weight}) => ({
     ...assets.get(symbol)!, target: weight / total,
   }));
   const {orders, reserve, budget} = entryOrders(portfolio.entry, config.initial, dates, months, basket);
   const entrySummary: EntrySummary = {interest: 0, pending: budget, fills: []};
+  let pendingCents = Math.round(budget * 100);
   let cash = config.initial;
   let cashGrowth = 1;
   // All pending orders earn the same compounded yield from the first close.
@@ -210,8 +238,8 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, 
   function buy(index: number) {
     let invested = 0;
     for (const order of orders.get(index) ?? []) {
-      entrySummary.pending = Math.round((entrySummary.pending - order.amount) * 100) / 100;
-      const amount = !entrySummary.pending && !reserve ? cash : Math.min(cash, order.amount * cashGrowth);
+      pendingCents -= Math.round(order.amount * 100);
+      const amount = !pendingCents && !reserve ? cash : Math.min(cash, order.amount * cashGrowth);
       cash -= amount;
       invested += amount;
       entrySummary.fills.push({date: dates[index], amount, drop: order.drop});
@@ -263,7 +291,7 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, 
     cash += deposit * reserve;
     const rebalance = Math.floor(months[i] / period) !== Math.floor(months[i - 1] / period);
     // A periodic rebalance may redistribute invested assets but may not consume pending orders.
-    if (rebalance && !entrySummary.pending) cash = balance * reserve;
+    if (rebalance && !pendingCents) cash = balance * reserve;
     cashBalances.push(cash);
     for (const asset of positions) {
       asset.value = rebalance ? (balance - cash) * asset.target : asset.value + purchase * asset.target;
@@ -273,12 +301,13 @@ function simulate(portfolio: Portfolio, config: Config, {dates, months, assets, 
     if (i === dates.length - 1 || Math.floor(months[i + 1] / 12) !== year) {
       const yearEnd = new Date(year + "-12-31");
       while (yearEnd.getUTCDay() === 0 || yearEnd.getUTCDay() === 6) yearEnd.setUTCDate(yearEnd.getUTCDate() - 1);
-      const partial = config.start > year + "-01-01" || dates[0] > year + "-01-04"
+      const partial = sparse.has(year) || config.start > year + "-01-01" || dates[0] > year + "-01-04"
         || dates[i] < yearEnd.toISOString().slice(0, 10);
       annual.push({ year, value: 100 * (wealth / yearStart - 1), partial });
       yearStart = wealth;
     }
   }
+  entrySummary.pending = pendingCents / 100;
   return {
     name: portfolio.name.trim(), balances, cashBalances, entrySummary, dailyReturns, annual, maxDrawdown,
     recoveryDays: recovered < 0 ? null : (Date.parse(dates[recovered]) - Date.parse(dates[trough])) / day,
@@ -297,10 +326,14 @@ export function backtest(config: Config, histories: Record<string, Price[]>, rat
   }
   const invested = config.initial + config.monthly * contributions;
   const cashReturns = needsCashRates(config) ? treasuryReturns(dates, rates) : [];
-  const series = config.portfolios.map(p => simulate(p, config, {dates, months, assets, cashReturns}));
+  const sparse = sparseYears(dates);
+  if (sparse.size) {
+    warnings.push("Too few daily prices for Sharpe. Drawdowns and recoveries reflect only the available closes.");
+  }
+  const series = config.portfolios.map(p => simulate(p, config, {dates, months, assets, cashReturns, sparse}));
   if (cashReturns.some((rate, i) => rate == null && series.some(s => s.cashBalances[i] > 0))) {
     warnings.push("Missing Treasury rates. Cash earned no interest for uncovered periods.");
   }
-  const sharpe = cashReturns.length ? excessReturnRatios(series, cashReturns) : undefined;
+  const sharpe = !cashReturns.length ? undefined : sparse.size ? series.map(() => null) : excessReturnRatios(series, cashReturns);
   return { dates, invested, series, warnings, sharpe };
 }

@@ -36,7 +36,7 @@ function Settings({draft, change, reset}: Edit & {reset: () => void}) {
     <div className="bt-settings">
       {(["start", "end"] as const).map(key => <DateField key={key}
         label={key === "start" ? "Start date" : "End date"} value={draft[key]} min={earliest} max={todayEastern()}
-        onChange={date => change({...draft, [key]: date})}/>)}
+        onChange={date => change(key === "end" ? {...draft, end: date, latest: false} : {...draft, start: date})}/>)}
       {(["initial", "monthly"] as const).map(key => <label key={key}>
         {key === "initial" ? "Initial investment" : "Monthly deposit"}
         <span className="bt-money">

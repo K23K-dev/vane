@@ -45,6 +45,12 @@ def test_http_normalizes_class_shares_and_uses_only_session_adjusted_prices(monk
         assert calls == ["BRK-B"]
 
 
+@pytest.mark.parametrize("code", ["CXI", "TXS", "TEX", "CBOE", "BATS", "IEX"])
+def test_supported_us_etf_venues(code):
+    data = chart("FND", instrumentType="ETF", exchangeName=code)
+    assert feed._prices("FND", data, moment("2024-07-08T17:00"))[-1]["value"] == 15
+
+
 def test_cache_expires_after_early_close_and_ignores_weekend_or_future_bars(monkeypatch, tmp_path):
     closing = int(moment("2024-07-03T13:00").timestamp())
     sample = chart("VOO", instrumentType="ETF", exchangeName="PCX",

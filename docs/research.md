@@ -14,6 +14,8 @@ Compare up to three portfolios of ten holdings each. Weights must be positive an
 
 ## Entry and rebalancing
 
+Enter initial investments and monthly deposits to the nearest cent. Pending purchases use whole cents. Backtests following the latest date update when you reopen the view on another Eastern date. Choosing an end date pins it.
+
 | Entry strategy | Purchases from the initial investment after setting aside cash |
 | --- | --- |
 | Lump sum | Invest at the first shared close. |
@@ -27,6 +29,8 @@ Deposits arrive on the first shared close of each following month. The reserve t
 
 ## Performance
 
+Sparse daily prices can hide losses and inflate annualized statistics. Vane flags years with insufficient coverage as partial and withholds Sharpe for that run. Drawdowns and recoveries still use the available closes.
+
 - **Balance** includes deposits. Returns, CAGR and drawdowns use [time-weighted daily returns](https://www.gipsstandards.org/standards/gips-standards-for-fiduciary-management-providers/gips-standards-handbook-for-fiduciary-management-providers/) excluding deposits. CAGR needs at least a year between closes.
 - **Recovery** counts calendar days from the first low of the maximum drawdown to the first close regaining the prior peak. Deposits cannot end a drawdown. An unfinished recovery shows **Unrecovered**.
 - **Sharpe ratio** divides [mean daily excess return by its sample standard deviation](https://web.stanford.edu/~wfsharpe/art/sr/sr.htm) and multiplies by √252. Cash and Sharpe use the latest available three-month yield at each interval's starting close, prorated by elapsed days over [365 or 366 days](https://home.treasury.gov/policy-issues/financing-the-government/interest-rate-statistics/interest-rates-frequently-asked-questions). A yield older than seven days, a gap over seven days between closes, fewer than two returns or effectively zero dispersion leaves the ratio unavailable.
@@ -34,6 +38,8 @@ Deposits arrive on the first shared close of each following month. The reserve t
 The results assume adjusted prices, fractional shares and no taxes, fees or slippage. They describe the selected holdings without reconstructing former index membership.
 
 ## Projection
+
+If a holding has older history but lacks a close within seven days before the requested start, Vane leaves the historical rate unavailable. You can enter a custom rate instead.
 
 Projection opens with 50% VOO and 50% JAAA. **Reset** restores this mix and retries failed price requests. Locally, both use their historical returns. The hosted build uses the 2017 archive for VOO and an editable 0% assumption for JAAA because the archive has no JAAA prices.
 

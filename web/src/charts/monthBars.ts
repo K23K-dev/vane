@@ -62,10 +62,12 @@ export function monthCandles(daily: Observation[], rows: MonthBar[], bitcoin: bo
   const sessions: MonthBar[][] = [];
   const now = new Date();
   const today = isoDay(now.getTime());
-  for (const point of daily) {
+  for (const [i, point] of daily.entries()) {
     const bars = days.get(point.date);
     if (!bars || !Number.isFinite(point.value) || point.value <= 0) return;
     if (bitcoin) {
+      // Fall back to daily slots when the feed omits a whole UTC day.
+      if (i && Date.parse(point.date) - Date.parse(daily[i - 1].date) !== 86_400_000) return;
       const count = point.date === today ? Math.floor(now.getUTCHours() / 4) + 1 : 6;
       if (bars.length !== count) return;
     } else if (point.date !== session?.day || !session.candle) {

@@ -16,10 +16,10 @@ from backend.market.fred_daily import FRED_CSV, daily_history
 from backend.market.history_csv import History, read_history_csv
 from backend.market.indicators import PriceHistory, yahoo_closes
 from backend.market.sessions import EASTERN, latest_close_check
+from backend.market.venues import US_EXCHANGES
 from backend.settings import is_serverless
 
 _SYMBOL = re.compile(r"[A-Z][A-Z0-9]{0,9}(?:-[A-Z0-9]{1,3})?")
-_US_EXCHANGES = {"NYQ", "ASE", "PCX", "NMS", "NGM", "NCM", "BTS", "BATS"}
 _NAMESPACE = "backtest-adjusted-v1"
 _RATES = "backtest-rates-v1"
 _YIELD_SERIES = "DGS3MO"
@@ -53,7 +53,7 @@ def _prices(symbol: str, chart: dict, now: datetime) -> list[dict]:
     if meta["symbol"] != symbol or meta["dataGranularity"] != "1d":
         raise ValueError("Mismatched history")
     if (meta["currency"] != "USD" or meta["instrumentType"] not in {"EQUITY", "ETF"}
-            or meta["exchangeName"] not in _US_EXCHANGES):
+            or meta["exchangeName"] not in US_EXCHANGES):
         raise HTTPException(422, f"{symbol} is unsupported. Use a US-listed stock or ETF priced in USD.")
 
     # Ticker.history can substitute raw closes when the adjustment stream is absent.

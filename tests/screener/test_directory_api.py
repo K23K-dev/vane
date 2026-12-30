@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from backend.cache import DiskCache
 from backend.market.sessions import EASTERN
 from backend.screener import api, details, listings, market, market_cache, market_quotes
+from backend.screener.history_projection import DAILY_FIELDS, MAX_FIELDS
 
 
 DAY = "2026-12-28"
@@ -316,3 +317,51 @@ def test_damaged_optional_index_keeps_market_pages_available(local, tmp_path):
     params = {"kind": "history", "as_of": DAY}
     assert "ABC" in client.get(PAGE, params={**params, "symbols": "ABC"}).json()["items"]
     assert client.get(CACHED, params=params).json() == {"asset": "stock", "as_of": DAY, "items": {}}
+
+
+@pytest.mark.parametrize(("asset", "symbol"), [("stock", "ABC"), ("etf", "FND")])
+def test_history_projection_matches_full_values_without_fetching_history(local, tmp_path, asset, symbol):
+    client, _, _, history = local
+    client.get("/api/screener", params={"asset": asset})
+    params = {"kind": "history", "as_of": DAY, "asset": asset}
+    cache = DiskCache(tmp_path)
+    directory = market_cache.current_directory(cache, NOW, date.fromisoformat(DAY), asset)
+    fields = ["S027", "S027.63", "S075", "S082.leadingA", "S097.200"]
+    values = [None, 1.2345678901234567, 'Pattern "A"', 140, None]
+    row = {"history": [100, 120, 150], "metrics": {"S027": None, "S027.63": values[1],
+           "S075": values[2], "S082.leadingA": 140, "S096": 63}, "previous": {"S082.leadingA": 139, "S096": 50}}
+    market_cache.save_patches(cache, asset, DAY, "history", directory, {symbol: row})
+    query = {**params, "fields": ",".join([*fields, fields[0]])}
+    expected = {"asset": asset, "as_of": DAY, "fields": fields, "previous": False,
+                "items": {symbol: {"metrics": dict(zip(fields, values))}}}
+    assert client.get(CACHED, params=query).json() == expected
+    expected["previous"] = True
+    expected["items"][symbol]["previous"] = {key: row["previous"].get(key) for key in fields}
+    assert client.get(CACHED, params={**query, "previous": True}).json() == expected
+    # An all-null result is checked. The other directory entries remain unchecked.
+    assert client.get(CACHED, params={**params, "fields": "S027"}).json()["items"] == {
+        symbol: {"metrics": {"S027": None}}}
+    assert client.get(CACHED, params=params).json()["items"] == {symbol: row}
+    assert client.get(CACHED, params={**query, "as_of": "2026-12-24"}).status_code == 409
+    directory[symbol][1] += 1
+    cache.put_json("screener-directory-v1", f"{asset}:{DAY}", directory)
+    assert client.get(CACHED, params=query).json()["items"] == {}
+    history.assert_not_called()
+
+
+def test_only_daily_fields_can_be_projected(local):
+    client, *_ = local
+    client.get("/api/screener")
+    params = {"kind": "history", "as_of": DAY}
+    many = sorted(DAILY_FIELDS)[:MAX_FIELDS + 1]
+    for extra in ({"fields": ""}, {"fields": "S027,S027.42"}, {"fields": "S038,"}, {"fields": "S162"},
+                  {"fields": "S027')"}, {"fields": "S027", "kind": "details"}, {"previous": True},
+                  {"fields": ",".join(many)}):
+        assert client.get(CACHED, params={**params, **extra}).status_code == 422
+    page = client.get(PAGE, params={**params, "symbols": "ABC"}).json()["items"]["ABC"]
+    for i in range(0, len(DAILY_FIELDS), MAX_FIELDS):
+        fields = sorted(DAILY_FIELDS)[i:i + MAX_FIELDS]
+        query = {**params, "fields": ",".join(fields), "previous": True}
+        result = client.get(CACHED, params=query).json()["items"]["ABC"]
+        assert result == {section: {key: page[section].get(key) for key in fields}
+                          for section in ("metrics", "previous")}

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import MarketHistory from "../../charts/MarketHistory";
+import {monthCandles} from "../../charts/monthBars";
 import type { Indicator } from "../../lib/market";
 
 type Symbol = "spy" | "qqq" | "btc";
@@ -27,6 +28,12 @@ function fixture(id: Symbol) {
   Object.assign(bars.at(-1)!, {open: 110, high: 112, low: 109, value: 111});
   return {indicator, bars};
 }
+
+it("falls back to daily slots when a Bitcoin day is missing from both feeds", () => {
+  const {indicator, bars} = fixture("btc");
+  const daily = indicator.history.filter(p => p.date >= "2026-02-28" && p.date !== "2026-03-05");
+  expect(monthCandles(daily, bars.filter(row => row.date !== "2026-03-05"), true, 300)).toBeUndefined();
+});
 
 async function openMonth(id: Symbol, feed: "ok" | "gap" | "offline" = "ok") {
   vi.useFakeTimers({toFake: ["Date"]});

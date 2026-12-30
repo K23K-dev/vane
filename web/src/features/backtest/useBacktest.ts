@@ -28,7 +28,7 @@ export type EntryDraft = {
 };
 export type Basket = { name: string; holdings: Allocation[]; entry?: EntryDraft };
 export type Draft = Omit<Config, "initial" | "monthly" | "portfolios"> & {
-  initial: string; monthly: string; portfolios: Basket[];
+  initial: string; monthly: string; portfolios: Basket[]; latest?: boolean;
 };
 type Run = { draft: Draft; result: Result };
 export type BacktestSession = { draft: Draft; run?: Run };
@@ -50,7 +50,7 @@ const storageKey = hosted ? storageKeys.publicBacktest : storageKeys.localBackte
 export function example(): Draft {
   const end = todayEastern();
   return {
-    start: yearsBefore(end, 10), end, initial: "10000", monthly: "0", rebalance: "annually",
+    start: yearsBefore(end, 10), end, latest: true, initial: "10000", monthly: "0", rebalance: "annually",
     portfolios: hosted ? [
       {name: "U.S. large cap", holdings: [{symbol: "TSP-C", weight: "100"}]},
       {name: "Balanced", holdings: [{symbol: "TSP-C", weight: "60"}, {symbol: "TSP-F", weight: "40"}]},
@@ -107,12 +107,18 @@ function configFrom(draft: Draft): Config {
   return config;
 }
 
+function currentDraft(draft: Draft) {
+  if (!draft.latest) return draft;
+  const end = todayEastern();
+  return end === draft.end ? draft : {...draft, end};
+}
+
 function restore(): Draft {
   try {
     const saved = readLocalJson(storageKey) as {draft?: Draft; latest?: boolean} | null;
     if (saved?.draft) {
       const {start, end, initial, monthly, rebalance, portfolios} = saved.draft;
-      const draft: Draft = {start, end: saved.latest ? todayEastern() : end, initial, monthly, rebalance, portfolios};
+      const draft = currentDraft({start, end, latest: saved.latest, initial, monthly, rebalance, portfolios});
       configFrom(draft);
       return draft;
     }
@@ -169,9 +175,14 @@ async function loadPrices(config: Config, signal: AbortSignal, cache: Map<string
 
 export function useBacktest() {
   const cache = useTabCache();
-  const [draft, setDraft] = useState(() => cache.backtest?.draft ?? restore());
+  const [draft, setDraft] = useState(() => cache.backtest ? currentDraft(cache.backtest.draft) : restore());
   const [run, setRun] = useState(cache.backtest?.run);
-  const [request, setRequest] = useState<{draft: Draft} | null>(() => run ? null : {draft});
+  const [request, setRequest] = useState<{draft: Draft} | null>(() => {
+    if (!run) return {draft};
+    // Reopen yesterday's latest run without submitting edits still in the form.
+    const submitted = currentDraft(run.draft);
+    return submitted === run.draft ? null : {draft: submitted};
+  });
   const [error, setError] = useState("");
   const prices = cache.prices;
   useEffect(() => { cache.backtest = {draft, run}; }, [draft, run, cache]);
@@ -182,7 +193,7 @@ export function useBacktest() {
     const {signal} = controller;
     async function execute(submitted: Draft) {
       try {
-        const next = resolveHoldingNames(submitted);
+        const next = resolveHoldingNames(currentDraft(submitted));
         const config = configFrom(next);
         setDraft(current => current === submitted ? next : current);
         const [histories, rates] = await Promise.all([
@@ -193,7 +204,8 @@ export function useBacktest() {
         const result = await simulation.run([config, histories, rates], signal);
         if (signal.aborted) return;
         setRun({draft: next, result});
-        saveLocal(storageKey, {draft: next, latest: next.end === todayEastern()});
+        const {latest, ...saved} = next;
+        saveLocal(storageKey, {draft: saved, latest});
       } catch (cause) {
         if (signal.aborted) return;
         setError(cause instanceof Error ? cause.message : "Could not run this backtest.");

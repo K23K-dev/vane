@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { hasSessionGap } from "../../charts/equitySessions";
 import { fetchJson } from "../../lib/api";
 import { validDate } from "../../lib/format";
 import { recentlyLoaded } from "../../lib/refresh";
@@ -51,6 +52,11 @@ function historicalReturn(prices: Price[], period: number): ReturnHistory {
   let i = prices.length - 1;
   while (i > 0 && prices[i].date > cutoff) i--;
   const first = prices[i], start = first.date, end = last.date;
+  // Weekends and holidays may move the start back a few days. A large
+  // hole around the cutoff must not silently extend the selected period.
+  if (hasSessionGap(Date.parse(start), Date.parse(cutoff))) {
+    return {cagr: null, error: "No closing price near the start of the selected period."};
+  }
   const cagr = cagrPct(last.value / first.value, Date.parse(start), Date.parse(end));
   const range = {start, end, partial: start > cutoff};
   if (cagr === null) return {...range, cagr, error: "Less than a year of history."};

@@ -137,7 +137,15 @@ export function metricsFor(asset: Asset, scope?: string) {
 // Keep the full registry for coverage checks and legacy templates. All interactive
 // paths share this selection, including both aliases of each stock/ETF measure.
 const retiredMetrics = new Set([
-  "S012", // IPO date
+  // Stock and ETF market data and technicals share stock IDs, including every variant.
+  "S029", "S032", "S042", "S048", "S067", // Absolute changes, last print and dollar range
+  "S072", "S074", "S084", "S087", "S088", "S101", "S104", // Oscillators and component ratings
+  "S090", "S092", "S093", "S094", // Keep Classic pivots
+  // Stock identifiers, IPO terms and shareholder counts
+  "S002", "S004", "S011", "S012", "S013", "S014", "S015", "S016", "S020", "S021", "S920",
+  "S204", "S211", "S223", "S228", "S247", "S248", // Keep revenue and net income per employee
+  "S246", "S253", // Tobin's Q and Zmijewski score
+  "E004", "E006", "E015", // ETF classification, registration and currency
   "E013", "E014", "E098", // US venue flag, strategy and USD currency hedge
   "B059", "B089", "B090", // Guarantor, guarantee flag and guarantee type
 ]);
@@ -159,9 +167,9 @@ export type Rule = {key: string; op: Operator; value: number; upper?: number; re
 const signs = {gte: "≥", lte: "≤", gt: ">", lt: "<", between: "–", eq: "=", show: "", up: "↗", down: "↘"};
 
 export type Values = Record<string, number | string | null>;
-type Observation = {metrics?: Values; price: number | null; previous?: Values};
+type Observation = {metrics?: Values; price: number | null; previous?: Values; pe?: number | null};
 export function metricValue(row: Observation, key: string) {
-  const value = key === "S038" ? row.price : row.metrics?.[key];
+  const value = key === "S038" ? row.price : key === "S168" ? row.pe ?? row.metrics?.S168 : row.metrics?.[key];
   if (typeof value === "string" && value.trim()) {
     if (allFields.get(key)?.metric.unit === "date") {
       const ms = Date.parse(value);
@@ -172,14 +180,19 @@ export function metricValue(row: Observation, key: string) {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
-export function precision(key: string) {
+export function precision(key: string, value?: number | null) {
   if (key === "S014" || key === "S014.csv") return 0;
   const unit = allFields.get(key)!.metric.unit;
   if (unit === "flag" || unit === "date" || unit === "time") return 0;
   if (key === "B928") return 5;
   if (key.startsWith("B")) return unit === "price" ? 4 : unit === "usd" && key !== "B036" ? 2 : 3;
+  if (unit === "price" && value != null && Math.abs(value) < 1) return 4;
   if (unit === "rating" || key === "S076") return 3;
   return 2;
+}
+
+export function displayedNumber(key: string, value: number) {
+  return Number(value.toFixed(precision(key, value))) || 0;
 }
 
 export function formatValue(key: string, value: number | string | null, threshold = false) {
@@ -192,8 +205,8 @@ export function formatValue(key: string, value: number | string | null, threshol
     return unit === "date" ? date.toISOString().slice(0, 10) : date.toISOString().slice(11, 19);
   }
   if (unit === "flag") return value ? "Yes" : "No";
-  const digits = precision(key);
-  const rounded = Number(value.toFixed(digits)) || 0;
+  const digits = precision(key, value);
+  const rounded = displayedNumber(key, value);
   const dollars = unit === "usd" || unit === "price";
   const n = rounded.toLocaleString("en-US", {
     ...(dollars ? {style: "currency", currency: "USD"} : {}),
@@ -223,10 +236,10 @@ export function matchesRule(row: Observation, rule: Rule) {
   const raw = metricValue(row, rule.key);
   if (raw == null) return false;
   if (typeof raw === "string") return rule.choices?.includes(raw) === true;
-  const value = Number(raw.toFixed(precision(rule.key)));
+  const value = displayedNumber(rule.key, raw);
   const threshold = rule.reference ? metricValue(row, rule.reference) : rule.value;
   if (typeof threshold !== "number") return false;
-  const limit = rule.reference ? Number(threshold.toFixed(precision(rule.reference))) : threshold;
+  const limit = rule.reference ? displayedNumber(rule.reference, threshold) : threshold;
   switch (rule.op) {
     case "gte": return value >= limit;
     case "lte": return value <= limit;
@@ -239,8 +252,8 @@ export function matchesRule(row: Observation, rule: Rule) {
       const prev = row.previous?.[rule.key];
       const ref = rule.reference ? row.previous?.[rule.reference] : rule.value;
       if (typeof prev !== "number" || typeof ref !== "number") return false;
-      const before = Number(prev.toFixed(precision(rule.key)));
-      const boundary = rule.reference ? Number(ref.toFixed(precision(rule.reference))) : ref;
+      const before = displayedNumber(rule.key, prev);
+      const boundary = rule.reference ? displayedNumber(rule.reference, ref) : ref;
       return rule.op === "up" ? before <= boundary && value > limit : before >= boundary && value < limit;
     }
   }

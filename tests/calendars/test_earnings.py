@@ -76,6 +76,28 @@ def test_window_estimates_use_only_an_independently_reported_date(monkeypatch):
     assert [(v.symbol, v.date, v.status) for v in verified] == [("IN", date(2026, 12, 15), "Estimated")]
 
 
+def test_share_classes_use_yahoo_alias_without_changing_the_display_symbol(monkeypatch):
+    events = earnings._events(calendar([row("BRK.B"), row("MISSING")]), START, END)
+    yahoo = quote(symbol="BRK-B", marketCap=10**10, currency="USD")
+
+    def fetch(path, section, **params):
+        if section == "quoteResponse":
+            assert params["symbols"] == "BRK-B,MISSING"
+            return [yahoo]
+        assert path == "v10/finance/quoteSummary/BRK-B"
+        return [{"calendarEvents": {"earnings": {
+            "earningsDate": [yahoo["earningsTimestamp"]], "earningsAverage": 4.5,
+        }}}]
+
+    monkeypatch.setattr(earnings, "_yahoo_results", fetch)
+    (event, missing), incomplete = earnings._verify(events, START, END)
+    assert incomplete and missing.status == "Estimated"
+    assert event.symbol == "BRK.B" and event.market_cap == 10**10
+    assert event.status == "Confirmed" and event.date == date(2026, 12, 14)
+    assert event.source_url == "https://finance.yahoo.com/quote/BRK-B/"
+    assert earnings._expected_eps(event, earnings.monotonic() + 2) == 4.5
+
+
 def test_partial_quote_batch_keeps_unverified_dates_and_original_events(monkeypatch):
     batches = []
     def fetch(symbols):

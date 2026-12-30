@@ -95,7 +95,11 @@ export function useOptionChain(ticker: string, side: OptionSide, initial: {expir
         // A default expiration can roll over while the tab is open. A missing
         // strike within the same expiration must remain selected for a retry.
         const previousExpiry = last?.expiry ?? preview?.expiry;
-        const rolled = !requested && previousExpiry && previousExpiry !== result.expiry;
+        // A poll for the old default may return no chain and a list of
+        // remaining expirations. Clear its strike before the next default poll.
+        const rolled = !expiry && previousExpiry && (result.expiry
+          ? previousExpiry !== result.expiry
+          : result.expirations.length > 0 && !result.expirations.includes(previousExpiry));
         last = result;
         setData(result);
         setSymbol(previous => {

@@ -144,6 +144,17 @@ def test_partial_refresh_reuses_only_the_same_session(local, monkeypatch):
     assert [row["symbol"] for row in later["rows"]] == ["ABC"]
 
 
+@pytest.mark.parametrize(("asset", "symbol"), [("stock", "ABC"), ("etf", "BND")])
+def test_scoped_batches_preserve_sub_dollar_precision(local, asset, symbol):
+    client, fetch, _ = local
+    result = chart(symbol)
+    result["meta"]["instrumentType"] = "ETF" if asset == "etf" else "EQUITY"
+    result["indicators"]["quote"][0]["close"][-2] = 0.9998999834
+    fetch.side_effect = [result, summary(symbol)]
+    row = client.get("/api/screener", params={"asset": asset, "symbols": symbol}).json()["rows"][0]
+    assert row["price"] == 0.9999
+
+
 def test_refresh_keeps_same_close_fundamentals_on_provider_failure(local):
     client, fetch, clock = local
     result = chart("ABC")

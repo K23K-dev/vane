@@ -8,6 +8,7 @@ import pytest
 from backend.cache import DiskCache
 from backend.market.sessions import EASTERN
 from backend.screener import market_cache, neon_store as store
+from backend.screener.history_projection import HistoryProjection
 
 NOW = datetime(2026, 12, 24, 13, 20, tzinfo=EASTERN)
 DAY = NOW.date()
@@ -133,17 +134,74 @@ def test_restored_neon_details_drop_legacy_extended_hours(local):
     assert json.loads(records["ABC"]) == {"metrics": {"S044": 0.9}, "missing": []}
 
 
+def test_history_projection_reads_generated_columns_and_bound_json_keys(local):
+    cache, db = local
+    basis = ["NYSE", 123.45, "Other", 122]
+    payload = json.dumps({"metrics": {"S027": None, "S027.63": 0.8, "S027.126": 0.9, "S096": 56}})
+    db.execute.return_value = [("ABC", *basis, payload), ("BAD", *basis, payload)]
+    directory = {"ABC": basis, "BAD": ["NYSE", 99, "Other", 122]}
+    records = {"LOCAL": "{}"}
+    fields = tuple(json.loads(payload)["metrics"])
+    projection = HistoryProjection(fields, False)
+    store.restore_pages(cache, NOW, DAY, "history", "etf", directory, records, projection)
+    assert records == {"LOCAL": "{}", "ABC": payload}
+    sql, args = db.execute.call_args.args
+    assert all(column in sql for column in ("beta_252", "beta_63", "beta_126", "rsi_14"))
+    assert "history_patch IS NOT NULL" in sql and "history_patch::text" not in sql and "history_patch->" not in sql
+    assert args == (*fields, DAY, "etf", ["LOCAL"], None, None)
+    projection = HistoryProjection(("S097.200", "S027"), True)
+    db.execute.side_effect = RuntimeError("offline")
+    store.restore_pages(cache, NOW, DAY, "history", "stock", directory, records, projection)
+    sql, args = db.execute.call_args.args
+    assert "S097.200" not in sql and "S027" not in sql
+    assert sql.count("history_patch->'metrics'") == 1 and sql.count("history_patch->'previous'") == 2
+    assert sql.count("%s") == len(args)
+    assert records == {"LOCAL": "{}", "ABC": payload}
+
+
 def test_upload_uses_original_price_when_directory_changes(local):
     cache, db = local
     old = {"ABC": ["NYSE", 123, "Other", 122]}
     cache.put_json("screener-directory-v1", f"stock:{DAY}", {"ABC": ["NYSE", 150, "Other", 122]})
-    items = {"ABC": {"metrics": {"S027": 0.9}}}
+    items = {"ABC": {"metrics": {"S027": 0.9}, "benchmark": 500}}
     store.store_page(cache, DAY, "stock", "history", items, old)
     sql, args = db.execute.call_args.args
     assert args[0].obj["ABC"]["basis"] == old["ABC"]
     assert "d.price=" in sql and "d.exchange=" in sql
+    assert "{item,benchmark}" in sql and "symbol='SPY'" in sql
     with pytest.raises(ValueError):
         store.store_page(cache, DAY, "stock", "invalid", items, old)
+
+
+def test_benchmark_revision_for_stock_queries_and_publication(local):
+    cache, db = local
+    report = directory()
+    rows = report.pop("rows")
+    db.execute.return_value.fetchone.side_effect = [(NOW, {**report, "spy_close": 500}), ([],)]
+    db.execute.return_value.__iter__.return_value = [(rows[0],)]
+    market_cache.bind_benchmark(cache, str(DAY), 490)
+    stock = store.load_market(cache, NOW, "stock")
+    assert "spy_close" not in stock and market_cache.benchmark_close(cache, str(DAY)) == 500
+
+    db.execute.return_value.__iter__.return_value = []
+    store.stored_symbols(cache, DAY, "stock", "history")
+    sql = db.execute.call_args.args[0]
+    assert "{benchmark}" in sql and "symbol='SPY'" in sql
+    store.restore_pages(cache, NOW, DAY, "history", "stock", {}, {}, HistoryProjection(("S027",), False))
+    sql = db.execute.call_args.args[0]
+    assert "{benchmark}" in sql and "symbol='SPY'" in sql
+    db.execute.reset_mock()
+    store._publish(db, DAY)
+    clear = next(c.args[0] for c in db.execute.call_args_list if "history_patch=NULL" in c.args[0])
+    assert "{benchmark}" in clear and "symbol='SPY'" in clear
+
+
+def test_partial_history_cannot_be_uploaded_as_complete(local):
+    cache, db = local
+    basis = {"ABC": ["NYSE", 123, "Other", 122]}
+    partial = {"ABC": {"metrics": {"S096": 60}, "missing": ["S027:prior"], "benchmark": 500}}
+    store.store_page(cache, DAY, "stock", "history", partial, basis)
+    db.execute.assert_not_called()
 
 
 def test_scheduled_warming_requires_a_publication_and_cannot_break_it(local, monkeypatch):

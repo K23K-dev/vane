@@ -35,15 +35,20 @@ it("excludes every extended-hours field and ETF alias while keeping regular-sess
       expect(pickerFields.has(key)).toBe(false);
       expect(columns).not.toContain(key);
     }
-    expect(ids).toEqual(expect.arrayContaining(["S032", "S044", "S046", "S102", "S909"]));
-    for (const key of ["S032", "S044"]) expect(pickerFields.get(key)?.metric.group).toBe("Market data");
+    expect(ids).toEqual(expect.arrayContaining(["S044", "S046", "S102", "S909"]));
+    expect(pickerFields.get("S044")?.metric.group).toBe("Market data");
   }
 });
 
 it("excludes retired fields from the picker, comparison targets and extra columns", () => {
+  const shared = [
+    "S029", "S032", "S042", "S048", "S067", "S072", "S074", "S084",
+    "S087", "S088", "S090", "S092", "S093", "S094", "S101", "S104",
+  ];
   for (const [asset, removed] of [
-    ["stock", ["S012", "S106", "S149", "S189"]],
-    ["etf", ["E013", "E014", "E098"]],
+    ["stock", [...shared, "S002", "S004", "S011", "S012", "S013", "S014", "S015", "S016", "S020", "S021", "S920",
+      "S106", "S149", "S189", "S204", "S211", "S223", "S228", "S246", "S247", "S248", "S253"]],
+    ["etf", [...shared, "E004", "E006", "E013", "E014", "E015", "E098"]],
     ["bond", ["B043", "B047", "B055", "B934", "B935", "B059", "B089", "B090"]],
   ] as const) {
     const scope = asset === "bond" ? "LQD" : "";
@@ -52,13 +57,14 @@ it("excludes retired fields from the picker, comparison targets and extra column
     const view = asset === "bond" ? "Holdings" : "Overview";
     const rules = removed.map((key): Rule => ({key, op: "show", value: 0}));
     expect(visibleColumns(asset, view, rules, scope)).toEqual(visibleColumns(asset, view, [], scope));
-    for (const key of removed) {
-      expect(metrics.some(m => m.id === key)).toBe(false);
-      expect(pickerFields.has(key)).toBe(false);
-    }
+    const retired = new Set<string>(removed);
+    expect(metrics.filter(m => retired.has(m.id))).toEqual([]);
+    expect([...pickerFields.values()].filter(f => retired.has(f.metric.id))).toEqual([]);
   }
-  expect(pickerMetricsFor("stock").map(m => m.id)).toEqual(expect.arrayContaining(["S109", "S124"]));
-  expect(pickerMetricsFor("etf").map(m => m.id)).toContain("E007");
+  const kept = ["S028", "S041", "S047", "S068", "S086", "S091", "S095", "S096", "S098", "S100"];
+  expect(pickerMetricsFor("stock").map(m => m.id)).toEqual(expect.arrayContaining([...kept, "S109", "S124", "S219", "S239"]));
+  expect(pickerMetricsFor("etf").map(m => m.id)).toEqual(expect.arrayContaining([...kept, "E007"]));
+  expect(pickerMetricsFor("bond").map(m => m.id)).toContain("B007");
   expect(Object.keys(viewsFor("bond", "LQD"))).toEqual(["Holdings", "Call terms", "Exposure", "Risk"]);
   expect(visibleColumns("bond", "Call terms", [], "LQD")).toEqual(expect.arrayContaining(["B095", "B936"]));
 });

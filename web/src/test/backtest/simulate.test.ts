@@ -110,12 +110,18 @@ it("allows Max and routine weekends and limits purchases to actual shared months
   const result = backtest({...config, start: "1900-01-01", end: "2024-06-30", monthly: 15}, {AAA: flat, BBB: flat});
   expect(result.invested).toBe(130);
   expect(result.series[0].balances).toEqual([100, 115, 130]);
-  expect(result.warnings).toEqual([expect.stringMatching(/no deposit/)]);
+  expect(result.warnings).toEqual([expect.stringMatching(/no deposit/), expect.stringMatching(/daily prices/)]);
 });
 
 it("assigns Jan returns to the new calendar year and flags partial periods", () => {
-  const dates = ["2022-01-03", "2022-12-30", "2023-01-03", "2023-12-29", "2024-01-02"];
-  const path = prices([100, 110, 99, 99, 123.75], dates);
+  const path: Price[] = [];
+  for (let time = Date.parse("2022-01-03"); time <= Date.parse("2024-01-02"); time += 86_400_000) {
+    const day = new Date(time);
+    const date = day.toISOString().slice(0, 10);
+    if ([0, 6].includes(day.getUTCDay()) || date === "2023-01-02" || date === "2024-01-01") continue;
+    const value = date < "2022-12-30" ? 100 : date === "2022-12-30" ? 110 : date < "2024-01-02" ? 99 : 123.75;
+    path.push({date, value});
+  }
   const result = backtest({...config, start: "2022-01-01", end: "2024-01-02"}, {AAA: path, BBB: path});
   const annual = result.series[0].annual;
   expect(annual.map(a => [a.year, a.partial])).toEqual([[2022, false], [2023, false], [2024, true]]);
@@ -125,6 +131,28 @@ it("assigns Jan returns to the new calendar year and flags partial periods", () 
   const late = backtest({...config, start: "2022-12-30", end: "2023-12-31"}, {AAA: path, BBB: path});
   expect(late.series[0].annual.map(a => a.year)).toEqual([2023]);
   expect(late.series[0].annual[0].value).toBeCloseTo(-10);
+});
+
+it("keeps endpoint returns but flags a year with just two shared prices", () => {
+  const path = prices([100, 110], ["2024-01-04", "2024-12-31"]);
+  const result = backtest({...config, start: "2024-01-01", end: "2024-12-31"}, {AAA: path, BBB: path});
+  expect(result.series[0].annual[0].value).toBeCloseTo(10);
+  expect(result.series[0].annual[0].partial).toBe(true);
+  expect(result.warnings).toContainEqual(expect.stringMatching(/daily prices/));
+});
+
+it("withholds daily Sharpe on weekly data for invested and cash portfolios", () => {
+  const dates = Array.from({length: 53}, (_, i) =>
+    new Date(Date.parse("2024-01-05") + i * 7 * 86_400_000).toISOString().slice(0, 10));
+  const path = prices(dates.map((_, i) => 100 + (i % 2)), dates);
+  const rates = prices(dates.map(() => 0), dates);
+  for (const reservePct of [0, 10]) {
+    const portfolio = {...single, entry: {mode: "lump" as const, reservePct, months: 2, tiers: []}};
+    const result = backtest({...config, portfolios: [portfolio], start: dates[0], end: dates.at(-1)!}, {AAA: path}, rates);
+    expect(result.warnings).toContainEqual(expect.stringMatching(/daily prices/));
+    expect(sharpeRatios(result, rates)).toEqual([null]);
+    if (reservePct) expect(result.sharpe).toEqual([null]);
+  }
 });
 
 it.each([

@@ -6,7 +6,7 @@ import { signedPct } from "../../lib/format";
 import { displayTicker } from "../../lib/ticker";
 import { tradingViewStockChart } from "../../lib/tradingView";
 import { batchSize, columnLabel, type Asset, type Column, type Period, type Sort, type ScreenState, type StockRow } from "./screen";
-import { allFields as fields, formatValue, metricValue } from "./catalog";
+import { allFields as fields, displayedNumber, formatValue, metricValue } from "./catalog";
 
 const loadAhead = 5;
 const addColumnWidth = 36;
@@ -68,7 +68,6 @@ type Props = {
   onVisible?: (symbols: string) => void;
   partial?: boolean;
   busy?: boolean;
-  onMore?: (target: number) => void;
   search: string; onSearch: (value: string) => void; addColumn: (anchor: HTMLElement) => void;
   columns: Column[];
   rows: StockRow[];
@@ -80,7 +79,9 @@ type Props = {
 function cell(row: StockRow, by: Column, asset: Asset) {
   const label = columnLabel(by, asset);
   switch (by) {
-    case "price": return <td key={by} className="stock-price">{row.price == null ? "—" : <>{row.price.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:row.price < 1 ? 4 : 2})}<small> USD</small></>}</td>;
+    case "price": return <td key={by} className="stock-price">{row.price == null ? "—" : <>
+      {displayedNumber("S038", row.price).toLocaleString("en-US", {minimumFractionDigits: 2, maximumFractionDigits: 4})}
+      <small> USD</small></>}</td>;
     case "change": return <Fragment key={by}>
       <td className={"stock-trend " + tone(row.change)}>{row.change != null ? <Trend values={row.history}/> : "—"}</td>
       <td className={"stock-return " + tone(row.change)}>{signedPct(row.change)}</td>
@@ -136,7 +137,7 @@ const ResultRow = memo(function ResultRow({row, index, measure, columns, asset, 
 });
 
 export default function Results({ rows, sort, onSort, period, columns, asset, holdings, resetKey,
-    onVisible, partial, busy, onMore, search, onSearch, addColumn }: Props) {
+    onVisible, partial, busy, search, onSearch, addColumn }: Props) {
   const bond = asset === "bond";
   const viewport = useRef<HTMLDivElement>(null);
   const estimate = useRef(46);
@@ -177,9 +178,8 @@ export default function Results({ rows, sort, onSort, period, columns, asset, ho
     // After a search or sort, the virtualizer can still report the old range
     // until the browser delivers the scroll-to-top event.
     if (panel.scrollTop === 0 && panel.scrollHeight > panel.clientHeight) return;
-    if (count < rows.length || (onMore && !busy)) setLimit(count + batchSize);
-    if (onMore && !busy && rows.length < count + batchSize) onMore(count + batchSize);
-  }, [lastVisible, count, rows.length, onMore, busy]);
+    if (count < rows.length) setLimit(count + batchSize);
+  }, [lastVisible, count, rows.length]);
 
   // Seed the table before layout has provided a viewport size.
   const start = first?.index ?? 0;
@@ -196,7 +196,7 @@ export default function Results({ rows, sort, onSort, period, columns, asset, ho
   }
   const label = (bond ? "Bond" : asset === "stock" ? "Stock" : "ETF") + " screener results";
   const countLabel = rows.length.toLocaleString("en-US");
-  const countHint = partial ? "Count and ranking cover loaded listings. Scroll for more or use Table → Check all listings." : undefined;
+  const countHint = partial ? "Count and ranking cover checked listings so far." : undefined;
   return <div className="panel stock-results" ref={viewport} tabIndex={0} role="region" aria-label={label} aria-busy={!!busy}>
     <table className={"stock-table" + (bond ? " bond-table" : "") + (columns.length >= 9 ? " dense-table" : "")}
       aria-label={label} aria-rowcount={rows.length + 1}>

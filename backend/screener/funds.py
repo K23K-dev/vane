@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from statistics import median
 
 from backend.market.sessions import EASTERN, previous_trading_day
+from backend.market.venues import US_EXCHANGES
 from backend.screener.fund_ishares import ISSUERS, issuer_data
 from backend.screener.fund_mandates import mandate
 
@@ -183,7 +184,8 @@ def _distributions(symbol: str, day: date, price: float) -> tuple[dict, int]:
     return out, freq
 
 
-def fund_metrics(symbol: str, price: float, summary: dict, as_of: str) -> dict[str, float | str | None]:
+def fund_metrics(symbol: str, price: float, summary: dict, as_of: str, *,
+                 missing: list[str] | None = None) -> dict[str, float | str | None]:
     """Derive fund features independently so optional feed errors stay local."""
     day = date.fromisoformat(as_of)
     quote, detail = _dict(summary.get("price")), _dict(summary.get("summaryDetail"))
@@ -208,7 +210,7 @@ def fund_metrics(symbol: str, price: float, summary: dict, as_of: str) -> dict[s
         "E905": _number(holdings.get("cashPosition"), 100),
         "E906": _number(fees.get("annualHoldingsTurnover"), 100),
     }
-    if quote.get("exchange") in {"NMS", "NGM", "NCM", "NYQ", "PCX", "BTS", "ASE"}:
+    if quote.get("exchange") in US_EXCHANGES:
         out["E013"] = 1
     if (out["E903"] or 0) >= 80 > (out["E904"] or 0):
         out["E001"] = "Equity"
@@ -228,6 +230,8 @@ def fund_metrics(symbol: str, price: float, summary: dict, as_of: str) -> dict[s
         distributions, freq = _distributions(symbol, day, price)
         out.update(distributions)
     except Exception as exc:
+        if missing is not None:
+            missing.append("distributions")
         log.debug("ETF distributions unavailable for %s (%s)", symbol, type(exc).__name__)
     if symbol in ISSUERS and family == "iShares":
         try:

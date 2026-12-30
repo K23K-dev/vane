@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from backend.market.sessions import previous_trading_day
+from backend.screener.history_projection import DAILY_FIELDS
 from backend.screener.metrics import calculate_metrics
 
 
@@ -42,6 +43,7 @@ def test_every_audited_daily_filter_has_a_value_for_both_menus(bars):
         assert guide.count(f"| `{key}` | {etf[pair]} | {pair[1]} |") == 1
 
     values = calculate_metrics(*bars)
+    assert DAILY_FIELDS == set(values) | {"S075"}
     primary = {key for key in values if "." not in key}
     assert len(primary) == 58
     assert primary == set(stock.values())

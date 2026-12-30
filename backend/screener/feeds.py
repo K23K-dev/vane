@@ -79,9 +79,10 @@ def parse_chart(result: dict, symbol: str, instrument: str, days: list[date], no
         volume = volumes[i]
         bars.append((day, high, low, close, opening, volume if type(volume) is int and volume >= 0 else None))
     bars.reverse()
+    price = closes[days[-1]]
     return DailyPrices(
         name=meta.get("longName") or meta.get("shortName") or symbol,
-        price=round(closes[days[-1]], 2),
+        price=round(price, 4 if price < 1 else 2),
         adjusted=adjusted,
         dates=[b[0] for b in bars],
         highs=[b[1] for b in bars],

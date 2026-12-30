@@ -30,22 +30,23 @@ it("uses all eligible rows for base filters and prioritizes exact matches", () =
   expect(results("BLD.B")[0].symbol).toBe("SYM99");
   expect(results("")).toHaveLength(101);
   expect(screenStocks(stocks,clearFilters,initial.sort,[{key:"S005",op:"eq",value:0,choices:["NYSE"]}])).toHaveLength(51);
-  expect(scanPlan(directory, initial, overview, ["SYM1"])).toEqual([]);
+  expect(scanPlan(directory, initial, overview).jobs).toEqual([]);
 });
 
 it("scans every eligible symbol for advanced conditions, independently of the visible rows", () => {
   const filtered: ScreenState = {...initial,rules:[
     {key:"S005",op:"eq",value:0,choices:["NYSE"]}, {key:"S096",op:"gt",value:50},
   ]};
-  const [job] = scanPlan(directory, filtered, overview, ["SYM1"]);
-  expect(job.symbols).toHaveLength(51);
-  expect(job.kind).toBe("history");
-  expect(job.symbols).toContain("F");
-  expect(job.symbols).not.toContain("SYM1");
-  const [shown] = scanPlan(directory, initial, [...overview,"S126"], ["SYM99"]);
-  expect(shown).toEqual({kind:"details",visibleOnly:true,symbols:["SYM99"], required:["S126"], filtersRows:false});
-  const [cross] = scanPlan(directory, {...initial, rules:[{key:"S038",op:"up",value:20}]}, overview, []);
-  expect(cross.symbols).toHaveLength(101);
+  const plan = scanPlan(directory, filtered, overview);
+  const symbols = plan.candidates(directory.rows);
+  expect(symbols).toHaveLength(51);
+  expect(plan.jobs[0].kind).toBe("history");
+  expect(symbols).toContain("F");
+  expect(symbols).not.toContain("SYM1");
+  const shown = scanPlan(directory, initial, [...overview,"S126"]);
+  expect(shown.jobs[0]).toEqual({kind:"details",visibleOnly:true,required:["S126"], filtersRows:false});
+  const cross = scanPlan(directory, {...initial, rules:[{key:"S038",op:"up",value:20}]}, overview);
+  expect(cross.candidates(directory.rows)).toHaveLength(101);
 });
 
 const rowHeight = 46, headerHeight = 52;
@@ -296,6 +297,31 @@ it("fills display-only columns without a scan counter or pause button", async ()
   expect((await screen.findAllByText(/34\.56/))[0]).toBeVisible();
 });
 
+it("reuses a compact technical column for a full ranking without fetching charts", async () => {
+  mockTableLayout();
+  const queries: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("treasury")) return Response.json({rates: []});
+    if (!url.includes("/market-")) return Response.json({...directory,
+      directory: {...directory.directory, indexed: true}});
+    queries.push(url);
+    const fields = new URL(url, "http://localhost").searchParams.get("fields")?.split(",");
+    const items = Object.fromEntries(directory.rows.map(({symbol}) => [symbol,
+      {metrics: {S096: symbol === "F" ? 99.45 : 41.67}}]));
+    return Response.json({asset: "stock", as_of: directory.as_of, fields, previous: false, items});
+  });
+  window.history.replaceState({}, "", "/?view=screener");
+  render(<App/>);
+  await screen.findByText("SYM0");
+  clickButton("Technicals");
+  expect((await screen.findAllByText("41.67"))[0]).toBeVisible();
+  clickButton("RSI 14");
+  expect(await screen.findByText("99.45")).toBeVisible();
+  expect(queries).toHaveLength(1);
+  expect(queries[0]).toContain("/market-cache?");
+  expect(queries[0]).toContain("fields=");
+});
+
 it("rejects wide wordmarks, keeps the monogram, and uses a sponsor mark for ETFs", () => {
   const test = render(<ListingLogo etf={false} symbol="TEST" name="Example"/>);
   const img = () => test.container.querySelector("img")!;
@@ -380,7 +406,7 @@ function expectStockMatches(count: number) {
   expect(table).toHaveAttribute("aria-rowcount", String(count + 1));
 }
 
-it("stops a cold scan after the first page of matches and only resumes near the end", async () => {
+it("checks the full directory in the background while displaying only the first 50 rows", async () => {
   mockTableLayout();
   const requested: string[] = [];
   let finish!: () => void;
@@ -404,17 +430,16 @@ it("stops a cold scan after the first page of matches and only resumes near the 
   applyVwap();
   await waitFor(() => expect(requested.length).toBeGreaterThan(0));
   expect(screen.queryByText(/Screening ·/)).toBeNull();
-  expect(screen.queryByRole("button", {name: "Pause"})).toBeNull();
+  expect(screen.getByRole("button", {name: "Pause"})).toBeVisible();
+  expect(screen.getByText("0 of 101 stocks checked")).toBeVisible();
   finish();
 
   const viewport = await screen.findByRole("region", {name: "Stock screener results"});
-  await waitFor(() => expect(viewport.scrollHeight).toBe(headerHeight + 50 * rowHeight));
-  const firstPage = requested.length;
-  expect(firstPage).toBeGreaterThanOrEqual(50);
-  expect(firstPage).toBeLessThanOrEqual(60);
-  expectStockMatches(firstPage);
+  await waitFor(() => expectStockMatches(101), {timeout: 3000});
+  expect(viewport.scrollHeight).toBe(headerHeight + 50 * rowHeight);
+  expect(screen.queryByRole("button", {name: "Pause"})).toBeNull();
   fireEvent.scroll(viewport, {target: {scrollTop: 20 * rowHeight}});
-  expect(requested).toHaveLength(firstPage);
+  expect(requested).toHaveLength(101);
   await approachEnd(viewport, 100);
   expectStockMatches(requested.length);
   await approachEnd(viewport, 101);
@@ -463,7 +488,7 @@ it("shows all matches from the same-date indexed cache without requesting market
   expect(pages).toEqual([]);
 });
 
-it("stops after 120 nonmatches until Check all listings is chosen in the empty state", async () => {
+it("checks past 120 nonmatches automatically before reporting an empty screen", async () => {
   mockTableLayout();
   const rows = Array.from({length: 300}, (_, i) => ({...directory.rows[0],
     symbol: "SYM" + i, name: "Listing " + i, metrics: {S005: "NYSE", S162: 300 - i}}));
@@ -480,28 +505,31 @@ it("stops after 120 nonmatches until Check all listings is chosen in the empty s
   render(<App/>);
   await screen.findByText("SYM0");
   applyVwap();
-  const checkAll = await screen.findByRole("button", {name: "Check all listings"}, {timeout: 3000});
-  expect(requested).toEqual(rows.slice(0, 120).map(row => row.symbol));
-  expect(screen.getByText(/No matches in the loaded rows/)).toBeVisible();
   expect(screen.queryByText(/missing data/i)).toBeNull();
-  fireEvent.click(checkAll);
   expect(await screen.findByText("No stocks match these filters.", {}, {timeout: 3000})).toBeVisible();
   expect(requested).toEqual(rows.map(row => row.symbol));
   expect(screen.queryByRole("button", {name: "Check all listings"})).toBeNull();
   expectStockMatches(0);
 }, 10000);
 
-it("ranks only restored RSI values until Check all listings is chosen in Table settings", async () => {
+it("ranks indexed RSI values immediately and automatically completes the ranking", async () => {
   mockTableLayout();
   const restored = directory.rows.slice(10, 60).map(row => row.symbol);
   const requested: string[] = [];
+  let resume!: () => void;
+  const paused = new Promise<void>(resolve => {resume = resolve;});
   const page = (symbols: string[]) => Response.json({asset: "stock", as_of: directory.as_of,
     items: Object.fromEntries(symbols.map(symbol => [symbol,
       {metrics: {S096: symbol === "F" ? 98 : symbol === "SYM59" ? 75 : 32}}]))});
   vi.stubGlobal("fetch", async (url: string) => {
     if (url.includes("treasury")) return Response.json({rates: []});
-    if (url.includes("market-cache")) return page(restored);
+    if (url.includes("market-cache")) {
+      const fields = new URL(url, "http://localhost").searchParams.get("fields")!.split(",");
+      expect(fields).toContain("S096");
+      return page(restored);
+    }
     if (url.includes("market-page")) {
+      await paused;
       const symbols = new URL(url, "http://localhost").searchParams.get("symbols")!.split(",");
       requested.push(...symbols);
       return page(symbols);
@@ -518,10 +546,108 @@ it("ranks only restored RSI values until Check all listings is chosen in Table s
   expect(screen.getByText("SYM59").closest("tr")).toHaveAttribute("aria-rowindex", "2");
   expect(screen.queryByText("SYM0")).toBeNull();
   expect(requested).toEqual([]);
-  clickButton("Table settings");
-  clickButton("Check all listings");
+  resume();
   expect((await screen.findByText("Ford")).closest("tr")).toHaveAttribute("aria-rowindex", "2");
   expectStockMatches(101);
   expect(screen.getByRole("table").querySelector("thead b")).toHaveTextContent(/^101$/);
   expect(requested).toEqual(directory.rows.map(row => row.symbol).filter(symbol => !restored.includes(symbol)));
+});
+
+function addMetric(name: string | RegExp, query: string, value: string) {
+  clickButton("Add filter");
+  fireEvent.change(screen.getByRole("searchbox", {name: "Search filters"}), {target: {value: query}});
+  clickButton(name);
+  fireEvent.change(screen.getByRole("spinbutton", {name: "Value"}), {target: {value}});
+  clickButton("Apply");
+}
+
+it.each(["stock", "etf"])("reads all three %s betas once, keeps nulls and requests separate RSI and crossover data", async asset => {
+  const lookups: string[][] = [], pages: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("treasury")) return Response.json({rates: []});
+    const params = new URL(url, "http://localhost").searchParams;
+    const kind = params.get("asset") ?? "stock";
+    if (url.includes("market-page")) {
+      pages.push(url);
+      return Response.json({asset: kind, as_of: directory.as_of, items: {}});
+    }
+    if (url.includes("market-cache")) {
+      const fields = params.get("fields")!.split(",");
+      const previous = params.get("previous") === "true";
+      lookups.push([kind, previous ? "prior" : "today", ...fields]);
+      const items = Object.fromEntries(directory.rows.map(({symbol}, i) => [symbol, {
+        metrics: Object.fromEntries(fields.map(key => [key, key === "S096" ? 60 : key === "S027" && i === 0 ? null : 1.5])),
+        previous: previous ? {S096: i === 100 ? 30 : 60} : undefined,
+      }]));
+      return Response.json({asset: kind, as_of: directory.as_of, fields, previous, items});
+    }
+    return Response.json({...directory, asset: kind, directory: {...directory.directory, indexed: true,
+      bulk: [...bulk, "E007", "E107", "E109", "E113"]}});
+  });
+  window.history.replaceState({}, "", "/?view=screener");
+  render(<App/>);
+  await screen.findByText("SYM0");
+  if (asset === "etf") {
+    clickButton("Stock Screener");
+    clickButton("ETFs");
+    await screen.findByRole("table", {name: "ETF screener results"});
+  }
+  addMetric("Beta", "beta", "1");
+  expect(await screen.findByText("1 missing data")).toBeVisible();
+  expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "101");
+  expect(lookups).toEqual([[asset, "today", "S027", "S027.126", "S027.63"]]);
+  clickButton(/^Beta 252D ≥/);
+  fireEvent.click(screen.getByRole("combobox", {name: "Period or line"}));
+  fireEvent.click(screen.getByRole("option", {name: "63D"}));
+  clickButton("Save changes");
+  expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "102");
+  expect(lookups).toHaveLength(1);
+  clickButton("Reset");
+  addMetric(/Relative strength index/, "rsi", "50");
+  await waitFor(() => expect(lookups[1]).toEqual([asset, "today", "S096"]));
+  clickButton(/^RSI 14 ≥/);
+  fireEvent.click(screen.getByRole("combobox", {name: "Condition"}));
+  fireEvent.click(screen.getByRole("option", {name: "Crossed above"}));
+  clickButton("Save changes");
+  await screen.findByText("Ford");
+  expect(lookups[2]).toEqual([asset, "prior", "S096"]);
+  expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "2");
+  expect(pages).toEqual([]);
+}, 12000);
+
+it("pauses a scan, then keeps successful rows on throttling and retries only unchecked symbols", async () => {
+  mockTableLayout();
+  const batches: string[][] = [];
+  let first!: AbortSignal;
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.includes("treasury")) return Response.json({rates: []});
+    if (!url.includes("market-page")) return Response.json({...directory,
+      rows: directory.rows.slice(0, 3), universe_size: 3, directory: {...directory.directory, priced: 3}});
+    const symbols = new URL(url, "http://localhost").searchParams.get("symbols")!.split(",");
+    batches.push(symbols);
+    if (batches.length === 1) {
+      first = init.signal!;
+      await new Promise<void>(resolve => first.addEventListener("abort", () => resolve()));
+    }
+    if (batches.length === 2) return Response.json({asset: "stock", as_of: directory.as_of,
+      throttled: true, items: {SYM0: {metrics: {S027: 2}}}});
+    return Response.json({asset: "stock", as_of: directory.as_of,
+      items: Object.fromEntries(symbols.map(symbol => [symbol, {metrics: {S027: 2}}]))});
+  });
+  window.history.replaceState({}, "", "/?view=screener");
+  render(<App/>);
+  await screen.findByText("SYM0");
+  addMetric("Beta", "beta", "1");
+  await waitFor(() => expect(batches).toHaveLength(1));
+  clickButton("Pause");
+  expect(first.aborted).toBe(true);
+  expect(screen.getByText("0 of 3 stocks checked")).toBeVisible();
+  clickButton("Resume");
+  expect(await screen.findByRole("alert")).toHaveTextContent(/rate limit/i);
+  expect(screen.getByText("1 of 3 stocks checked")).toBeVisible();
+  expect(batches).toHaveLength(2);
+  clickButton("Retry unchecked");
+  await waitFor(() => expectStockMatches(3));
+  expect(batches[2]).toEqual(["SYM1", "SYM2"]);
+  expect(screen.queryByRole("alert")).toBeNull();
 });
